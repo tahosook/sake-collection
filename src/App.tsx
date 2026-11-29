@@ -300,9 +300,42 @@ export const App: React.FC = () => {
     const notice = `在庫を調整しました（現在 ${result.remainingInStockCount}本・うち開封済み ${result.remainingOpenedCount}本）`;
     setAdjustmentTargetGroupKey(null);
 
+    // 調整後の再描画で GroupDetailSheet が実際に表示され続けるか（実在庫2本以上かつ現在フィルタに1本以上残るか）を判定
+    const deletedIdSet = new Set(result.plan.deletedBottleIds);
+    const nextGroupInStockBottles = [
+      ...inventoryBottles.filter(
+        (b) =>
+          generateGroupKey(b) === request.groupKey &&
+          !deletedIdSet.has(b.id) &&
+          result.updatedBottleMap[b.id] === undefined
+      ),
+      ...Object.values(result.updatedBottleMap).filter(
+        (b) => !b.deleted && (b.status === 'unopened' || b.status === 'opened')
+      ),
+    ];
+    const nextFilteredGroupBottles = filterBottles(nextGroupInStockBottles, {
+      query: searchQuery,
+      category: selectedCategory,
+      status: inventoryStatusFilter,
+    });
+    const willSheetRemainVisible =
+      Boolean(selectedGroupForSheet) &&
+      result.remainingInStockCount >= 2 &&
+      nextFilteredGroupBottles.length > 0;
+
+    const finalizeSheetOrInventoryNotice = () => {
+      if (willSheetRemainVisible) {
+        setSheetAdjustmentNotice(notice);
+      } else {
+        setSelectedGroupForSheet(null);
+        setSheetAdjustmentNotice(null);
+        setInventoryAdjustmentNotice(notice);
+      }
+    };
+
     if (selectedBottleForDetail) {
       const detailId = selectedBottleForDetail.id;
-      const isDeleted = result.plan.deletedBottleIds.includes(detailId);
+      const isDeleted = deletedIdSet.has(detailId);
       const updatedRecord = result.updatedBottleMap[detailId];
       const movedOutOfStock =
         updatedRecord !== undefined &&
@@ -313,20 +346,13 @@ export const App: React.FC = () => {
         setDetailExplanationNotice(null);
         setDetailReferencePriceNotice(null);
         setDetailAdjustmentNotice(null);
-
-        if (selectedGroupForSheet && result.remainingInStockCount >= 2) {
-          setSheetAdjustmentNotice(notice);
-        } else {
-          setSelectedGroupForSheet(null);
-          setSheetAdjustmentNotice(null);
-          setInventoryAdjustmentNotice(notice);
-        }
+        finalizeSheetOrInventoryNotice();
       } else {
         if (updatedRecord) {
           setSelectedBottleForDetail(updatedRecord);
         }
         setDetailAdjustmentNotice(notice);
-        if (selectedGroupForSheet && result.remainingInStockCount < 2) {
+        if (selectedGroupForSheet && !willSheetRemainVisible) {
           setSelectedGroupForSheet(null);
           setSheetAdjustmentNotice(null);
         }
@@ -334,13 +360,7 @@ export const App: React.FC = () => {
       return;
     }
 
-    if (selectedGroupForSheet && result.remainingInStockCount >= 2) {
-      setSheetAdjustmentNotice(notice);
-    } else {
-      setSelectedGroupForSheet(null);
-      setSheetAdjustmentNotice(null);
-      setInventoryAdjustmentNotice(notice);
-    }
+    finalizeSheetOrInventoryNotice();
   };
 
   // 詳細モーダルから「また買いたい」のトグル
