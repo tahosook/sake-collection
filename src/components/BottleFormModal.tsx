@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   BottleRecord,
   PhotoRecord,
@@ -235,38 +235,48 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     setUserEditedFields((prev) => new Set(prev).add(fieldKey));
   };
 
-  // モーダルが開かれた時、初期データをセット
-  useEffect(() => {
-    if (!isOpen) return;
+  // 開いている間に photos 等の親参照が変わっても編集中フォームがリセットされないよう最新値を ref で保持
+  const latestPhotosRef = useRef<PhotoRecord[]>(photos);
+  latestPhotosRef.current = photos;
+  const latestInitialBottleRef = useRef<BottleRecord | null | undefined>(initialBottle);
+  latestInitialBottleRef.current = initialBottle;
+  const activeInitKey = isOpen ? (initialBottle?.id ?? '__create__') : null;
 
-    setName(initialBottle?.name ?? '');
-    setCategory(initialBottle?.category ?? '日本酒');
-    setStatus(initialBottle?.status ?? 'unopened');
+  // モーダルが開かれた時（または対象ボトルが切り替わった時）のみ初期データをセット
+  useEffect(() => {
+    if (activeInitKey === null) return;
+
+    const targetBottle = latestInitialBottleRef.current;
+    const currentPhotos = latestPhotosRef.current;
+
+    setName(targetBottle?.name ?? '');
+    setCategory(targetBottle?.category ?? '日本酒');
+    setStatus(targetBottle?.status ?? 'unopened');
     setVolumeMl(
-      initialBottle?.volumeMl !== null && initialBottle?.volumeMl !== undefined
-        ? String(initialBottle.volumeMl)
+      targetBottle?.volumeMl !== null && targetBottle?.volumeMl !== undefined
+        ? String(targetBottle.volumeMl)
         : ''
     );
     setAbv(
-      initialBottle?.abv !== null && initialBottle?.abv !== undefined
-        ? String(initialBottle.abv)
+      targetBottle?.abv !== null && targetBottle?.abv !== undefined
+        ? String(targetBottle.abv)
         : ''
     );
-    setOpenedDate(initialBottle?.openedDate ?? '');
-    setFinishedDate(initialBottle?.finishedDate ?? '');
-    setDisposedDate(initialBottle?.disposedDate ?? '');
+    setOpenedDate(targetBottle?.openedDate ?? '');
+    setFinishedDate(targetBottle?.finishedDate ?? '');
+    setDisposedDate(targetBottle?.disposedDate ?? '');
     setAttributes(
-      (initialBottle?.categoryAttributes as Record<string, string | number>) ?? {}
+      (targetBottle?.categoryAttributes as Record<string, string | number>) ?? {}
     );
 
     // 写真の初期化
-    if (initialBottle) {
-      const existingPhotos = initialBottle.photoIds
-        .map((pid) => photos.find((p) => p.id === pid))
+    if (targetBottle) {
+      const existingPhotos = targetBottle.photoIds
+        .map((pid) => currentPhotos.find((p) => p.id === pid))
         .filter((p): p is PhotoRecord => Boolean(p));
       setDraftPhotos(existingPhotos);
-      setPhotoIds(initialBottle.photoIds);
-      setPrimaryPhotoId(initialBottle.primaryPhotoId ?? initialBottle.photoIds[0] ?? null);
+      setPhotoIds(targetBottle.photoIds);
+      setPrimaryPhotoId(targetBottle.primaryPhotoId ?? targetBottle.photoIds[0] ?? null);
     } else {
       setDraftPhotos([]);
       setPhotoIds([]);
@@ -274,46 +284,46 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     }
 
     // 解説・出典
-    setSummary(initialBottle?.description?.summary ?? '');
-    setTasteProfile(initialBottle?.description?.tasteProfile ?? '');
-    setBackground(initialBottle?.description?.background ?? '');
-    setServingSuggestion(initialBottle?.description?.servingSuggestion ?? '');
-    setSources(initialBottle?.sources ? [...initialBottle.sources] : []);
+    setSummary(targetBottle?.description?.summary ?? '');
+    setTasteProfile(targetBottle?.description?.tasteProfile ?? '');
+    setBackground(targetBottle?.description?.background ?? '');
+    setServingSuggestion(targetBottle?.description?.servingSuggestion ?? '');
+    setSources(targetBottle?.sources ? [...targetBottle.sources] : []);
     setNewSourceUrl('');
     setNewSourceTitle('');
 
     // 相場目安
     setEstimatedPriceYen(
-      initialBottle?.referencePrice?.estimatedPriceYen !== null &&
-      initialBottle?.referencePrice?.estimatedPriceYen !== undefined
-        ? String(initialBottle.referencePrice.estimatedPriceYen)
+      targetBottle?.referencePrice?.estimatedPriceYen !== null &&
+      targetBottle?.referencePrice?.estimatedPriceYen !== undefined
+        ? String(targetBottle.referencePrice.estimatedPriceYen)
         : ''
     );
-    setFetchedDate(initialBottle?.referencePrice?.fetchedDate ?? '');
-    setEstimationBasis(initialBottle?.referencePrice?.estimationBasis ?? '');
-    setReferencePriceNote(initialBottle?.referencePrice?.note ?? '');
+    setFetchedDate(targetBottle?.referencePrice?.fetchedDate ?? '');
+    setEstimationBasis(targetBottle?.referencePrice?.estimationBasis ?? '');
+    setReferencePriceNote(targetBottle?.referencePrice?.note ?? '');
 
     // 購入情報
-    setPurchaseDate(initialBottle?.purchaseInfo.purchaseDate ?? '');
-    setPurchasePlace(initialBottle?.purchaseInfo.purchasePlace ?? '');
+    setPurchaseDate(targetBottle?.purchaseInfo.purchaseDate ?? '');
+    setPurchasePlace(targetBottle?.purchaseInfo.purchasePlace ?? '');
     setPurchasePriceYen(
-      initialBottle?.purchaseInfo.purchasePriceYen !== null &&
-        initialBottle?.purchaseInfo.purchasePriceYen !== undefined
-        ? String(initialBottle.purchaseInfo.purchasePriceYen)
+      targetBottle?.purchaseInfo.purchasePriceYen !== null &&
+        targetBottle?.purchaseInfo.purchasePriceYen !== undefined
+        ? String(targetBottle.purchaseInfo.purchasePriceYen)
         : ''
     );
 
-    setTastingNote(initialBottle?.tastingNote ?? '');
-    setWantToBuyAgain(initialBottle?.wantToBuyAgain ?? false);
+    setTastingNote(targetBottle?.tastingNote ?? '');
+    setWantToBuyAgain(targetBottle?.wantToBuyAgain ?? false);
     setQuantity(1);
-    setUserEditedFields(new Set(initialBottle?.userEditedFields ?? []));
+    setUserEditedFields(new Set(targetBottle?.userEditedFields ?? []));
     setErrorMessage(null);
     setIsSubmitting(false);
     setIsExplanationCorrectionOpen(false);
     setExplanationAppliedNotice(null);
     setIsReferencePriceEstimateOpen(false);
     setReferencePriceAppliedNotice(null);
-  }, [isOpen, initialBottle, photos]);
+  }, [activeInitKey]);
 
   const explanationCorrectionTarget = useMemo<ExplanationCorrectionTarget>(() => {
     const numVol = volumeMl.trim() ? Number(volumeMl) : null;

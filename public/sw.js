@@ -105,6 +105,7 @@ async function handleNavigationRequest(request) {
     ) {
       const cache = await caches.open(CACHE_VERSION);
       await cache.put('/', networkResponse.clone());
+      await cache.put('/index.html', networkResponse.clone());
     }
     return networkResponse;
   } catch {
@@ -127,19 +128,26 @@ async function handleStaticAssetRequest(request, pathname) {
     return cachedResponse;
   }
 
-  const networkResponse = await fetch(request);
-  if (
-    isCacheableStaticAssetResponse(
-      pathname,
-      networkResponse.status,
-      networkResponse.redirected,
-      networkResponse.type,
-      networkResponse.headers.get('content-type')
-    )
-  ) {
-    await cache.put(request, networkResponse.clone());
+  try {
+    const networkResponse = await fetch(request);
+    if (
+      isCacheableStaticAssetResponse(
+        pathname,
+        networkResponse.status,
+        networkResponse.redirected,
+        networkResponse.type,
+        networkResponse.headers.get('content-type')
+      )
+    ) {
+      await cache.put(request, networkResponse.clone());
+    }
+    return networkResponse;
+  } catch {
+    return new Response('オフラインです。アセットを読み込めませんでした。', {
+      status: 503,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    });
   }
-  return networkResponse;
 }
 
 self.addEventListener('install', (event) => {
@@ -149,7 +157,8 @@ self.addEventListener('install', (event) => {
         const cache = await caches.open(CACHE_VERSION);
         await Promise.all(
           PRECACHE_URLS.map(async (assetUrl) => {
-            const request = new Request(assetUrl, { cache: 'reload' });
+            const resolvedUrl = new URL(assetUrl, self.location.origin).href;
+            const request = new Request(resolvedUrl, { cache: 'reload' });
             const response = await fetch(request);
             const isHtml = assetUrl === '/' || assetUrl === '/index.html';
             const cacheable = isHtml
@@ -166,13 +175,16 @@ self.addEventListener('install', (event) => {
                   response.type,
                   response.headers.get('content-type')
                 );
-            if (cacheable) {
-              if (assetUrl === '/') {
-                await cache.put('/', response.clone());
-                await cache.put('/index.html', response);
-              } else {
-                await cache.put(assetUrl, response);
-              }
+            if (!cacheable) {
+              // Access 期限切れ等でキャッシュ不能な応答を受けた場合はインストールを中断し、
+              // skipWaiting / activate による既存キャッシュの削除を防止する
+              throw new Error(`Precache aborted: non-cacheable response for ${assetUrl}`);
+            }
+            if (assetUrl === '/') {
+              await cache.put('/', response.clone());
+              await cache.put('/index.html', response);
+            } else {
+              await cache.put(assetUrl, response);
             }
           })
         );

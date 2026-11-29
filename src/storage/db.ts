@@ -708,19 +708,6 @@ export async function savePhotos(photos: PhotoRecord[]): Promise<void> {
   await tx.done;
 }
 
-/**
- * 写真を論理削除する
- */
-export async function deletePhoto(id: string, nowIso: string = new Date().toISOString()): Promise<void> {
-  const db = await getDb();
-  const photo = await db.get('photos', id);
-  if (photo) {
-    photo.deleted = true;
-    photo.updatedAt = nowIso;
-    await db.put('photos', photo);
-  }
-}
-
 // ==========================================
 // メタデータ操作 (Meta Store)
 // ==========================================
@@ -1326,6 +1313,12 @@ export async function importBackupData(
       },
     };
   } catch (err) {
+    try {
+      tx.abort();
+    } catch {
+      // 既に abort 済みの場合は無視
+    }
+    await tx.done.catch(() => {});
     return {
       success: false,
       error: `データベースへの書き込み中にエラーが発生しました: ${err instanceof Error ? err.message : String(err)}`,

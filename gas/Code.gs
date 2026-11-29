@@ -198,12 +198,12 @@ function verifyPassphrase(input, expected) {
   if (input.length === 0 || expected.length === 0) {
     return false;
   }
-  if (input.length !== expected.length) {
-    return false;
-  }
-  var diff = 0;
-  for (var i = 0; i < input.length; i++) {
-    diff |= input.charCodeAt(i) ^ expected.charCodeAt(i);
+  var maxLen = Math.max(input.length, expected.length);
+  var diff = input.length ^ expected.length;
+  for (var i = 0; i < maxLen; i++) {
+    var a = i < input.length ? input.charCodeAt(i) : 0;
+    var b = i < expected.length ? expected.charCodeAt(i) : 0;
+    diff |= a ^ b;
   }
   return diff === 0;
 }
@@ -243,6 +243,10 @@ function makeJsonResponse(data) {
 
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+function isPositiveInteger(val) {
+  return typeof val === 'number' && isFinite(val) && Math.floor(val) === val && val > 0;
 }
 
 function isValidIsoUtc(val) {
@@ -326,6 +330,15 @@ function validatePhotoMetaPayload(p, fieldName, index, maxAllowedFutureMs) {
   }
   if (p.mimeType !== 'image/jpeg' && p.mimeType !== 'image/webp') {
     return makePayloadError('INVALID_PAYLOAD', prefix + '.mimeType が不正です');
+  }
+  if (!isPositiveInteger(p.width)) {
+    return makePayloadError('INVALID_PAYLOAD', prefix + '.width が正の整数ではありません');
+  }
+  if (!isPositiveInteger(p.height)) {
+    return makePayloadError('INVALID_PAYLOAD', prefix + '.height が正の整数ではありません');
+  }
+  if (!isPositiveInteger(p.byteSize)) {
+    return makePayloadError('INVALID_PAYLOAD', prefix + '.byteSize が正の整数ではありません');
   }
   if (typeof p.contentHash !== 'string' || !HASH_HEX_REGEX.test(p.contentHash)) {
     return makePayloadError('INVALID_PAYLOAD', prefix + '.contentHash が64桁の16進数ではありません');
@@ -423,6 +436,15 @@ function validateUploadPhotoRequest(request, nowMs) {
   if (photo.mimeType !== undefined && photo.mimeType !== 'image/jpeg' && photo.mimeType !== 'image/webp') {
     return makePayloadError('INVALID_PHOTO_PAYLOAD', '写真の mimeType は image/jpeg または image/webp のみ許可されています');
   }
+  if (!isPositiveInteger(photo.width)) {
+    return makePayloadError('INVALID_PHOTO_PAYLOAD', '写真の width は正の整数である必要があります');
+  }
+  if (!isPositiveInteger(photo.height)) {
+    return makePayloadError('INVALID_PHOTO_PAYLOAD', '写真の height は正の整数である必要があります');
+  }
+  if (photo.byteSize !== undefined && !isPositiveInteger(photo.byteSize)) {
+    return makePayloadError('INVALID_PHOTO_PAYLOAD', '写真の byteSize は正の整数である必要があります');
+  }
 
   var maxAllowedFutureMs = nowMs + FUTURE_TIMESTAMP_SKEW_MS;
   if (photo.createdAt !== undefined) {
@@ -496,7 +518,7 @@ function validateDownloadPhotosRequest(request) {
  * 大量削除・全消去防止ガード (M5)
  */
 function checkMassDeleteGuard(serverBottles, mergedBottles, driveTrashCount) {
-  var existingActiveMap = {};
+  var existingActiveMap = Object.create(null);
   var existingActiveCount = 0;
   for (var i = 0; i < serverBottles.length; i++) {
     var sb = serverBottles[i];
@@ -506,7 +528,7 @@ function checkMassDeleteGuard(serverBottles, mergedBottles, driveTrashCount) {
     }
   }
 
-  var mergedMap = {};
+  var mergedMap = Object.create(null);
   var resultingActiveCount = 0;
   for (var j = 0; j < mergedBottles.length; j++) {
     var mb = mergedBottles[j];
@@ -571,7 +593,7 @@ function getSpreadsheetContext(spreadsheetId) {
 
     // appIdentifier と schemaVersion の整合性チェック (誤接続防止ハードストップ)
     var metaValues = syncMetaSheet.getDataRange().getValues();
-    var metaMap = {};
+    var metaMap = Object.create(null);
     for (var i = 1; i < metaValues.length; i++) {
       var k = String(metaValues[i][0]).trim();
       var v = String(metaValues[i][1]).trim();
@@ -748,7 +770,7 @@ function isSheetRowEmpty(row) {
 function readServerRecords(sheet, sheetLabel) {
   var values = sheet.getDataRange().getValues();
   var list = [];
-  var rowIndexById = {};
+  var rowIndexById = Object.create(null);
 
   for (var i = 1; i < values.length; i++) {
     var row = values[i];
@@ -996,12 +1018,12 @@ function handleSyncMetadata(request, ssContext, driveContext) {
   if (isInitialEmptyClient) {
     mergedBottles = serverBottles.slice();
   } else {
-    var serverBottleMap = {};
+    var serverBottleMap = Object.create(null);
     serverBottles.forEach(function (b) { serverBottleMap[b.id] = b; });
-    var clientBottleMap = {};
+    var clientBottleMap = Object.create(null);
     clientBottles.forEach(function (b) { clientBottleMap[b.id] = b; });
 
-    var allBottleIds = {};
+    var allBottleIds = Object.create(null);
     serverBottles.forEach(function (b) { allBottleIds[b.id] = true; });
     clientBottles.forEach(function (b) { allBottleIds[b.id] = true; });
 
@@ -1030,7 +1052,7 @@ function handleSyncMetadata(request, ssContext, driveContext) {
   }
 
   mergedBottles.sort(function (a, b) { return a.id.localeCompare(b.id); });
-  var bottleMap = {};
+  var bottleMap = Object.create(null);
   mergedBottles.forEach(function (b) { bottleMap[b.id] = b; });
 
   // B. 写真メタデータの LWW マージ (pendingDeletedPhotos も合流)
@@ -1038,9 +1060,9 @@ function handleSyncMetadata(request, ssContext, driveContext) {
   if (isInitialEmptyClient) {
     rawMergedPhotoMetas = serverPhotoMetas.slice();
   } else {
-    var serverPhotoMap = {};
+    var serverPhotoMap = Object.create(null);
     serverPhotoMetas.forEach(function (p) { serverPhotoMap[p.id] = p; });
-    var clientPhotoMap = {};
+    var clientPhotoMap = Object.create(null);
     clientPhotoMetas.forEach(function (p) { clientPhotoMap[p.id] = p; });
     pendingDeletedPhotos.forEach(function (pd) {
       var existing = clientPhotoMap[pd.id];
@@ -1049,7 +1071,7 @@ function handleSyncMetadata(request, ssContext, driveContext) {
       }
     });
 
-    var allPhotoIds = {};
+    var allPhotoIds = Object.create(null);
     serverPhotoMetas.forEach(function (p) { allPhotoIds[p.id] = true; });
     for (var cpId in clientPhotoMap) {
       allPhotoIds[cpId] = true;
@@ -1302,9 +1324,9 @@ function handleUploadPhoto(request, ssContext, driveContext) {
       id: photo.id,
       bottleId: photo.bottleId,
       mimeType: valRes.mimeType,
-      width: photo.width || 0,
-      height: photo.height || 0,
-      byteSize: photo.byteSize || 0,
+      width: photo.width,
+      height: photo.height,
+      byteSize: isPositiveInteger(photo.byteSize) ? photo.byteSize : valRes.decodedBytes.length,
       contentHash: photo.contentHash,
       driveFileId: finalDriveFileId,
       createdAt: photo.createdAt || nowIso,
@@ -1350,7 +1372,7 @@ function handleDownloadPhotos(request, ssContext, _driveContext) {
   }
 
   var metas = metasRes.records;
-  var metaMap = {};
+  var metaMap = Object.create(null);
   metas.forEach(function (m) { metaMap[m.id] = m; });
 
   var downloadedPhotos = [];
@@ -1361,19 +1383,28 @@ function handleDownloadPhotos(request, ssContext, _driveContext) {
       try {
         var file = DriveApp.getFileById(meta.driveFileId);
         if (!file.isTrashed()) {
+          if (!isPositiveInteger(meta.width) || !isPositiveInteger(meta.height)) {
+            return makeJsonResponse({
+              ok: false,
+              errorCode: 'CORRUPTED_SHEET_DATA',
+              message: 'Photos シートの画像寸法（width / height）が不正なためダウンロードできません (photoId: ' + meta.id + ')',
+            });
+          }
           var blob = file.getBlob();
           var mimeType = meta.mimeType || blob.getContentType() || 'image/jpeg';
-          var base64 = Utilities.base64Encode(blob.getBytes());
+          var bytes = blob.getBytes();
+          var base64 = Utilities.base64Encode(bytes);
           var dataUrl = 'data:' + mimeType + ';base64,' + base64;
+          var resolvedByteSize = isPositiveInteger(meta.byteSize) ? meta.byteSize : bytes.length;
 
           downloadedPhotos.push({
             id: meta.id,
             bottleId: meta.bottleId,
             mimeType: mimeType,
             dataUrl: dataUrl,
-            width: meta.width || 0,
-            height: meta.height || 0,
-            byteSize: meta.byteSize || 0,
+            width: meta.width,
+            height: meta.height,
+            byteSize: resolvedByteSize,
             contentHash: meta.contentHash,
             driveFileId: meta.driveFileId,
             createdAt: meta.createdAt,

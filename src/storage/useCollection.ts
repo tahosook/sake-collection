@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { BottleRecord, PhotoRecord, BottleStatus, BackupData } from '../types/sake';
 import {
   getAllBottles,
@@ -34,8 +34,10 @@ export interface UseCollectionReturn {
   allBottles: BottleRecord[];
   /** 有効な写真一覧 */
   photos: PhotoRecord[];
-  /** 読み込み中フラグ */
+  /** 初回読み込み中フラグ（再取得時は true に戻さず画面をアンマウントしない） */
   isLoading: boolean;
+  /** バックグラウンド再取得中フラグ */
+  isRefreshing: boolean;
   /** エラーメッセージ */
   error: string | null;
 
@@ -102,22 +104,40 @@ export function useCollection(): UseCollectionReturn {
   const [allBottles, setAllBottles] = useState<BottleRecord[]>([]);
   const [photos, setPhotos] = useState<PhotoRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const hasLoadedOnceRef = useRef<boolean>(false);
+  const refreshSeqRef = useRef<number>(0);
 
   const refresh = useCallback(async () => {
-    setIsLoading(true);
+    const seq = ++refreshSeqRef.current;
+    if (!hasLoadedOnceRef.current) {
+      setIsLoading(true);
+    } else {
+      setIsRefreshing(true);
+    }
     setError(null);
     try {
       const [loadedBottles, loadedPhotos] = await Promise.all([
         getAllBottles(true), // 全件取得
         getAllPhotos(false),
       ]);
+      if (seq !== refreshSeqRef.current) {
+        return;
+      }
       setAllBottles(loadedBottles);
       setPhotos(loadedPhotos);
+      hasLoadedOnceRef.current = true;
     } catch (err) {
+      if (seq !== refreshSeqRef.current) {
+        return;
+      }
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setIsLoading(false);
+      if (seq === refreshSeqRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, []);
 
@@ -262,6 +282,7 @@ export function useCollection(): UseCollectionReturn {
     allBottles,
     photos,
     isLoading,
+    isRefreshing,
     error,
     refresh,
     addBottle,

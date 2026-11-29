@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import { BackupData, BottleRecord, PhotoRecord } from '../types/sake';
 import { ExportBackupBlobResult, ImportBackupResult } from '../storage/db';
 import { validateBackupData } from '../domain/validation';
+import { getTodayDateString } from '../domain/bottleUtils';
 import { DownloadIcon, UploadIcon, CheckIcon } from './Icons';
 import { SyncSection } from './SyncSection';
 
@@ -78,7 +79,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
 
       const url = URL.createObjectURL(blob);
 
-      const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const today = getTodayDateString().replace(/-/g, '');
       const filename = `sake-collection-backup-${today}.json`;
 
       const link = document.createElement('a');

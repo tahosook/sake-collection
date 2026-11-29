@@ -16,6 +16,24 @@ const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const HASH_HEX_REGEX = /^[0-9a-f]{64}$/i;
 
 /**
+ * 出典 URL が http または https の有効な URL であるか判定する
+ */
+export function isValidHttpUrl(rawUrl: unknown): boolean {
+  if (typeof rawUrl !== 'string') {
+    return false;
+  }
+  try {
+    const parsedUrl = new URL(rawUrl);
+    return (
+      (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') &&
+      parsedUrl.hostname.length > 0
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * YYYY-MM-DD 形式の日付文字列が暦日として実在するか判定する
  * うるう年や各月の日数（2月29日/30日、4月31日等）の不正を検出
  */
@@ -264,16 +282,7 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
       return { success: false, error: `${prefix}sources[${i}] はオブジェクトである必要があります。` };
     }
     const s = src as Record<string, unknown>;
-    let isValidUrl = false;
-    if (typeof s['url'] === 'string') {
-      try {
-        const parsedUrl = new URL(s['url']);
-        isValidUrl = (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') && parsedUrl.hostname.length > 0;
-      } catch {
-        isValidUrl = false;
-      }
-    }
-    if (!isValidUrl) {
+    if (!isValidHttpUrl(s['url'])) {
       return { success: false, error: `${prefix}出典URL (sources[${i}].url) は http または https の有効なURL文字列である必要があります: ${String(s['url'])}` };
     }
     if (s['title'] !== undefined && typeof s['title'] !== 'string') {
