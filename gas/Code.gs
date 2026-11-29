@@ -33,6 +33,7 @@ var MASS_TRASH_MAX_FILES_PER_SYNC = 20;
 var VALID_CATEGORIES = [
   '日本酒',
   'ワイン',
+  'スパークリングワイン',
   'ウイスキー',
   'ジン',
   '焼酎',
@@ -40,6 +41,7 @@ var VALID_CATEGORIES = [
   'ブランデー',
   'シェリー',
   'ウォッカ',
+  '梅酒・果実酒',
   'その他',
 ];
 var VALID_STATUSES = ['unopened', 'opened', 'finished', 'disposed'];

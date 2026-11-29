@@ -608,6 +608,56 @@ describe('GAS バックエンド (gas/Code.gs) 恒常テスト (M2 / M3 / M5 / D
       ).toBe('INVALID_PAYLOAD');
     });
 
+    it('新設種類（スパークリングワイン・梅酒・果実酒）と既存10種を含む12種が sync_metadata で受理され、未定義種類は INVALID_PAYLOAD で拒否されること', () => {
+      const harness = createGasTestHarness();
+      const categories = [
+        '日本酒',
+        'ワイン',
+        'スパークリングワイン',
+        'ウイスキー',
+        'ジン',
+        '焼酎',
+        'ビール',
+        'ブランデー',
+        'シェリー',
+        'ウォッカ',
+        '梅酒・果実酒',
+        'その他',
+      ];
+      const bottles = categories.map((cat, idx) => ({
+        ...makeBottle(idx + 1, { name: `テスト_${cat}` }),
+        category: cat,
+      }));
+
+      const okRes = harness.post<{
+        ok: boolean;
+        bottles: Array<{ id: string; category: string }>;
+      }>({
+        action: 'sync_metadata',
+        passphrase: TEST_PASSPHRASE,
+        isInitialEmptyClient: false,
+        bottles,
+        photoMetas: [],
+      });
+      expect(okRes.ok).toBe(true);
+      expect(okRes.bottles).toHaveLength(12);
+      const syncedCategories = okRes.bottles.map((b) => b.category);
+      expect(syncedCategories).toContain('スパークリングワイン');
+      expect(syncedCategories).toContain('梅酒・果実酒');
+
+      for (const unknownCat of ['テキーラ', '存在しない酒類']) {
+        const rejectRes = harness.post({
+          action: 'sync_metadata',
+          passphrase: TEST_PASSPHRASE,
+          isInitialEmptyClient: false,
+          bottles: [{ ...makeBottle(99), category: unknownCat }],
+          photoMetas: [],
+        });
+        expect(rejectRes['ok']).toBe(false);
+        expect(rejectRes['errorCode']).toBe('INVALID_PAYLOAD');
+      }
+    });
+
     it('サーバー時刻 +24時間を超える未来の updatedAt は INVALID_TIMESTAMP で拒否し、+23時間は許可すること', () => {
       const harness = createGasTestHarness({ nowIso: '2026-11-19T00:00:00.000Z' });
 
