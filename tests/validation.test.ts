@@ -244,6 +244,47 @@ describe('validation ドメインロジックテスト', () => {
       expect(res.success).toBe(true);
     });
 
+    it('新設2種（スパークリングワイン・梅酒・果実酒）と既存泡ワインデータが検証通過し、許可外属性キーは拒否されること', () => {
+      const sparkling = SAMPLE_BOTTLES.find((b) => b.category === 'スパークリングワイン')!;
+      const umeshu = SAMPLE_BOTTLES.find((b) => b.category === '梅酒・果実酒')!;
+      expect(validateBottleRecord(sparkling).success).toBe(true);
+      expect(validateBottleRecord(umeshu).success).toBe(true);
+
+      // 旧10種時代の泡ワイン（wineType: '泡'）も後方互換で通過すること
+      const legacyBubbleWine = {
+        ...SAMPLE_BOTTLES.find((b) => b.category === 'ワイン')!,
+        categoryAttributes: {
+          grapeVarieties: 'シャルドネ',
+          region: 'シャンパーニュ',
+          wineType: '泡',
+          vintageYear: 2018,
+        },
+      };
+      expect(validateBottleRecord(legacyBubbleWine).success).toBe(true);
+
+      // スパークリングワインに wineType を入れると拒否されること
+      const badSparkling = {
+        ...sparkling,
+        categoryAttributes: { wineType: '泡' },
+      };
+      const badSparklingRes = validateBottleRecord(badSparkling);
+      expect(badSparklingRes.success).toBe(false);
+      if (!badSparklingRes.success) {
+        expect(badSparklingRes.error).toContain("許可されていない属性キー 'wineType'");
+      }
+
+      // 梅酒・果実酒に brewery を入れると拒否されること
+      const badUmeshu = {
+        ...umeshu,
+        categoryAttributes: { brewery: '誤ったキー' },
+      };
+      const badUmeshuRes = validateBottleRecord(badUmeshu);
+      expect(badUmeshuRes.success).toBe(false);
+      if (!badUmeshuRes.success) {
+        expect(badUmeshuRes.error).toContain("許可されていない属性キー 'brewery'");
+      }
+    });
+
     it('description の 4部構成フィールドが文字列でない場合は拒否されること', () => {
       const b1 = { ...SAMPLE_BOTTLES[0], description: 'not-an-object' };
       expect(validateBottleRecord(b1).success).toBe(false);

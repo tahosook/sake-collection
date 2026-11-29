@@ -6,6 +6,7 @@
 export const SAKE_CATEGORIES = [
   '日本酒',
   'ワイン',
+  'スパークリングワイン',
   'ウイスキー',
   'ジン',
   '焼酎',
@@ -13,6 +14,7 @@ export const SAKE_CATEGORIES = [
   'ブランデー',
   'シェリー',
   'ウォッカ',
+  '梅酒・果実酒',
   'その他',
 ] as const;
 
@@ -37,8 +39,15 @@ export interface NihonshuAttributes {
 export interface WineAttributes {
   grapeVarieties?: string;     // 品種
   region?: string;             // 産地
-  wineType?: string;           // タイプ（赤・白・泡・ロゼ・オレンジ等）
+  wineType?: string;           // タイプ（赤・白・ロゼ・オレンジ等）
   vintageYear?: number | null; // 年（ヴィンテージ）。まとめ表示の別銘柄判定に使用
+}
+
+export interface SparklingWineAttributes {
+  grapeVarieties?: string;     // 品種
+  region?: string;             // 産地
+  sparklingType?: string;      // タイプ・製法（白・ロゼ・ブリュット・瓶内二次発酵等）
+  vintageYear?: number | null; // 年（ヴィンテージ）。NV は null。まとめ表示の別銘柄判定に使用
 }
 
 export interface WhiskyAttributes {
@@ -76,6 +85,12 @@ export interface VodkaAttributes {
   region?: string;             // 産地
 }
 
+export interface FruitLiqueurAttributes {
+  fruit?: string;              // 主な果実（南高梅・柚子・白桃等）
+  baseLiquor?: string;         // ベース酒（日本酒・焼酎・ブランデー等）
+  producer?: string;           // 生産者・蔵元
+}
+
 export interface OtherAttributes {
   [key: string]: never;
 }
@@ -83,6 +98,7 @@ export interface OtherAttributes {
 export type CategoryAttributesMap = {
   '日本酒': NihonshuAttributes;
   'ワイン': WineAttributes;
+  'スパークリングワイン': SparklingWineAttributes;
   'ウイスキー': WhiskyAttributes;
   'ジン': GinAttributes;
   '焼酎': ShochuAttributes;
@@ -90,6 +106,7 @@ export type CategoryAttributesMap = {
   'ブランデー': BrandyAttributes;
   'シェリー': SherryAttributes;
   'ウォッカ': VodkaAttributes;
+  '梅酒・果実酒': FruitLiqueurAttributes;
   'その他': OtherAttributes;
 };
 
@@ -133,7 +150,7 @@ export interface BottleRecordBase<C extends SakeCategory> {
 
   // 基本属性
   name: string;                // 名前（必須）
-  category: C;                 // 種類（固定10種、必須）
+  category: C;                 // 種類（固定12種、必須）
   abv: number | null;          // 度数（%、例: 16.0）
   volumeMl: number | null;     // 容量（ml、例: 720, 750, 700）
   categoryAttributes: CategoryAttributesMap[C]; // 種類別の追加項目

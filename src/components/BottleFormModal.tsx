@@ -17,7 +17,11 @@ import {
   createReuseDraftFromBottle,
   createBottlesFromGeminiBatch,
 } from '../domain/bottleUtils';
-import { CATEGORY_ATTRIBUTE_LABELS } from '../domain/categories';
+import {
+  CATEGORY_ATTRIBUTE_LABELS,
+  hasVintageYearCategory,
+  migrateCategoryAttributesOnChange,
+} from '../domain/categories';
 import { isValidCalendarDate } from '../domain/validation';
 import { STATUS_LABELS } from '../domain/status';
 import {
@@ -343,7 +347,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
       return { hasDuplicate: false, breakdown: { inventory: 0, finished: 0, disposed: 0 }, matches: [] };
     }
     const numVol = volumeMl.trim() ? Number(volumeMl) : null;
-    const rawVintage = category === 'ワイン' ? attributes['vintageYear'] : undefined;
+    const rawVintage = hasVintageYearCategory(category) ? attributes['vintageYear'] : undefined;
     const numVintage =
       rawVintage !== undefined && rawVintage !== null && String(rawVintage).trim() !== ''
         ? Number(rawVintage)
@@ -687,9 +691,10 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
       finalDisposedDate = disposedDate.trim() || null;
     }
 
-    // 5. 属性整理
+    // 5. 属性整理（現在の種類で許可された属性キーのみ保持）
     const cleanAttributes: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(attributes)) {
+      if (!(key in currentAttributeLabels)) continue;
       if (val !== undefined && val !== null && val !== '') {
         if (key === 'vintageYear') {
           cleanAttributes[key] = typeof val === 'number' ? val : Number(val);
@@ -910,9 +915,37 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
                     value={category}
                     onChange={(e) => {
                       const newCat = e.target.value as SakeCategory;
+                      const nextAttrs = migrateCategoryAttributesOnChange(
+                        category,
+                        newCat,
+                        attributes
+                      );
+                      const nextAllowedKeys = CATEGORY_ATTRIBUTE_LABELS[newCat] ?? {};
                       setCategory(newCat);
-                      setAttributes({});
-                      markUserEdited('category');
+                      setAttributes(nextAttrs);
+                      setUserEditedFields((prev) => {
+                        const next = new Set<string>();
+                        for (const field of prev) {
+                          if (field.startsWith('categoryAttributes.')) {
+                            const attrKey = field.slice('categoryAttributes.'.length);
+                            if (attrKey in nextAllowedKeys) {
+                              next.add(field);
+                            }
+                          } else {
+                            next.add(field);
+                          }
+                        }
+                        if (
+                          category === 'ワイン' &&
+                          newCat === 'スパークリングワイン' &&
+                          prev.has('categoryAttributes.wineType') &&
+                          'sparklingType' in nextAttrs
+                        ) {
+                          next.add('categoryAttributes.sparklingType');
+                        }
+                        next.add('category');
+                        return next;
+                      });
                     }}
                     className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
                   >

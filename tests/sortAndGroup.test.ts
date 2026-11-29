@@ -8,7 +8,7 @@ import {
   normalizeSakeName,
 } from '../src/domain/sortAndGroup';
 import { SAMPLE_BOTTLES } from '../src/data/sampleData';
-import { WineAttributes } from '../src/types/sake';
+import { WineAttributes, SparklingWineAttributes } from '../src/types/sake';
 import { createNewBottle } from '../src/domain/bottleUtils';
 
 describe('sortAndGroup ドメインロジックテスト', () => {
@@ -55,6 +55,31 @@ describe('sortAndGroup ドメインロジックテスト', () => {
       expect(generateGroupKey(w2019)).toBe('ワイン::シャトー・グラン・レゼルヴ::750ml::2019');
       expect(generateGroupKey(w2018)).not.toBe(generateGroupKey(w2019));
     });
+
+    it('スパークリングワインの場合はヴィンテージ年を含め、年違いおよびNV(null)で別キーになること', () => {
+      const s2018 = SAMPLE_BOTTLES.find(
+        (b) =>
+          b.category === 'スパークリングワイン' &&
+          (b.categoryAttributes as SparklingWineAttributes).vintageYear === 2018
+      )!;
+      const s2019 = SAMPLE_BOTTLES.find(
+        (b) =>
+          b.category === 'スパークリングワイン' &&
+          (b.categoryAttributes as SparklingWineAttributes).vintageYear === 2019
+      )!;
+      const sNv = createNewBottle({
+        name: 'シャンパーニュ・ミレジメ・ブリュット',
+        category: 'スパークリングワイン',
+        volumeMl: 750,
+        categoryAttributes: { vintageYear: null },
+      });
+
+      expect(s2018).toBeDefined();
+      expect(s2019).toBeDefined();
+      expect(generateGroupKey(s2018)).toBe('スパークリングワイン::シャンパーニュ・ミレジメ・ブリュット::750ml::2018');
+      expect(generateGroupKey(s2019)).toBe('スパークリングワイン::シャンパーニュ・ミレジメ・ブリュット::750ml::2019');
+      expect(generateGroupKey(sNv)).toBe('スパークリングワイン::シャンパーニュ・ミレジメ・ブリュット::750ml::nv');
+    });
   });
 
   describe('compareBottles (1本単位の並び順)', () => {
@@ -77,14 +102,21 @@ describe('sortAndGroup ドメインロジックテスト', () => {
       expect(compareBottles(unopened, opened)).toBeGreaterThan(0);
     });
 
-    it('2. 種類順: SAKE_CATEGORIES の記載順（日本酒 → ワイン → ウイスキー...）に従うこと', () => {
+    it('2. 種類順: SAKE_CATEGORIES の記載順（日本酒 → ワイン → スパークリングワイン → ウイスキー... → 梅酒・果実酒 → その他）に従うこと', () => {
       const sake = createNewBottle({ name: '酒', category: '日本酒', status: 'unopened' });
       const wine = createNewBottle({ name: '酒', category: 'ワイン', status: 'unopened' });
+      const sparkling = createNewBottle({ name: '酒', category: 'スパークリングワイン', status: 'unopened' });
       const whisky = createNewBottle({ name: '酒', category: 'ウイスキー', status: 'unopened' });
+      const vodka = createNewBottle({ name: '酒', category: 'ウォッカ', status: 'unopened' });
+      const fruitLiqueur = createNewBottle({ name: '酒', category: '梅酒・果実酒', status: 'unopened' });
+      const other = createNewBottle({ name: '酒', category: 'その他', status: 'unopened' });
 
       expect(compareBottles(sake, wine)).toBeLessThan(0);
-      expect(compareBottles(wine, whisky)).toBeLessThan(0);
+      expect(compareBottles(wine, sparkling)).toBeLessThan(0);
+      expect(compareBottles(sparkling, whisky)).toBeLessThan(0);
       expect(compareBottles(whisky, sake)).toBeGreaterThan(0);
+      expect(compareBottles(vodka, fruitLiqueur)).toBeLessThan(0);
+      expect(compareBottles(fruitLiqueur, other)).toBeLessThan(0);
     });
 
     it('3. 有効購入日: 新しい日付が上（降順）に来ること', () => {
@@ -154,6 +186,25 @@ describe('sortAndGroup ドメインロジックテスト', () => {
       expect(wineGroups).toHaveLength(2);
       const years = wineGroups.map((g) => g.vintageYear).sort();
       expect(years).toEqual([2018, 2019]);
+    });
+
+    it('スパークリングワインのヴィンテージ違いおよびNVが別グループになること', () => {
+      const nvBottle = createNewBottle({
+        name: 'シャンパーニュ・ミレジメ・ブリュット',
+        category: 'スパークリングワイン',
+        volumeMl: 750,
+        categoryAttributes: { vintageYear: null },
+      });
+      const groups = groupBottlesForDisplay([...SAMPLE_BOTTLES, nvBottle]);
+      const sparklingGroups = groups.filter(
+        (g) => g.category === 'スパークリングワイン' && g.name === 'シャンパーニュ・ミレジメ・ブリュット'
+      );
+
+      expect(sparklingGroups).toHaveLength(3);
+      const years = sparklingGroups.map((g) => g.vintageYear);
+      expect(years).toContain(2018);
+      expect(years).toContain(2019);
+      expect(years).toContain(null);
     });
 
     it('飲み切り(finished)や手放した(disposed)は一覧グループ化から除外されること', () => {

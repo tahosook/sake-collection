@@ -33,9 +33,14 @@ export const CATEGORY_DESCRIPTION_AXES: Record<SakeCategory, DescriptionAxis> = 
     servingAxis: 'おすすめの温度帯（雪冷え〜花冷え〜常温〜ぬる燗〜熱燗）、合う料理の系統',
   },
   'ワイン': {
-    tasteAxis: '果実味、酸味、タンニン（渋み）・ボディ（重さ）または泡の質感、余韻',
+    tasteAxis: '果実味、酸味、タンニン（渋み）・ボディ（重さ）、余韻',
     backgroundAxis: '生産者（ドメーヌ／ワイナリー）、産地（AOC/GI等）と畑・ヴィンテージの特徴',
     servingAxis: '適温、グラスの形状や抜栓後の変化、相性の良い料理',
+  },
+  'スパークリングワイン': {
+    tasteAxis: '泡のきめ細かさや持続性、果実味・酸味・甘辛度（ドサージュ）、熟成由来の香り（ブリオッシュ・トースト等）と余韻',
+    backgroundAxis: '生産者（メゾン／ワイナリー）、産地（シャンパーニュ・カヴァ・プロセッコ等のAOC/DOC）と製法（瓶内二次発酵・シャルマ方式等）・熟成期間・ヴィンテージ／NVの特徴',
+    servingAxis: '適温（6〜10℃等）、グラスの形状（フルート／白ワイングラス等）、相性の良い料理や乾杯・食中酒としての楽しみ方',
   },
   'ウイスキー': {
     tasteAxis: 'ピート（スモーキーさ）の有無と強さ、樽由来の香味（シェリー樽・バーボン樽等）、甘みと余韻',
@@ -72,9 +77,14 @@ export const CATEGORY_DESCRIPTION_AXES: Record<SakeCategory, DescriptionAxis> = 
     backgroundAxis: '生産国・蒸留所、蒸留回数や濾過方法・仕込み水の特徴',
     servingAxis: '冷凍庫で冷やしてストレート、ソーダ・トニック割り、カクテルベース',
   },
+  '梅酒・果実酒': {
+    tasteAxis: '果実由来の香りと甘み・酸味のバランス、ベース酒（日本酒・焼酎・ブランデー等）のコクやアルコール感、口当たり（とろみ・果肉感・すっきり感）と余韻',
+    backgroundAxis: '生産者・蔵元の所在地や背景、使用果実の品種・産地、ベース酒や漬け込み・熟成などの製法の特徴',
+    servingAxis: 'ロック／ソーダ割り／ストレート／お湯割り／水割り等の定番の飲み方、温度帯や合う料理・デザート',
+  },
   'その他': {
     tasteAxis: '主原料・製法に由来する香り、甘み・酸味・苦味・アルコール感のバランス',
-    backgroundAxis: '生産者・産地、そのお酒の分類（リキュール・ラム・テキーラ等）と製法',
+    backgroundAxis: '生産者・産地、そのお酒の分類（ラム・テキーラ・紹興酒・ハーブ系リキュール・ミード等）と製法',
     servingAxis: 'ストレート／ロック／ソーダ割り等の定番の飲み方',
   },
 };
@@ -96,8 +106,11 @@ export function buildGeminiConsultationPrompt(options: {
 3. 文体は事実ベースで淡々と書き、「至高の」「極上の」「奇跡の」といった宣伝文句や誇張は禁止します。
 4. 解説（description）は4部構成（①ひとことで ②味わい ③背景 ④飲み方）とし、文字数は4部合計で300〜500字を目安としますが、不明点が多い場合は正確さを最優先して短くなって構いません。
 5. 相場目安（referencePrice）は、日本国内の販売情報（税込目安の整数・日本円のみ）から推定してください。容量（volumeMl）が異なる商品の相場は絶対に混ぜないでください。同一商品・同一容量と確認できない場合は無理に推定せず estimatedPriceYen を null にしてください。
-6. category は特定の種類を前提にせず、必ず写真（ラベル・ボトル形状・箱）とWeb情報の裏付けから判定し、次の10種類の中から最も適切なものを1つ選んでください:
+6. category は特定の種類を前提にせず、必ず写真（ラベル・ボトル形状・箱）とWeb情報の裏付けから判定し、次の${SAKE_CATEGORIES.length}種類の中から最も適切なものを1つ選んでください:
    [${categoryListJson}]
+   - 発泡性ワイン（シャンパーニュ・カヴァ・プロセッコ・クレマン・フランチャコルタ等）は「ワイン」ではなく「スパークリングワイン」を選んでください。
+   - 梅酒や果実を使ったリキュール（ゆず酒・もも酒・カシス等）は「その他」ではなく「梅酒・果実酒」を選んでください。
+   - テキーラ・ラム・紹興酒・ハーブ系リキュール・ミード等は「その他」を選んでください。
 
 【解説（description）の記述方針】
 写真とWeb情報から判定した category にふさわしい専門的な観点で、次の4部構成を書いてください。判定した種類以外の観点や用語は混ぜないでください。複数のお酒が写っている場合は、1本ごとに判定した種類に応じた観点で書いてください。
@@ -116,7 +129,8 @@ export function buildGeminiConsultationPrompt(options: {
 【categoryAttributes（種類別の主要属性キー）】
 種類に応じた主要属性のみを含め、不明な項目はキー自体を省略するか null にしてください。
 - 日本酒: brewery（蔵元）, ricePolishingRatio（精米歩合、例: "50%"）, specificName（特定名称、例: "純米大吟醸"）
-- ワイン: grapeVarieties（品種）, region（産地）, wineType（赤/白/泡等）, vintageYear（年、西暦数値またはnull）
+- ワイン: grapeVarieties（品種）, region（産地）, wineType（赤/白/ロゼ/オレンジ等）, vintageYear（年、西暦数値またはnull）
+- スパークリングワイン: grapeVarieties（品種）, region（産地）, sparklingType（タイプ・製法、例: "白・ブリュット（瓶内二次発酵）"）, vintageYear（年、西暦数値またはnull。NVはnull）
 - ウイスキー: distillery（蒸留所）, ageStatement（熟成年数、例: "12年"）
 - ジン: distillery（蒸留所）, botanicals（主なボタニカル）
 - 焼酎: ingredients（原材料）, brewery（蔵元）
@@ -124,6 +138,7 @@ export function buildGeminiConsultationPrompt(options: {
 - ブランデー: region（産地）, grade（等級、例: "XO"）
 - シェリー: sherryType（タイプ、例: "Fino"）, bodega（ボデガ）
 - ウォッカ: ingredients（原料）, region（産地）
+- 梅酒・果実酒: fruit（主な果実、例: "南高梅"）, baseLiquor（ベース酒、例: "日本酒"）, producer（生産者・蔵元）
 - その他: 空オブジェクト {}
 ※出力する JSON 内には /* */ や // などのコメントを一切含めないでください（純粋な JSON のみを出力してください）。
 
@@ -388,7 +403,7 @@ export function validateSingleGeminiItem(
   }
   const name = typeof obj['name'] === 'string' ? obj['name'].trim() : '';
 
-  // 2. 必須項目: category (固定10種)
+  // 2. 必須項目: category (固定12種)
   if (!isSakeCategory(obj['category'])) {
     const catStr = String(obj['category'] ?? '');
     errors.push(
@@ -456,7 +471,7 @@ export function validateSingleGeminiItem(
             categoryAttributes[key] = numYear;
           } else {
             categoryAttributes[key] = null;
-            warnings.push(`ワインの年号「${String(val)}」が不正だったため空欄にしました。`);
+            warnings.push(`${category}の年号（ヴィンテージ）「${String(val)}」が不正だったため空欄にしました。`);
           }
         } else {
           categoryAttributes[key] = String(val).trim();

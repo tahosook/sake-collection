@@ -11,6 +11,7 @@ import {
   PhotoRecord,
 } from '../types/sake';
 import { isValidCalendarDate } from './validation';
+import { hasVintageYearCategory } from './categories';
 import { generateGroupKey, normalizeSakeName } from './sortAndGroup';
 import { generateUuid } from './uuid';
 import type { GeminiImportPayload } from './geminiPrompt';
@@ -277,7 +278,7 @@ export function findDuplicateBottles(
     name: target.name,
     category: target.category,
     volumeMl: target.volumeMl ?? null,
-    categoryAttributes: (target.category === 'ワイン'
+    categoryAttributes: (hasVintageYearCategory(target.category)
       ? { vintageYear: target.vintageYear ?? null }
       : {}) as BottleRecord['categoryAttributes'],
   } as BottleRecord;

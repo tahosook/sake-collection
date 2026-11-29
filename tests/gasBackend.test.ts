@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createNewBottle } from '../src/domain/bottleUtils';
-import { BottleRecord, PhotoRecord, PhotoSyncMeta } from '../src/types/sake';
+import { BottleRecord, PhotoRecord, PhotoSyncMeta, SAKE_CATEGORIES } from '../src/types/sake';
 import { SAMPLE_PHOTOS } from '../src/data/sampleData';
 import { createGasTestHarness, GasHarness } from './helpers/gasTestHarness';
 
@@ -608,23 +608,9 @@ describe('GAS バックエンド (gas/Code.gs) 恒常テスト (M2 / M3 / M5 / D
       ).toBe('INVALID_PAYLOAD');
     });
 
-    it('新設種類（スパークリングワイン・梅酒・果実酒）と既存10種を含む12種が sync_metadata で受理され、未定義種類は INVALID_PAYLOAD で拒否されること', () => {
+    it('SAKE_CATEGORIES 全12種が sync_metadata で受理され、未定義種類は INVALID_PAYLOAD で拒否されること', () => {
       const harness = createGasTestHarness();
-      const categories = [
-        '日本酒',
-        'ワイン',
-        'スパークリングワイン',
-        'ウイスキー',
-        'ジン',
-        '焼酎',
-        'ビール',
-        'ブランデー',
-        'シェリー',
-        'ウォッカ',
-        '梅酒・果実酒',
-        'その他',
-      ];
-      const bottles = categories.map((cat, idx) => ({
+      const bottles = SAKE_CATEGORIES.map((cat, idx) => ({
         ...makeBottle(idx + 1, { name: `テスト_${cat}` }),
         category: cat,
       }));
@@ -640,10 +626,11 @@ describe('GAS バックエンド (gas/Code.gs) 恒常テスト (M2 / M3 / M5 / D
         photoMetas: [],
       });
       expect(okRes.ok).toBe(true);
-      expect(okRes.bottles).toHaveLength(12);
+      expect(okRes.bottles).toHaveLength(SAKE_CATEGORIES.length);
       const syncedCategories = okRes.bottles.map((b) => b.category);
-      expect(syncedCategories).toContain('スパークリングワイン');
-      expect(syncedCategories).toContain('梅酒・果実酒');
+      for (const cat of SAKE_CATEGORIES) {
+        expect(syncedCategories).toContain(cat);
+      }
 
       for (const unknownCat of ['テキーラ', '存在しない酒類']) {
         const rejectRes = harness.post({

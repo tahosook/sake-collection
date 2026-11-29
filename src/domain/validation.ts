@@ -61,7 +61,7 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
     return { success: false, error: `${prefix}名前は空にできません (id: ${b['id']})。` };
   }
 
-  // 種類 (固定10種)
+  // 種類 (固定12種)
   if (typeof b['category'] !== 'string' || !SAKE_CATEGORIES.includes(b['category'] as SakeCategory)) {
     return {
       success: false,

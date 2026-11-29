@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { BottleRecord } from '../types/sake';
 import { getTodayDateString } from '../domain/bottleUtils';
 import { validateBulkOpenedDate } from '../domain/bulkOpen';
+import { hasVintageYearCategory } from '../domain/categories';
 import { CategoryBadge } from './Badge';
 import { CloseIcon, CheckIcon } from './Icons';
 
@@ -141,8 +142,9 @@ export const BulkOpenConfirmModal: React.FC<BulkOpenConfirmModalProps> = ({
             </h3>
             <ul className="space-y-2">
               {selectedBottles.map((bottle) => {
-                const vintageYear =
-                  bottle.category === 'ワイン' ? bottle.categoryAttributes.vintageYear : null;
+                const vintageYear = hasVintageYearCategory(bottle.category)
+                  ? (bottle.categoryAttributes as { vintageYear?: number | null }).vintageYear ?? null
+                  : null;
                 return (
                   <li
                     key={bottle.id}

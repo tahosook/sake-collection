@@ -9,7 +9,7 @@ import {
   detectIntraBatchDuplicates,
 } from '../domain/bottleUtils';
 import { cropPhotoRecordToNewPhotoRecord } from '../domain/photoUtils';
-import { CATEGORY_ATTRIBUTE_LABELS } from '../domain/categories';
+import { CATEGORY_ATTRIBUTE_LABELS, hasVintageYearCategory } from '../domain/categories';
 import { CloseIcon, BottlePlaceholderIcon, SparklesIcon } from './Icons';
 
 export interface GeminiBatchImportModalProps {
@@ -363,7 +363,17 @@ export const GeminiBatchImportModal: React.FC<GeminiBatchImportModalProps> = ({
               const isPhotoChecked = itemPhotoEnabled[idx] ?? true;
 
               // 重複判定
-              const dupInfo = findDuplicateBottles(allBottles, item.data);
+              const rawVintage = hasVintageYearCategory(item.data.category)
+                ? item.data.categoryAttributes['vintageYear']
+                : undefined;
+              const numVintage =
+                rawVintage !== undefined && rawVintage !== null && String(rawVintage).trim() !== ''
+                  ? Number(rawVintage)
+                  : null;
+              const dupInfo = findDuplicateBottles(allBottles, {
+                ...item.data,
+                vintageYear: numVintage !== null && !isNaN(numVintage) ? numVintage : null,
+              });
               const totalDupCount =
                 dupInfo.breakdown.inventory + dupInfo.breakdown.finished + dupInfo.breakdown.disposed;
               const intraDup = intraDuplicatesMap.get(idx);

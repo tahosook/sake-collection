@@ -148,7 +148,7 @@ function verifySampleData(): void {
     assert((statusCounts[status] ?? 0) > 0, `サンプルデータに状態 '${status}' のボトルが存在しません`);
   }
 
-  // 固定10種類すべてが存在することを確認
+  // 固定12種類すべてが存在することを確認
   for (const cat of SAKE_CATEGORIES) {
     assert((categoryCounts[cat] ?? 0) > 0, `サンプルデータに種類 '${cat}' のボトルが存在しません`);
   }
@@ -630,6 +630,37 @@ function verifyNoSecretsOrCrossAppIdentifiers(): void {
   console.log('✓ 秘密情報・他アプリ識別子混入防止検査完了: 混入なし (完全分離確認済)');
 }
 
+/**
+ * 6. gas/Code.gs の VALID_CATEGORIES と src/types/sake.ts の SAKE_CATEGORIES の完全一致検査
+ */
+function verifyGasValidCategoriesAlignment(): void {
+  console.log('--- 6. GAS VALID_CATEGORIES と SAKE_CATEGORIES の一致検査 ---');
+  const gasPath = path.resolve(process.cwd(), 'gas', 'Code.gs');
+  assert(fs.existsSync(gasPath), 'gas/Code.gs が見つかりません');
+
+  const gasSource = fs.readFileSync(gasPath, 'utf8');
+  const match = gasSource.match(/var\s+VALID_CATEGORIES\s*=\s*\[([\s\S]*?)\];/);
+  assert(match !== null && match[1] !== undefined, 'gas/Code.gs に VALID_CATEGORIES 定義が見つかりません');
+
+  const gasCategories = Array.from(match[1].matchAll(/'([^']+)'|"([^"]+)"/g)).map(
+    (m) => m[1] ?? m[2] ?? ''
+  );
+
+  assert(
+    gasCategories.length === SAKE_CATEGORIES.length,
+    `gas/Code.gs の VALID_CATEGORIES 件数 (${gasCategories.length}) が SAKE_CATEGORIES (${SAKE_CATEGORIES.length}) と一致しません`
+  );
+
+  for (let i = 0; i < SAKE_CATEGORIES.length; i++) {
+    assert(
+      gasCategories[i] === SAKE_CATEGORIES[i],
+      `gas/Code.gs の VALID_CATEGORIES[${i}] ('${String(gasCategories[i])}') が SAKE_CATEGORIES[${i}] ('${SAKE_CATEGORIES[i]}') と一致しません`
+    );
+  }
+
+  console.log(`✓ GAS VALID_CATEGORIES 一致検査完了: ${gasCategories.length}種・順序完全一致`);
+}
+
 function main(): void {
   try {
     verifySampleData();
@@ -637,6 +668,7 @@ function main(): void {
     verifyNoRealPhotosOrData();
     verifyNoDirectLlmApi();
     verifyNoSecretsOrCrossAppIdentifiers();
+    verifyGasValidCategoriesAlignment();
     console.log('\n[verify:data] 全ての検証に成功しました (exit 0)');
     process.exit(0);
   } catch (error) {
