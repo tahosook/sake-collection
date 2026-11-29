@@ -875,7 +875,6 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
 
             {/* ②・③ Gemini 相談・取り込みセクション */}
             <GeminiConsultSection
-              categoryHint={category}
               onImportPayload={handleImportGeminiPayload}
               onImportBatch={handleImportBatch}
               isEditing={isEditing}

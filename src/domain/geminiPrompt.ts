@@ -83,20 +83,10 @@ export const CATEGORY_DESCRIPTION_AXES: Record<SakeCategory, DescriptionAxis> = 
  * Gemini 相談用プロンプトを構築する純粋関数
  */
 export function buildGeminiConsultationPrompt(options: {
-  categoryHint?: SakeCategory;
   todayDate?: string;
 } = {}): string {
   const today = options.todayDate ?? getTodayDateString();
-  const categoryHint = options.categoryHint;
-  let categoryHintText = '';
-  if (categoryHint) {
-    const axes = CATEGORY_DESCRIPTION_AXES[categoryHint];
-    categoryHintText = `※お酒の種類ヒント: 「${categoryHint}」の可能性が高いです。
-【${categoryHint}の解説（description）の記述軸】
-- ②味わい: ${axes.tasteAxis}
-- ③背景: ${axes.backgroundAxis}
-- ④飲み方: ${axes.servingAxis}`;
-  }
+  const categoryListJson = SAKE_CATEGORIES.map((cat) => `"${cat}"`).join(', ');
 
   return `添付した写真（お酒の表ラベル、裏ラベル、箱など）から情報を読み取り、Web検索で裏付けを取った上で、下記のJSON形式のみを出力してください。挨拶や補足文は一切含めず、JSONのコードブロック1つだけを出力してください。
 
@@ -106,10 +96,15 @@ export function buildGeminiConsultationPrompt(options: {
 3. 文体は事実ベースで淡々と書き、「至高の」「極上の」「奇跡の」といった宣伝文句や誇張は禁止します。
 4. 解説（description）は4部構成（①ひとことで ②味わい ③背景 ④飲み方）とし、文字数は4部合計で300〜500字を目安としますが、不明点が多い場合は正確さを最優先して短くなって構いません。
 5. 相場目安（referencePrice）は、日本国内の販売情報（税込目安の整数・日本円のみ）から推定してください。容量（volumeMl）が異なる商品の相場は絶対に混ぜないでください。同一商品・同一容量と確認できない場合は無理に推定せず estimatedPriceYen を null にしてください。
-6. category は必ず次の10種類の中から最も適切なものを1つ選んでください:
-   ["日本酒", "ワイン", "ウイスキー", "ジン", "焼酎", "ビール", "ブランデー", "シェリー", "ウォッカ", "その他"]
+6. category は特定の種類を前提にせず、必ず写真（ラベル・ボトル形状・箱）とWeb情報の裏付けから判定し、次の10種類の中から最も適切なものを1つ選んでください:
+   [${categoryListJson}]
 
-${categoryHintText}
+【解説（description）の記述方針】
+写真とWeb情報から判定した category にふさわしい専門的な観点で、次の4部構成を書いてください。判定した種類以外の観点や用語は混ぜないでください。複数のお酒が写っている場合は、1本ごとに判定した種類に応じた観点で書いてください。
+- ①ひとことで: そのお酒の分類・位置づけと特徴の要約（1〜2文）
+- ②味わい: その種類で重視される香り・香味の特徴、バランス、口当たりや余韻
+- ③背景: 生産者（蔵元・ワイナリー・蒸留所・醸造所等）の所在地や歴史、産地・原料・製法・熟成などの特徴
+- ④飲み方: その種類に適した温度帯・グラス・割り方など定番の楽しみ方と、相性の良い料理
 
 【複数のお酒が写っている場合（最大6本まで）】
 写真に複数のお酒が写っている場合は、左（または上）に写っているお酒から順に、下記フォーマットのオブジェクトに「cropBox」を追加したJSON配列（[ { ... }, { ... } ]、最大6本まで）として出力してください。
@@ -133,6 +128,7 @@ ${categoryHintText}
 ※出力する JSON 内には /* */ や // などのコメントを一切含めないでください（純粋な JSON のみを出力してください）。
 
 【出力JSONフォーマット】
+※下記は出力形式の見本（1例）です。実際の出力では、category・categoryAttributes・数値・解説をすべて写真から判定したお酒の内容に置き換えてください。
 \`\`\`json
 {
   "name": "銘柄名・商品名（特定名称や年号を含めた正式名称）",
@@ -146,9 +142,9 @@ ${categoryHintText}
   },
   "description": {
     "summary": "① ひとことで（概要と特徴、1〜2文）",
-    "tasteProfile": "② 味わい（香り・甘辛・酸味・ボディ・キレなど、種類に応じた軸で淡々と記述）",
-    "background": "③ 背景・歴史（生産者の所在地や歴史、製法・原材料・こだわりの背景）",
-    "servingSuggestion": "④ おすすめの飲み方（適した温度帯やグラス、割り方、合わせる料理）"
+    "tasteProfile": "② 味わい（判定した種類にふさわしい観点で香り・バランス・口当たり・余韻を淡々と記述）",
+    "background": "③ 背景・歴史（生産者の所在地や歴史、産地・原料・製法・熟成などの背景）",
+    "servingSuggestion": "④ おすすめの飲み方（判定した種類に適した温度帯・グラス・割り方、合わせる料理）"
   },
   "sources": [
     {
