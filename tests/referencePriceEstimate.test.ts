@@ -312,6 +312,21 @@ describe('referencePriceEstimate ドメインロジックテスト', () => {
       expect(stringPriceRes.success).toBe(false);
       if (!stringPriceRes.success) expect(stringPriceRes.failure.kind).toBe('invalid_schema');
     });
+
+    it('estimatedPriceYen キーが欠落または undefined の場合は unestimable_null ではなく invalid_schema となること', () => {
+      for (const payload of [
+        { status: 'ok', referencePrice: {} },
+        { status: 'ok', referencePrice: { fetchedDate: '2026-11-29', note: 'メモのみ' } },
+        { status: 'ok', referencePrice: { estimatedPriceYen: undefined, note: 'undefined値' } },
+      ]) {
+        const res = parseAndValidateReferencePriceEstimateJson(payload);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.failure.kind).toBe('invalid_schema');
+          expect(res.failure.title).toContain('estimatedPriceYen');
+        }
+      }
+    });
   });
 
   describe('3. レコード適用・非破壊・スキーマ検証・同期マージ整合（applyReferencePriceEstimate）', () => {

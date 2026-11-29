@@ -306,7 +306,23 @@ export function parseAndValidateReferencePriceEstimateJson(
     };
   }
 
-  // 3. estimatedPriceYen の数値チェックおよび null 時の根拠不足判定
+  // 3. estimatedPriceYen キーの存在チェックおよび数値/null判定
+  // （parseEstimatedPriceYen は登録取り込み互換のため undefined を null 扱いするため、ここでは先にキー存在を必須とする）
+  if (
+    !Object.hasOwn(rawRefPrice, 'estimatedPriceYen') ||
+    rawRefPrice['estimatedPriceYen'] === undefined
+  ) {
+    return {
+      success: false,
+      failure: {
+        kind: 'invalid_schema',
+        title: '相場目安の金額（estimatedPriceYen）が含まれていません',
+        reasons: ['referencePrice オブジェクトに estimatedPriceYen が指定されていません。'],
+        hint: 'estimatedPriceYen は 0 以上の数値または明示的な null として出力させてください。',
+      },
+    };
+  }
+
   const priceRes = parseEstimatedPriceYen(rawRefPrice['estimatedPriceYen']);
   if (!priceRes.valid) {
     return {
