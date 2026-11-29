@@ -7,6 +7,7 @@ import {
   isSakeCategory,
   CATEGORY_ATTRIBUTE_LABELS,
   hasVintageYearCategory,
+  isAllowedCategoryAttributeKey,
   migrateCategoryAttributesOnChange,
 } from '../src/domain/categories';
 import { STATUS_LABELS } from '../src/domain/status';
@@ -86,6 +87,23 @@ describe('PR #1 検証環境セットアップテスト', () => {
         specificName: '純米酒',
       })
     ).toEqual({});
+
+    // プロトタイプ由来のキー（constructor / toString / __proto__）が許可・引き継ぎされないこと
+    const protoAttrs = JSON.parse(
+      '{"brewery":"テスト蔵","constructor":"bad","toString":"bad","__proto__":"bad"}'
+    ) as Record<string, string | number>;
+    const migratedSame = migrateCategoryAttributesOnChange('日本酒', '日本酒', protoAttrs);
+    expect(Object.keys(migratedSame)).toEqual(['brewery']);
+    const migratedCross = migrateCategoryAttributesOnChange('日本酒', '焼酎', protoAttrs);
+    expect(Object.keys(migratedCross)).toEqual(['brewery']);
+  });
+
+  it('isAllowedCategoryAttributeKey がプロトタイプ由来のキーを拒否すること', () => {
+    expect(isAllowedCategoryAttributeKey('日本酒', 'brewery')).toBe(true);
+    for (const protoKey of ['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__']) {
+      expect(isAllowedCategoryAttributeKey('日本酒', protoKey)).toBe(false);
+      expect(isAllowedCategoryAttributeKey('その他', protoKey)).toBe(false);
+    }
   });
 
   it('サンプルデータに固定4状態と固定12種類がすべて含まれていること', () => {
@@ -156,7 +174,7 @@ describe('PR #1 検証環境セットアップテスト', () => {
     for (const bottle of SAMPLE_BOTTLES) {
       const allowedAttrs = CATEGORY_ATTRIBUTE_LABELS[bottle.category];
       for (const key of Object.keys(bottle.categoryAttributes)) {
-        expect(key in allowedAttrs).toBe(true);
+        expect(Object.hasOwn(allowedAttrs, key)).toBe(true);
       }
     }
 

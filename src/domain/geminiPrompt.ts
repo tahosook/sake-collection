@@ -7,7 +7,7 @@ import {
   ReferencePriceInfo,
   BottleRecord,
 } from '../types/sake';
-import { CATEGORY_ATTRIBUTE_LABELS, isSakeCategory } from './categories';
+import { isAllowedCategoryAttributeKey, isSakeCategory } from './categories';
 import { isValidCalendarDate } from './validation';
 import { getTodayDateString, CreateBottleInput } from './bottleUtils';
 import { NormalizedCropBox } from './photoUtils';
@@ -457,12 +457,11 @@ export function validateSingleGeminiItem(
 
   // 6. 種類別追加属性: categoryAttributes
   const categoryAttributes: Record<string, string | number | null> = {};
-  const allowedAttrs = CATEGORY_ATTRIBUTE_LABELS[category];
 
   if (typeof obj['categoryAttributes'] === 'object' && obj['categoryAttributes'] !== null && !Array.isArray(obj['categoryAttributes'])) {
     const rawAttrs = obj['categoryAttributes'] as Record<string, unknown>;
     for (const [key, val] of Object.entries(rawAttrs)) {
-      if (key in allowedAttrs) {
+      if (isAllowedCategoryAttributeKey(category, key)) {
         if (val === null || val === undefined || val === '' || val === '不明') {
           categoryAttributes[key] = null;
         } else if (key === 'vintageYear') {

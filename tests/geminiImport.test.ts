@@ -342,6 +342,19 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       }
     });
 
+    it('プロトタイプ由来の属性キー（constructor / toString / __proto__）は除外され警告が出ること', () => {
+      const jsonWithProtoKeys =
+        '{"name":"プロトタイプ検査酒","category":"日本酒","categoryAttributes":{"brewery":"山田蔵","constructor":"x","toString":"y","__proto__":"z"}}';
+      const res = parseAndValidateGeminiJson(jsonWithProtoKeys);
+      expect(res.success).toBe(true);
+      if (res.success) {
+        expect(Object.keys(res.data.categoryAttributes)).toEqual(['brewery']);
+        expect(res.warnings.some((w) => w.includes('constructor'))).toBe(true);
+        expect(res.warnings.some((w) => w.includes('toString'))).toBe(true);
+        expect(res.warnings.some((w) => w.includes('__proto__'))).toBe(true);
+      }
+    });
+
     it('不正な出典URLは除外され警告が出ること', () => {
       const invalidSources = JSON.stringify({
         name: 'ワイン',

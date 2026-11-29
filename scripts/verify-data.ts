@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SAMPLE_BOTTLES, SAMPLE_PHOTOS } from '../src/data/sampleData';
 import { SAKE_CATEGORIES, BOTTLE_STATUSES, BottleRecord } from '../src/types/sake';
-import { CATEGORY_ATTRIBUTE_LABELS } from '../src/domain/categories';
+import { isAllowedCategoryAttributeKey } from '../src/domain/categories';
 import { isValidCalendarDate } from '../src/domain/validation';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -87,11 +87,10 @@ function verifySampleData(): void {
     }
 
     // 種類別追加属性のキー検査（許可された属性キーのみが存在するか）
-    const allowedAttrs = CATEGORY_ATTRIBUTE_LABELS[bottle.category];
     const actualAttrKeys = Object.keys(bottle.categoryAttributes);
     for (const key of actualAttrKeys) {
       assert(
-        key in allowedAttrs,
+        isAllowedCategoryAttributeKey(bottle.category, key),
         `種類 '${bottle.category}' に許可されていない属性キー '${key}' が含まれています (bottle: ${bottle.id})`
       );
     }

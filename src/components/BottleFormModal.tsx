@@ -20,6 +20,7 @@ import {
 import {
   CATEGORY_ATTRIBUTE_LABELS,
   hasVintageYearCategory,
+  isAllowedCategoryAttributeKey,
   migrateCategoryAttributesOnChange,
 } from '../domain/categories';
 import { isValidCalendarDate } from '../domain/validation';
@@ -694,7 +695,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     // 5. 属性整理（現在の種類で許可された属性キーのみ保持）
     const cleanAttributes: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(attributes)) {
-      if (!(key in currentAttributeLabels)) continue;
+      if (!isAllowedCategoryAttributeKey(category, key)) continue;
       if (val !== undefined && val !== null && val !== '') {
         if (key === 'vintageYear') {
           cleanAttributes[key] = typeof val === 'number' ? val : Number(val);
@@ -920,7 +921,6 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
                         newCat,
                         attributes
                       );
-                      const nextAllowedKeys = CATEGORY_ATTRIBUTE_LABELS[newCat] ?? {};
                       setCategory(newCat);
                       setAttributes(nextAttrs);
                       setUserEditedFields((prev) => {
@@ -928,7 +928,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
                         for (const field of prev) {
                           if (field.startsWith('categoryAttributes.')) {
                             const attrKey = field.slice('categoryAttributes.'.length);
-                            if (attrKey in nextAllowedKeys) {
+                            if (isAllowedCategoryAttributeKey(newCat, attrKey)) {
                               next.add(field);
                             }
                           } else {
@@ -939,7 +939,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
                           category === 'ワイン' &&
                           newCat === 'スパークリングワイン' &&
                           prev.has('categoryAttributes.wineType') &&
-                          'sparklingType' in nextAttrs
+                          Object.hasOwn(nextAttrs, 'sparklingType')
                         ) {
                           next.add('categoryAttributes.sparklingType');
                         }

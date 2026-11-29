@@ -27,6 +27,7 @@ export function extractSearchableText(bottle: BottleRecord): string {
   const allowedKeys = Object.keys(CATEGORY_ATTRIBUTE_LABELS[bottle.category] ?? {});
 
   for (const key of allowedKeys) {
+    if (!Object.hasOwn(attrs, key)) continue;
     const val = attrs[key];
     if (typeof val === 'string' && val.trim().length > 0) {
       parts.push(val);

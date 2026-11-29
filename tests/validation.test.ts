@@ -283,6 +283,19 @@ describe('validation ドメインロジックテスト', () => {
       if (!badUmeshuRes.success) {
         expect(badUmeshuRes.error).toContain("許可されていない属性キー 'brewery'");
       }
+
+      // プロトタイプ由来のキー（constructor / toString / __proto__）が拒否されること
+      for (const protoKey of ['constructor', 'toString', '__proto__']) {
+        const rawWithProto = JSON.parse(
+          JSON.stringify({ ...SAMPLE_BOTTLES[0] })
+        ) as Record<string, unknown>;
+        rawWithProto['categoryAttributes'] = JSON.parse(`{"${protoKey}":"evil"}`);
+        const protoRes = validateBottleRecord(rawWithProto);
+        expect(protoRes.success).toBe(false);
+        if (!protoRes.success) {
+          expect(protoRes.error).toContain(`許可されていない属性キー '${protoKey}'`);
+        }
+      }
     });
 
     it('description の 4部構成フィールドが文字列でない場合は拒否されること', () => {
