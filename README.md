@@ -19,6 +19,7 @@ https://sake-collection-cs2.pages.dev/ （Cloudflare Pages で公開中。利用
 - [全体点検修正 設計書](docs/audit-fixes-design.md)
 - [ワイド画面レイアウト変更 設計書](docs/wide-layout-design.md)
 - [一覧からのまとめて開封 機能設計書](docs/bulk-open-design.md)
+- [説明の修正 機能設計書](docs/explanation-correction-design.md)
 - [障害・設計判断ログ](docs/decisions-and-incidents.md)
 - [公開・運用手順書](docs/step4-operations.md)
 - 開発ルール：[AGENTS.md](AGENTS.md)
