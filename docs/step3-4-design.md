@@ -1,6 +1,7 @@
 # sake-collection ステップ3の残り・ステップ4（同期と公開）詳細設計
 
 作成: Antigravity の Argon（2026-11-09）。
+ステータス: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）
 要件の正本は docs/requirements.md、全体設計は docs/architecture.md、ステップ1・2設計は docs/step1-design.md・docs/step2-design.md、開発ルールは AGENTS.md。
 
 ---

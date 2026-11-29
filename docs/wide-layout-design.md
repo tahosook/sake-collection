@@ -1,6 +1,7 @@
 # sake-collection ワイド画面レイアウト変更 設計書（A案）
 
 作成: Antigravity の Argon（2026-11-20）。
+ステータス: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）
 開発ルール: [AGENTS.md](../AGENTS.md) ／ ステップ1設計: [step1-design.md](step1-design.md)
 
 ---

@@ -1,6 +1,7 @@
 # sake-collection ステップ2 詳細設計・受入条件
 
 作成: Antigravity の Argon（2026-11-09）。全体設計は docs/architecture.md、要件は docs/requirements.md、ステップ1設計は docs/step1-design.md、開発ルールは AGENTS.md。
+ステータス: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）
 ステップ2の範囲：登録フロー。写真の端末内保持（IndexedDB）・Gemini 相談プロンプト生成・結果 JSON 取り込み検証・4部構成解説と出典・相場目安推定・手編集項目の上書き保護・重複警告・既存銘柄からの流用・複数本一括登録・登録後の編集と削除。
 
 ---

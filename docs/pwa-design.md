@@ -1,6 +1,7 @@
 # sake-collection PWA 化 詳細設計書
 
 作成: Antigravity の Argon（2026-11-13）
+ステータス: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）
 対象: `sake-collection` の PWA（Progressive Web App）化（Web App Manifest・アイコン・Service Worker・オフライン対応）
 関連文書: `AGENTS.md`, `docs/requirements.md`, `docs/architecture.md`, `docs/step3-4-design.md`, `docs/step4-operations.md`
 
