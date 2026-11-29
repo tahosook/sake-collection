@@ -37,6 +37,9 @@ export interface BottleDetailModalProps {
   onOpenCountAdjustment?: (bottle: BottleRecord) => void;
   adjustmentNotice?: string | null;
   onDismissAdjustmentNotice?: () => void;
+  onOpenReferencePriceEstimate?: (bottle: BottleRecord) => void;
+  referencePriceNotice?: string | null;
+  onDismissReferencePriceNotice?: () => void;
 }
 
 export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
@@ -54,6 +57,9 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
   onOpenCountAdjustment,
   adjustmentNotice,
   onDismissAdjustmentNotice,
+  onOpenReferencePriceEstimate,
+  referencePriceNotice,
+  onDismissReferencePriceNotice,
 }) => {
   const [activePhotoIndex, setActivePhotoIndex] = useState<number>(0);
   const [isChangingStatus, setIsChangingStatus] = useState<boolean>(false);
@@ -566,53 +572,115 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
 
             {/* 相場目安（購入価格とは別欄） */}
             <div className="bg-amber-50/60 p-4 rounded-2xl border border-amber-200 space-y-2">
-              <h2 className="text-xs font-bold text-amber-800 uppercase tracking-wider">
-                相場目安（市場参考値）
-              </h2>
-              {bottle.referencePrice ? (() => {
+              {(() => {
                 const refPrice = bottle.referencePrice;
-                const hasPrice = refPrice.estimatedPriceYen !== null;
-                const isInferred = hasPrice && refPrice.estimationBasis === 'inferred';
+                const hasPrice =
+                  refPrice !== null && refPrice.estimatedPriceYen !== null;
+                const isInferred =
+                  hasPrice && refPrice.estimationBasis === 'inferred';
                 return (
-                  <div className="space-y-1.5 text-xs text-amber-900">
-                    <div>
-                      <span className="text-amber-700 block">
-                        {isInferred ? '推測相場:' : '推定相場:'}
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                        <span className="text-sm font-bold text-amber-950">
-                          {refPrice.estimatedPriceYen !== null
-                            ? `¥${refPrice.estimatedPriceYen.toLocaleString()}`
-                            : '未取得'}
-                        </span>
-                        {hasPrice && (
-                          <ReferencePriceBasisBadge basis={refPrice.estimationBasis} />
+                  <>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h2 className="text-xs font-bold text-amber-800 uppercase tracking-wider">
+                        相場目安（市場参考値）
+                      </h2>
+                      {onOpenReferencePriceEstimate && hasPrice && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenReferencePriceEstimate(bottle)}
+                          className="min-h-touch px-2.5 py-1 bg-white hover:bg-amber-100/70 border border-amber-300 text-amber-900 text-xs font-bold rounded-xl transition inline-flex items-center gap-1"
+                        >
+                          <SparklesIcon className="w-3.5 h-3.5 text-amber-600" />
+                          <span>再推定</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {referencePriceNotice && (
+                      <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span>{referencePriceNotice}</span>
+                        </div>
+                        {onDismissReferencePriceNotice && (
+                          <button
+                            type="button"
+                            onClick={onDismissReferencePriceNotice}
+                            aria-label="相場目安更新の通知を閉じる"
+                            className="min-h-touch min-w-touch p-1 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
+                          >
+                            <CloseIcon className="w-4 h-4" />
+                          </button>
                         )}
                       </div>
-                    </div>
-                    <div>
-                      <span className="text-amber-700 block">取得日:</span>
-                      <span className="font-medium">
-                        {refPrice.fetchedDate ?? '未記録'}
-                      </span>
-                    </div>
-                    {isInferred ? (
-                      <div className="text-xs text-amber-950 bg-orange-50/80 border border-orange-200/80 rounded-lg px-2.5 py-1.5 leading-relaxed">
-                        <span className="font-semibold text-orange-900">推測根拠: </span>
-                        <span>{refPrice.note || '未記載'}</span>
+                    )}
+
+                    {refPrice ? (
+                      <div className="space-y-1.5 text-xs text-amber-900">
+                        <div>
+                          <span className="text-amber-700 block">
+                            {isInferred ? '推測相場:' : '推定相場:'}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                            <span className="text-sm font-bold text-amber-950">
+                              {refPrice.estimatedPriceYen !== null
+                                ? `¥${refPrice.estimatedPriceYen.toLocaleString()}`
+                                : '未取得'}
+                            </span>
+                            {hasPrice && (
+                              <ReferencePriceBasisBadge basis={refPrice.estimationBasis} />
+                            )}
+                          </div>
+                        </div>
+                        <div>
+                          <span className="text-amber-700 block">取得日:</span>
+                          <span className="font-medium">
+                            {refPrice.fetchedDate ?? '未記録'}
+                          </span>
+                        </div>
+                        {isInferred ? (
+                          <div className="text-xs text-amber-950 bg-orange-50/80 border border-orange-200/80 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                            <span className="font-semibold text-orange-900">推測根拠: </span>
+                            <span>{refPrice.note || '未記載'}</span>
+                          </div>
+                        ) : (
+                          refPrice.note && (
+                            <div className="text-[11px] text-amber-800 italic">
+                              補足: {refPrice.note}
+                            </div>
+                          )
+                        )}
+                        {!hasPrice && onOpenReferencePriceEstimate && (
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              onClick={() => onOpenReferencePriceEstimate(bottle)}
+                              className="min-h-touch px-3 py-1.5 bg-white hover:bg-amber-100/70 border border-amber-300 text-amber-900 text-xs font-bold rounded-xl transition inline-flex items-center gap-1.5"
+                            >
+                              <SparklesIcon className="w-3.5 h-3.5 text-amber-600" />
+                              <span>相場目安を調べる</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ) : (
-                      refPrice.note && (
-                        <div className="text-[11px] text-amber-800 italic">
-                          補足: {refPrice.note}
-                        </div>
-                      )
+                      <div className="space-y-2 py-1">
+                        <p className="text-xs text-stone-400">相場目安データはありません</p>
+                        {onOpenReferencePriceEstimate && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenReferencePriceEstimate(bottle)}
+                            className="min-h-touch px-3 py-1.5 bg-white hover:bg-amber-100/70 border border-amber-300 text-amber-900 text-xs font-bold rounded-xl transition inline-flex items-center gap-1.5"
+                          >
+                            <SparklesIcon className="w-3.5 h-3.5 text-amber-600" />
+                            <span>相場目安を調べる</span>
+                          </button>
+                        )}
+                      </div>
                     )}
-                  </div>
+                  </>
                 );
-              })() : (
-                <p className="text-xs text-stone-400 py-1">相場目安データはありません</p>
-              )}
+              })()}
             </div>
           </div>
             </div>

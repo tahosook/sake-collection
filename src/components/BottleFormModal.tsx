@@ -42,12 +42,17 @@ import {
   ExplanationCorrectionTarget,
   ExplanationCorrectionProposal,
 } from '../domain/explanationCorrection';
+import {
+  ReferencePriceEstimateTarget,
+  ReferencePriceEstimateProposal,
+} from '../domain/referencePriceEstimate';
 import { CloseIcon, PlusIcon, TrashIcon, ArrowPathIcon, CheckIcon, SparklesIcon } from './Icons';
 import { PhotoManagerSection } from './PhotoManagerSection';
 import { GeminiConsultSection } from './GeminiConsultSection';
 import { ReuseBottlePickerModal } from './ReuseBottlePickerModal';
 import { GeminiBatchImportModal } from './GeminiBatchImportModal';
 import { ExplanationCorrectionModal } from './ExplanationCorrectionModal';
+import { ReferencePriceEstimateModal } from './ReferencePriceEstimateModal';
 
 export interface BottleFormModalProps {
   initialBottle?: BottleRecord | null;
@@ -87,6 +92,8 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
   const [isBatchModalOpen, setIsBatchModalOpen] = useState<boolean>(false);
   const [isExplanationCorrectionOpen, setIsExplanationCorrectionOpen] = useState<boolean>(false);
   const [explanationAppliedNotice, setExplanationAppliedNotice] = useState<string | null>(null);
+  const [isReferencePriceEstimateOpen, setIsReferencePriceEstimateOpen] = useState<boolean>(false);
+  const [referencePriceAppliedNotice, setReferencePriceAppliedNotice] = useState<string | null>(null);
 
   const handleImportBatch = (batchResult: GeminiBatchValidationResult) => {
     setBatchImportResult(batchResult);
@@ -304,6 +311,8 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     setIsSubmitting(false);
     setIsExplanationCorrectionOpen(false);
     setExplanationAppliedNotice(null);
+    setIsReferencePriceEstimateOpen(false);
+    setReferencePriceAppliedNotice(null);
   }, [isOpen, initialBottle, photos]);
 
   const explanationCorrectionTarget = useMemo<ExplanationCorrectionTarget>(() => {
@@ -344,6 +353,46 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     background,
     servingSuggestion,
     sources,
+  ]);
+
+  const referencePriceEstimateTarget = useMemo<ReferencePriceEstimateTarget>(() => {
+    const numVol = volumeMl.trim() ? Number(volumeMl) : null;
+    const numAbv = abv.trim() ? Number(abv) : null;
+    const numRef = estimatedPriceYen.trim() ? Number(estimatedPriceYen) : null;
+    const validRef = numRef !== null && !isNaN(numRef) ? numRef : null;
+    const cleanAttributes: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(attributes)) {
+      if (val !== undefined && val !== null && val !== '') {
+        cleanAttributes[key] = key === 'vintageYear' && typeof val !== 'number' ? Number(val) : val;
+      }
+    }
+    const hasCurrentRef =
+      validRef !== null || fetchedDate.trim() || referencePriceNote.trim();
+    return {
+      name: name.trim(),
+      category,
+      abv: numAbv !== null && !isNaN(numAbv) ? numAbv : null,
+      volumeMl: numVol !== null && !isNaN(numVol) ? numVol : null,
+      categoryAttributes: cleanAttributes as CategoryAttributes,
+      currentReferencePrice: hasCurrentRef
+        ? {
+            estimatedPriceYen: validRef,
+            fetchedDate: fetchedDate.trim() || null,
+            ...(validRef !== null && estimationBasis !== '' ? { estimationBasis } : {}),
+            ...(referencePriceNote.trim() ? { note: referencePriceNote.trim() } : {}),
+          }
+        : null,
+    };
+  }, [
+    name,
+    category,
+    abv,
+    volumeMl,
+    attributes,
+    estimatedPriceYen,
+    fetchedDate,
+    estimationBasis,
+    referencePriceNote,
   ]);
 
   // 重複チェック
@@ -1288,12 +1337,46 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
 
             {/* 相場目安（購入価格とは分離） */}
             <div className="p-3.5 bg-amber-50/70 rounded-2xl border border-amber-200 space-y-3">
-              <div>
-                <h3 className="text-xs font-bold text-amber-900">相場目安（市場参考値・任意）</h3>
-                <p className="text-[11px] text-amber-800">
-                  ※購入価格とは構造上完全に分離されています。Gemini 相談で取得または手入力可能。
-                </p>
+              <div className="flex items-start justify-between gap-2 flex-wrap">
+                <div>
+                  <h3 className="text-xs font-bold text-amber-900">相場目安（市場参考値・任意）</h3>
+                  <p className="text-[11px] text-amber-800">
+                    ※購入価格とは構造上完全に分離されています。Gemini 相談で取得または手入力可能。
+                  </p>
+                </div>
+                {isEditing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReferencePriceAppliedNotice(null);
+                      setIsReferencePriceEstimateOpen(true);
+                    }}
+                    className="min-h-touch px-3 py-1.5 bg-white hover:bg-amber-100/70 border border-amber-300 text-amber-900 text-xs font-bold rounded-xl transition inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <SparklesIcon className="w-3.5 h-3.5 text-amber-600" />
+                    <span>
+                      {estimatedPriceYen.trim() === '' ? '相場目安を調べる' : '相場目安を再推定'}
+                    </span>
+                  </button>
+                )}
               </div>
+
+              {referencePriceAppliedNotice && (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{referencePriceAppliedNotice}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReferencePriceAppliedNotice(null)}
+                    aria-label="相場目安反映の通知を閉じる"
+                    className="min-h-touch min-w-touch p-1 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
+                  >
+                    <CloseIcon className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -1576,6 +1659,30 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
               '修正案をフォームに反映しました。下の「更新を保存」を押すと確定します。'
             );
             setIsExplanationCorrectionOpen(false);
+          }}
+        />
+      )}
+
+      {/* 相場目安の再推定モーダル（既存ボトル編集時のみ） */}
+      {isEditing && isReferencePriceEstimateOpen && (
+        <ReferencePriceEstimateModal
+          isOpen={isReferencePriceEstimateOpen}
+          target={referencePriceEstimateTarget}
+          mode="applyToForm"
+          onClose={() => setIsReferencePriceEstimateOpen(false)}
+          onConfirm={(proposal: ReferencePriceEstimateProposal) => {
+            const ref = proposal.referencePrice;
+            setEstimatedPriceYen(
+              ref.estimatedPriceYen !== null ? String(ref.estimatedPriceYen) : ''
+            );
+            setFetchedDate(ref.fetchedDate ?? '');
+            setEstimationBasis(ref.estimationBasis ?? '');
+            setReferencePriceNote(ref.note ?? '');
+            markUserEdited('referencePrice');
+            setReferencePriceAppliedNotice(
+              '新しい相場目安をフォームに反映しました。下の「更新を保存」を押すと確定します。'
+            );
+            setIsReferencePriceEstimateOpen(false);
           }}
         />
       )}
