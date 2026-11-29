@@ -29,9 +29,8 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       }
     });
 
-    it('相談用プロンプトに正確さの原則、固定10種、4部構成、相場目安の指示が含まれること', () => {
+    it('相談用プロンプトに正確さの原則、固定10種、4部構成、相場目安、中立な種類判定指示が含まれること', () => {
       const prompt = buildGeminiConsultationPrompt({
-        categoryHint: '日本酒',
         todayDate: '2026-11-09',
       });
 
@@ -42,35 +41,50 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       expect(prompt).toContain('300〜500字を目安');
       expect(prompt).toContain('日本円のみ');
       expect(prompt).toContain('容量（volumeMl）が異なる商品の相場は絶対に混ぜない');
-      expect(prompt).toContain('お酒の種類ヒント: 「日本酒」');
+      expect(prompt).toContain('特定の種類を前提にせず');
       expect(prompt).toContain('2026-11-09');
-
-      // B-4: カテゴリ別の説明軸がプロンプトに含まれること
-      const sakeAxes = CATEGORY_DESCRIPTION_AXES['日本酒'];
-      expect(prompt).toContain('【日本酒の解説（description）の記述軸】');
-      expect(prompt).toContain(sakeAxes.tasteAxis);
-      expect(prompt).toContain(sakeAxes.backgroundAxis);
-      expect(prompt).toContain(sakeAxes.servingAxis);
+      for (const cat of SAKE_CATEGORIES) {
+        expect(prompt).toContain(`"${cat}"`);
+      }
     });
 
-    it('別カテゴリのヒントを指定した場合はそのカテゴリの説明軸が含まれること', () => {
-      const whiskyPrompt = buildGeminiConsultationPrompt({ categoryHint: 'ウイスキー' });
-      const whiskyAxes = CATEGORY_DESCRIPTION_AXES['ウイスキー'];
-      expect(whiskyPrompt).toContain('【ウイスキーの解説（description）の記述軸】');
-      expect(whiskyPrompt).toContain(whiskyAxes.tasteAxis);
-      expect(whiskyPrompt).toContain(whiskyAxes.backgroundAxis);
-      expect(whiskyPrompt).toContain(whiskyAxes.servingAxis);
+    it('特定種類ヒントおよび他種類の詳細記述軸がプロンプトに含まれないこと', () => {
+      const prompt = buildGeminiConsultationPrompt();
 
-      const noHintPrompt = buildGeminiConsultationPrompt();
-      expect(noHintPrompt).not.toContain('記述軸');
-      expect(noHintPrompt).not.toContain('お酒の種類ヒント');
+      expect(prompt).not.toContain('お酒の種類ヒント');
+      expect(prompt).not.toContain('の可能性が高いです');
+      for (const cat of SAKE_CATEGORIES) {
+        const axes = CATEGORY_DESCRIPTION_AXES[cat];
+        expect(prompt).not.toContain(`【${cat}の解説（description）の記述軸】`);
+        expect(prompt).not.toContain(axes.tasteAxis);
+        expect(prompt).not.toContain(axes.backgroundAxis);
+        expect(prompt).not.toContain(axes.servingAxis);
+      }
     });
 
-    it('AI-2: 相談プロンプト内の見本 JSON に /* */ コメントが含まれず、そのまま JSON.parse および取り込み検証に通ること', () => {
+    it('種類横断の4部記述方針と判定種類準拠・他種類混入禁止の指示が含まれること', () => {
+      for (const prompt of [
+        buildGeminiConsultationPrompt(),
+        buildGeminiConsultationPrompt({ todayDate: '2026-11-29' }),
+      ]) {
+        expect(prompt).toContain('【解説（description）の記述方針】');
+        expect(prompt).toContain('判定した category にふさわしい専門的な観点');
+        expect(prompt).toContain('判定した種類以外の観点や用語は混ぜないでください');
+        expect(prompt).toContain('1本ごとに判定した種類に応じた観点');
+        expect(prompt).toContain('①ひとことで:');
+        expect(prompt).toContain('②味わい:');
+        expect(prompt).toContain('③背景:');
+        expect(prompt).toContain('④飲み方:');
+      }
+    });
+
+    it('AI-2: 相談プロンプト内の見本 JSON に /* */ コメントが含まれず、そのまま JSON.parse および取り込み検証に通り、見本注記があること', () => {
       const prompt = buildGeminiConsultationPrompt({
-        categoryHint: '日本酒',
         todayDate: '2026-11-19',
       });
+
+      expect(prompt).toContain('出力形式の見本（1例）');
+      expect(prompt).toContain('写真から判定したお酒の内容に置き換えてください');
 
       const extracted = extractJsonFromText(prompt);
       expect(extracted).not.toContain('/*');

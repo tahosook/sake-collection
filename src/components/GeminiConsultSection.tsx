@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { SakeCategory } from '../types/sake';
 import {
   buildGeminiConsultationPrompt,
   parseAndValidateGeminiInput,
@@ -10,7 +9,6 @@ import { getTodayDateString } from '../domain/bottleUtils';
 import { CopyIcon, CheckIcon, SparklesIcon } from './Icons';
 
 export interface GeminiConsultSectionProps {
-  categoryHint?: SakeCategory;
   onImportPayload: (payload: GeminiImportPayload) => { skippedFields: string[] };
   onImportBatch?: (batchResult: GeminiBatchValidationResult) => void;
   isEditing?: boolean;
@@ -18,7 +16,6 @@ export interface GeminiConsultSectionProps {
 }
 
 export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
-  categoryHint = '日本酒',
   onImportPayload,
   onImportBatch,
   isEditing = false,
@@ -37,7 +34,6 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
     try {
       const today = getTodayDateString();
       const prompt = buildGeminiConsultationPrompt({
-        categoryHint,
         todayDate: today,
       });
 
@@ -154,12 +150,12 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
         <div className="p-4 space-y-4 bg-white border-t border-stone-200">
           {/* 1. プロンプトコピー部 */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-stone-800">
                 ① プロンプトをコピーして Gemini に写真と送信
               </span>
-              <span className="text-[11px] text-stone-500">
-                種類ヒント: <strong className="text-stone-800">{categoryHint}</strong>
+              <span className="text-[11px] text-stone-500 shrink-0">
+                種類は写真から自動判定
               </span>
             </div>
 
@@ -203,7 +199,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
               value={jsonText}
               onChange={(e) => setJsonText(e.target.value)}
               disabled={disabled}
-              placeholder={'```json\n{\n  "name": "銘柄名",\n  "category": "' + categoryHint + '",\n  ...\n}\n```'}
+              placeholder={'```json\n{\n  "name": "銘柄名",\n  "category": "種類（自動判定）",\n  ...\n}\n```'}
               rows={4}
               className="w-full px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-xs font-mono outline-none transition"
             />

@@ -607,10 +607,12 @@ describe('Gemini 相談結果の配列一括取り込み (PR 1: ドメインロ�
       expect(batchResult.bottles).toHaveLength(10);
     });
 
-    it('相談プロンプトに cropBox および最大6本配列の指示が含まれていること', () => {
+    it('相談プロンプトに cropBox・最大6本配列・1本ごとの種類別観点および他種類混入禁止の指示が含まれていること', () => {
       const prompt = buildGeminiConsultationPrompt();
       expect(prompt).toContain('cropBox');
       expect(prompt).toContain('最大6本まで');
+      expect(prompt).toContain('1本ごとに判定した種類に応じた観点');
+      expect(prompt).toContain('判定した種類以外の観点や用語は混ぜないでください');
     });
   });
 });
