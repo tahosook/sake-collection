@@ -11,6 +11,12 @@ import {
   parseAndValidateExplanationCorrectionJson,
   diffSakeDescriptions,
   applyExplanationCorrection,
+  createInitialCorrectionFlowState,
+  transitionCorrectionOnPromptGenerated,
+  transitionCorrectionOnBackToUrlInput,
+  transitionCorrectionOnJsonTextChange,
+  transitionCorrectionOnValidateJson,
+  transitionCorrectionOnBackToPasteJson,
 } from '../src/domain/explanationCorrection';
 import {
   CATEGORY_DESCRIPTION_AXES,
@@ -695,6 +701,88 @@ describe('explanationCorrection ドメインロジックテスト', () => {
       expect(mergedSync).toHaveLength(1);
       expect(mergedSync[0]?.description).toEqual(correctedProposal.description);
       expect(mergedSync[0]?.sources).toEqual(correctedProposal.sources);
+    });
+  });
+
+  describe('7. 3ステップ状態遷移とプロンプト再生成時の古い JSON 消去（回帰テスト）', () => {
+    const jsonForUrlA = JSON.stringify({
+      status: 'ok',
+      description: {
+        summary: 'URL-A に基づく古い概要',
+        tasteProfile: 'URL-A の味わい',
+        background: 'URL-A の背景',
+        servingSuggestion: 'URL-A の飲み方',
+      },
+      sources: [{ title: '古い出典A', url: 'https://a.example.com/item' }],
+    });
+
+    it('URL入力に戻って別URLでプロンプトを再生成した場合、古い jsonText・proposal・parseFailure が消去されること', () => {
+      // 1. URL-A でプロンプト生成
+      let state = createInitialCorrectionFlowState();
+      state = transitionCorrectionOnPromptGenerated({
+        submittedUrls: ['https://a.example.com/item'],
+        generatedPrompt: 'PROMPT_A',
+      });
+      expect(state.step).toBe('paste_json');
+      expect(state.jsonText).toBe('');
+
+      // 2. URL-A の JSON を貼り付けて比較画面へ進む
+      state = transitionCorrectionOnJsonTextChange(state, jsonForUrlA);
+      state = transitionCorrectionOnValidateJson(state);
+      expect(state.step).toBe('compare');
+      expect(state.proposal?.description.summary).toBe('URL-A に基づく古い概要');
+
+      // 3. 「JSON貼り付けに戻る」では jsonText が保持されること（同一URL内の修正）
+      state = transitionCorrectionOnBackToPasteJson(state);
+      expect(state.step).toBe('paste_json');
+      expect(state.jsonText).toBe(jsonForUrlA);
+
+      // 4. 「URL入力に戻る」で jsonText・proposal・parseFailure がクリアされること
+      state = transitionCorrectionOnBackToUrlInput(state);
+      expect(state.step).toBe('input_url');
+      expect(state.jsonText).toBe('');
+      expect(state.proposal).toBeNull();
+      expect(state.parseFailure).toBeNull();
+
+      // 5. URL-B でプロンプトを再生成後、新しい JSON を貼らずに検証しても古い JSON-A が通過しないこと
+      state = transitionCorrectionOnPromptGenerated({
+        submittedUrls: ['https://b.example.com/official'],
+        generatedPrompt: 'PROMPT_B',
+      });
+      expect(state.step).toBe('paste_json');
+      expect(state.submittedUrls).toEqual(['https://b.example.com/official']);
+      expect(state.jsonText).toBe('');
+
+      const validatedEmpty = transitionCorrectionOnValidateJson(state);
+      expect(validatedEmpty.step).toBe('paste_json');
+      expect(validatedEmpty.proposal).toBeNull();
+      expect(validatedEmpty.parseFailure?.kind).toBe('invalid_json');
+    });
+
+    it('失敗JSON入力後にプロンプト再生成を直接実行しても、古い jsonText と parseFailure が残留しないこと', () => {
+      let state = transitionCorrectionOnPromptGenerated({
+        submittedUrls: ['https://a.example.com/item'],
+        generatedPrompt: 'PROMPT_A',
+      });
+      state = transitionCorrectionOnJsonTextChange(
+        state,
+        '{"status":"error","errorCode":"URL_FETCH_FAILED","reason":"404"}'
+      );
+      state = transitionCorrectionOnValidateJson(state);
+      expect(state.step).toBe('paste_json');
+      expect(state.parseFailure?.errorCode).toBe('URL_FETCH_FAILED');
+
+      // 戻る操作を経由せずプロンプト再生成が呼ばれても必ずクリーンな状態になること
+      state = transitionCorrectionOnPromptGenerated({
+        submittedUrls: ['https://b.example.com/official'],
+        generatedPrompt: 'PROMPT_B',
+      });
+      expect(state.step).toBe('paste_json');
+      expect(state.submittedUrls).toEqual(['https://b.example.com/official']);
+      expect(state.generatedPrompt).toBe('PROMPT_B');
+      expect(state.jsonText).toBe('');
+      expect(state.parseFailure).toBeNull();
+      expect(state.proposal).toBeNull();
     });
   });
 });

@@ -79,6 +79,21 @@ export interface DescriptionDiffSummary {
   hasAnyChange: boolean;
 }
 
+export type ExplanationCorrectionStep = 'input_url' | 'paste_json' | 'compare';
+
+/**
+ * 説明修正モーダルの 3 ステップ進行・検証状態
+ * URL 変更に伴うプロンプト再生成や戻る操作で古い jsonText / 検証結果が残留しないよう純粋関数で遷移する
+ */
+export interface ExplanationCorrectionFlowState {
+  step: ExplanationCorrectionStep;
+  submittedUrls: string[];
+  generatedPrompt: string;
+  jsonText: string;
+  parseFailure: ExplanationCorrectionFailure | null;
+  proposal: ExplanationCorrectionProposal | null;
+}
+
 const DESCRIPTION_FIELD_KEYS: readonly DescriptionFieldKey[] = [
   'summary',
   'tasteProfile',
@@ -808,5 +823,102 @@ export function applyExplanationCorrection<C extends SakeCategory>(
     })),
     userEditedFields: Array.from(editedSet),
     updatedAt: options.nowIso ?? new Date().toISOString(),
+  };
+}
+
+/**
+ * 説明修正フローの初期状態を返す純粋関数
+ */
+export function createInitialCorrectionFlowState(): ExplanationCorrectionFlowState {
+  return {
+    step: 'input_url',
+    submittedUrls: [],
+    generatedPrompt: '',
+    jsonText: '',
+    parseFailure: null,
+    proposal: null,
+  };
+}
+
+/**
+ * プロンプト生成・再生成時の状態遷移（古い貼り付け済み JSON・失敗・修正案を必ず消去する）
+ */
+export function transitionCorrectionOnPromptGenerated(
+  payload: { submittedUrls: readonly string[]; generatedPrompt: string }
+): ExplanationCorrectionFlowState {
+  return {
+    step: 'paste_json',
+    submittedUrls: [...payload.submittedUrls],
+    generatedPrompt: payload.generatedPrompt,
+    jsonText: '',
+    parseFailure: null,
+    proposal: null,
+  };
+}
+
+/**
+ * 「URL入力に戻る」時の状態遷移（古い貼り付け済み JSON・失敗・修正案を消去する）
+ */
+export function transitionCorrectionOnBackToUrlInput(
+  state: ExplanationCorrectionFlowState
+): ExplanationCorrectionFlowState {
+  return {
+    ...state,
+    step: 'input_url',
+    jsonText: '',
+    parseFailure: null,
+    proposal: null,
+  };
+}
+
+/**
+ * JSON テキスト編集時の状態遷移
+ */
+export function transitionCorrectionOnJsonTextChange(
+  state: ExplanationCorrectionFlowState,
+  jsonText: string
+): ExplanationCorrectionFlowState {
+  return {
+    ...state,
+    jsonText,
+    parseFailure: null,
+  };
+}
+
+/**
+ * 貼り付け済み JSON の検証実行時の状態遷移
+ */
+export function transitionCorrectionOnValidateJson(
+  state: ExplanationCorrectionFlowState
+): ExplanationCorrectionFlowState {
+  const result = parseAndValidateExplanationCorrectionJson(state.jsonText, {
+    submittedUrls: state.submittedUrls,
+  });
+
+  if (!result.success) {
+    return {
+      ...state,
+      parseFailure: result.failure,
+      proposal: null,
+    };
+  }
+
+  return {
+    ...state,
+    step: 'compare',
+    parseFailure: null,
+    proposal: result.proposal,
+  };
+}
+
+/**
+ * 比較画面から「JSON貼り付けに戻る」時の状態遷移
+ */
+export function transitionCorrectionOnBackToPasteJson(
+  state: ExplanationCorrectionFlowState
+): ExplanationCorrectionFlowState {
+  return {
+    ...state,
+    step: 'paste_json',
   };
 }
