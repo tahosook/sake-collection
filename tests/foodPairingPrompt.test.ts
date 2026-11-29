@@ -508,6 +508,51 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
         },
         { id: makeId(91) }
       );
+      const wine = createNewBottle(
+        {
+          name: 'ワインテスト',
+          category: 'ワイン',
+          status: 'unopened',
+          categoryAttributes: {
+            grapeVarieties: 'カベルネ・ソーヴィニヨン',
+            region: 'ボルドー',
+            wineType: '赤',
+            vintageYear: 2021,
+          },
+        },
+        { id: makeId(92) }
+      );
+      const sparkling = createNewBottle(
+        {
+          name: 'スパークリングテスト',
+          category: 'スパークリングワイン',
+          status: 'unopened',
+          categoryAttributes: {
+            grapeVarieties: 'シャルドネ',
+            region: 'シャンパーニュ',
+            sparklingType: '白・ブリュット',
+            vintageYear: 2019,
+          },
+        },
+        { id: makeId(93) }
+      );
+
+      // 不正キーや未知キーが混入していても無視されること
+      const rawWhiskyAttrs = {
+        distillery: 'スペイサイド蒸留所',
+        ageStatement: '12年',
+        unknownKey: '漏れてはいけない値',
+      } as BottleRecord<'ウイスキー'>['categoryAttributes'];
+      const whisky = createNewBottle(
+        {
+          name: 'ウイスキーテスト',
+          category: 'ウイスキー',
+          status: 'unopened',
+          categoryAttributes: rawWhiskyAttrs,
+        },
+        { id: makeId(94) }
+      );
+
       const gin = createNewBottle(
         {
           name: 'クラフトジン',
@@ -518,7 +563,7 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
             botanicals: '柚子、山椒、玉露',
           },
         },
-        { id: makeId(92) }
+        { id: makeId(95) }
       );
       const shochu = createNewBottle(
         {
@@ -530,7 +575,55 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
             brewery: '南九州酒造',
           },
         },
-        { id: makeId(93) }
+        { id: makeId(96) }
+      );
+      const beer = createNewBottle(
+        {
+          name: 'ビールテスト',
+          category: 'ビール',
+          status: 'unopened',
+          categoryAttributes: {
+            beerStyle: 'ヘイジーIPA',
+            brewery: '志賀高原ビール',
+          },
+        },
+        { id: makeId(97) }
+      );
+      const brandy = createNewBottle(
+        {
+          name: 'ブランデーテスト',
+          category: 'ブランデー',
+          status: 'unopened',
+          categoryAttributes: {
+            region: 'コニャック',
+            grade: 'XO',
+          },
+        },
+        { id: makeId(98) }
+      );
+      const sherry = createNewBottle(
+        {
+          name: 'シェリーテスト',
+          category: 'シェリー',
+          status: 'unopened',
+          categoryAttributes: {
+            sherryType: 'Fino',
+            bodega: 'ティオ・ペペ',
+          },
+        },
+        { id: makeId(99) }
+      );
+      const vodka = createNewBottle(
+        {
+          name: 'ウォッカテスト',
+          category: 'ウォッカ',
+          status: 'unopened',
+          categoryAttributes: {
+            ingredients: 'ライ麦',
+            region: 'ポーランド',
+          },
+        },
+        { id: makeId(100) }
       );
       const umeshu = createNewBottle(
         {
@@ -543,27 +636,34 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
             producer: '梅蔵',
           },
         },
-        { id: makeId(94) }
+        { id: makeId(101) }
       );
-
-      // 不正なプロトタイプキーや未知キーが混入していても無視されること
-      const rawAttrs = {
-        distillery: 'スペイサイド蒸留所',
-        ageStatement: '12年',
-        unknownKey: '漏れてはいけない値',
-      } as BottleRecord<'ウイスキー'>['categoryAttributes'];
-      const whisky = createNewBottle(
+      const other = createNewBottle(
         {
-          name: 'ウイスキーテスト',
-          category: 'ウイスキー',
+          name: 'その他ラムテスト',
+          category: 'その他',
           status: 'unopened',
-          categoryAttributes: rawAttrs,
+          categoryAttributes: {},
         },
-        { id: makeId(95) }
+        { id: makeId(102) }
       );
 
       const sections = collectPairingSections(
-        [nihonshuAlreadyPrefixed, nihonshuShortRatio, gin, shochu, umeshu, whisky],
+        [
+          nihonshuAlreadyPrefixed,
+          nihonshuShortRatio,
+          wine,
+          sparkling,
+          whisky,
+          gin,
+          shochu,
+          beer,
+          brandy,
+          sherry,
+          vodka,
+          umeshu,
+          other,
+        ],
         {
           openedPreference: 'prefer_opened',
           selectedCategories: [],
@@ -571,13 +671,22 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
         }
       );
 
+      expect(sections.map((s) => s.category)).toEqual([...SAKE_CATEGORIES]);
+
       const allLines = sections.flatMap((s) => s.groups.map((g) => formatPairingGroupLine(g, true)));
       expect(allLines).toContain('- 精米済み表記テスト [未開封] | テスト蔵 / 精米歩合50% / 純米大吟醸');
       expect(allLines).toContain('- 精米数値のみテスト [未開封] | 別蔵 / 精米45%');
+      expect(allLines).toContain('- ワインテスト [未開封] | カベルネ・ソーヴィニヨン / ボルドー / 赤 / 2021年');
+      expect(allLines).toContain('- スパークリングテスト [未開封] | シャルドネ / シャンパーニュ / 白・ブリュット / 2019年');
+      expect(allLines).toContain('- ウイスキーテスト [未開封] | スペイサイド蒸留所 / 12年');
       expect(allLines).toContain('- クラフトジン [未開封] | 京都蒸溜所 / ボタニカル:柚子、山椒、玉露');
       expect(allLines).toContain('- 芋焼酎テスト [未開封] | 原料:さつまいも・米麹 / 南九州酒造');
+      expect(allLines).toContain('- ビールテスト [未開封] | ヘイジーIPA / 志賀高原ビール');
+      expect(allLines).toContain('- ブランデーテスト [未開封] | コニャック / XO');
+      expect(allLines).toContain('- シェリーテスト [未開封] | Fino / ティオ・ペペ');
+      expect(allLines).toContain('- ウォッカテスト [未開封] | 原料:ライ麦 / ポーランド');
       expect(allLines).toContain('- 梅酒テスト [未開封] | 南高梅 / ベース:日本酒 / 梅蔵');
-      expect(allLines).toContain('- ウイスキーテスト [未開封] | スペイサイド蒸留所 / 12年');
+      expect(allLines).toContain('- その他ラムテスト [未開封]');
       expect(allLines.join('\n')).not.toContain('漏れてはいけない値');
     });
 
@@ -758,7 +867,7 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
         const category: SakeCategory = SAKE_CATEGORIES[i % SAKE_CATEGORIES.length]!;
         const name = `大規模検証銘柄_${String(i + 1).padStart(3, '0')}`;
         const isOpened = i % 3 === 0;
-        const hasMultiple = i % 5 === 0;
+        const hasMultiple = i < 40;
 
         bottles.push(
           createNewBottle(
@@ -807,9 +916,9 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       return bottles;
     }
 
-    it('180銘柄（計216本）が欠落なく出力され、文字数が実用レンジに収まり、OFFでさらに圧縮されること', () => {
+    it('180銘柄（計220本）が欠落なく出力され、文字数が実用レンジに収まり、OFFでさらに圧縮されること', () => {
       const inventory180 = buildSyntheticInventory(180);
-      expect(inventory180.length).toBe(216);
+      expect(inventory180.length).toBe(220);
 
       const resWithTaste = buildFoodPairingPrompt(inventory180, BASE_INPUT, {
         todayDate: '2026-11-29',
@@ -818,7 +927,7 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       if (!resWithTaste.ok) return;
 
       expect(resWithTaste.summary.totalGroups).toBe(180);
-      expect(resWithTaste.summary.totalBottles).toBe(216);
+      expect(resWithTaste.summary.totalBottles).toBe(220);
       expect(resWithTaste.charCount).toBeLessThan(PROMPT_LENGTH_WARN_THRESHOLD);
       expect(resWithTaste.isLongPrompt).toBe(false);
 
