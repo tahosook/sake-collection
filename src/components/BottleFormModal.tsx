@@ -9,6 +9,7 @@ import {
   CategoryAttributes,
   SakeDescription,
   DescriptionSource,
+  ReferencePriceBasis,
   ReferencePriceInfo,
 } from '../types/sake';
 import {
@@ -183,6 +184,9 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
   const [fetchedDate, setFetchedDate] = useState<string>(
     initialBottle?.referencePrice?.fetchedDate ?? ''
   );
+  const [estimationBasis, setEstimationBasis] = useState<ReferencePriceBasis | undefined>(
+    initialBottle?.referencePrice?.estimationBasis
+  );
   const [referencePriceNote, setReferencePriceNote] = useState<string>(
     initialBottle?.referencePrice?.note ?? ''
   );
@@ -279,6 +283,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
         : ''
     );
     setFetchedDate(initialBottle?.referencePrice?.fetchedDate ?? '');
+    setEstimationBasis(initialBottle?.referencePrice?.estimationBasis);
     setReferencePriceNote(initialBottle?.referencePrice?.note ?? '');
 
     // 購入情報
@@ -455,6 +460,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
           ? ({
               estimatedPriceYen: numRef,
               fetchedDate: fetchedDate || null,
+              ...(numRef !== null && estimationBasis !== undefined ? { estimationBasis } : {}),
               note: referencePriceNote || undefined,
             } as ReferencePriceInfo)
           : null,
@@ -487,6 +493,12 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
         : ''
     );
     setFetchedDate(merged.referencePrice?.fetchedDate ?? '');
+    setEstimationBasis(
+      merged.referencePrice?.estimatedPriceYen !== null &&
+      merged.referencePrice?.estimatedPriceYen !== undefined
+        ? merged.referencePrice.estimationBasis
+        : undefined
+    );
     setReferencePriceNote(merged.referencePrice?.note ?? '');
 
     return { skippedFields };
@@ -528,6 +540,12 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
         : ''
     );
     setFetchedDate(draft.referencePrice?.fetchedDate ?? '');
+    setEstimationBasis(
+      draft.referencePrice?.estimatedPriceYen !== null &&
+      draft.referencePrice?.estimatedPriceYen !== undefined
+        ? draft.referencePrice.estimationBasis
+        : undefined
+    );
     setReferencePriceNote(draft.referencePrice?.note ?? '');
 
     // 写真の引き継ぎ
@@ -722,6 +740,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
       ? {
           estimatedPriceYen: numRefPrice,
           fetchedDate: fetchedDate.trim() || null,
+          ...(numRefPrice !== null && estimationBasis !== undefined ? { estimationBasis } : {}),
           ...(referencePriceNote.trim() ? { note: referencePriceNote.trim() } : {}),
         }
       : null;
