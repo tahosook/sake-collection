@@ -6,12 +6,18 @@ import {
   DESCRIPTION_MAX_GUIDELINE_CHARS,
   ExplanationCorrectionTarget,
   ExplanationCorrectionProposal,
-  ExplanationCorrectionFailure,
+  ExplanationCorrectionStep,
+  ExplanationCorrectionFlowState,
   DescriptionFieldKey,
   validateCorrectionUrls,
   buildExplanationCorrectionPrompt,
-  parseAndValidateExplanationCorrectionJson,
   diffSakeDescriptions,
+  createInitialCorrectionFlowState,
+  transitionCorrectionOnPromptGenerated,
+  transitionCorrectionOnBackToUrlInput,
+  transitionCorrectionOnJsonTextChange,
+  transitionCorrectionOnValidateJson,
+  transitionCorrectionOnBackToPasteJson,
 } from '../domain/explanationCorrection';
 import { CategoryBadge } from './Badge';
 import {
@@ -31,9 +37,7 @@ export interface ExplanationCorrectionModalProps {
   onConfirm: (proposal: ExplanationCorrectionProposal) => Promise<void> | void;
 }
 
-type CorrectionStep = 'input_url' | 'paste_json' | 'compare';
-
-const STEP_LABELS: Array<{ key: CorrectionStep; label: string }> = [
+const STEP_LABELS: Array<{ key: ExplanationCorrectionStep; label: string }> = [
   { key: 'input_url', label: '1. URL入力' },
   { key: 'paste_json', label: '2. 結果貼り付け' },
   { key: 'compare', label: '3. 比較して確定' },
@@ -87,37 +91,31 @@ export const ExplanationCorrectionModal: React.FC<ExplanationCorrectionModalProp
   onClose,
   onConfirm,
 }) => {
-  const [step, setStep] = useState<CorrectionStep>('input_url');
+  const [flowState, setFlowState] = useState<ExplanationCorrectionFlowState>(
+    createInitialCorrectionFlowState
+  );
   const [primaryUrl, setPrimaryUrl] = useState<string>('');
   const [extraUrls, setExtraUrls] = useState<string[]>([]);
   const [correctionNote, setCorrectionNote] = useState<string>('');
-  const [submittedUrls, setSubmittedUrls] = useState<string[]>([]);
-  const [generatedPrompt, setGeneratedPrompt] = useState<string>('');
   const [copied, setCopied] = useState<boolean>(false);
   const [clipboardNotice, setClipboardNotice] = useState<string | null>(null);
   const [showPromptPreview, setShowPromptPreview] = useState<boolean>(false);
   const [urlErrors, setUrlErrors] = useState<string[]>([]);
-  const [jsonText, setJsonText] = useState<string>('');
-  const [parseFailure, setParseFailure] = useState<ExplanationCorrectionFailure | null>(null);
-  const [proposal, setProposal] = useState<ExplanationCorrectionProposal | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  const { step, submittedUrls, generatedPrompt, jsonText, parseFailure, proposal } = flowState;
+
   useEffect(() => {
     if (!isOpen) return;
-    setStep('input_url');
+    setFlowState(createInitialCorrectionFlowState());
     setPrimaryUrl('');
     setExtraUrls([]);
     setCorrectionNote('');
-    setSubmittedUrls([]);
-    setGeneratedPrompt('');
     setCopied(false);
     setClipboardNotice(null);
     setShowPromptPreview(false);
     setUrlErrors([]);
-    setJsonText('');
-    setParseFailure(null);
-    setProposal(null);
     setIsSubmitting(false);
     setSaveError(null);
   }, [isOpen]);
@@ -169,10 +167,12 @@ export const ExplanationCorrectionModal: React.FC<ExplanationCorrectionModalProp
       correctionNote,
     });
 
-    setSubmittedUrls(validation.normalizedUrls);
-    setGeneratedPrompt(prompt);
-    setParseFailure(null);
-    setProposal(null);
+    setFlowState(
+      transitionCorrectionOnPromptGenerated({
+        submittedUrls: validation.normalizedUrls,
+        generatedPrompt: prompt,
+      })
+    );
     setSaveError(null);
 
     const didCopy = await copyTextToClipboard(prompt);
@@ -186,8 +186,6 @@ export const ExplanationCorrectionModal: React.FC<ExplanationCorrectionModalProp
       setShowPromptPreview(false);
       setTimeout(() => setCopied(false), 3000);
     }
-
-    setStep('paste_json');
   };
 
   const handleRecopyPrompt = async () => {
@@ -206,27 +204,14 @@ export const ExplanationCorrectionModal: React.FC<ExplanationCorrectionModalProp
   };
 
   const handleBackToUrlInput = () => {
-    setParseFailure(null);
-    setProposal(null);
+    setFlowState((prev) => transitionCorrectionOnBackToUrlInput(prev));
     setSaveError(null);
     setClipboardNotice(null);
-    setStep('input_url');
   };
 
   const handleValidateJson = () => {
-    setParseFailure(null);
     setSaveError(null);
-
-    const result = parseAndValidateExplanationCorrectionJson(jsonText, {
-      submittedUrls,
-    });
-    if (!result.success) {
-      setParseFailure(result.failure);
-      return;
-    }
-
-    setProposal(result.proposal);
-    setStep('compare');
+    setFlowState((prev) => transitionCorrectionOnValidateJson(prev));
   };
 
   const handleConfirmProposal = async () => {
@@ -523,8 +508,10 @@ export const ExplanationCorrectionModal: React.FC<ExplanationCorrectionModalProp
                   id="correction-json-input"
                   value={jsonText}
                   onChange={(e) => {
-                    setJsonText(e.target.value);
-                    if (parseFailure) setParseFailure(null);
+                    const nextText = e.target.value;
+                    setFlowState((prev) =>
+                      transitionCorrectionOnJsonTextChange(prev, nextText)
+                    );
                   }}
                   rows={7}
                   placeholder={'```json\n{\n  "status": "ok",\n  "description": {\n    "summary": "...",\n    ...\n  }\n}\n```'}
@@ -814,7 +801,7 @@ export const ExplanationCorrectionModal: React.FC<ExplanationCorrectionModalProp
                 type="button"
                 onClick={() => {
                   setSaveError(null);
-                  setStep('paste_json');
+                  setFlowState((prev) => transitionCorrectionOnBackToPasteJson(prev));
                 }}
                 disabled={isSubmitting}
                 className="min-h-touch px-3.5 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-300 text-stone-800 font-semibold text-xs sm:text-sm rounded-xl transition"
