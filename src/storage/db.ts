@@ -1,4 +1,4 @@
-import { openDB, DBSchema, IDBPDatabase } from 'idb';
+import { openDB, DBSchema, IDBPDatabase, IDBPObjectStore } from 'idb';
 import {
   BottleRecord,
   PhotoRecord,
@@ -12,6 +12,12 @@ import { SAMPLE_BOTTLES, SAMPLE_PHOTOS } from '../data/sampleData';
 import { validateBackupData, validateBottleRecord, validatePhotoRecord, isValidCalendarDate } from '../domain/validation';
 import { hasSampleDataRecords, sanitizeDeletedBottle, toPhotoSyncMeta } from '../domain/syncMerge';
 import { prepareBulkOpenBottles, BulkOpenResult } from '../domain/bulkOpen';
+import {
+  BottleCountAdjustmentPlan,
+  CountAdjustmentRequest,
+  buildBottleCountAdjustmentPlan,
+  getInStockBottlesForGroup,
+} from '../domain/bottleCountAdjustment';
 
 export const DB_NAME = 'sake-collection-db';
 export const DB_VERSION = 1;
@@ -241,6 +247,199 @@ export async function bulkOpenBottlesInDb(
   }
 }
 
+type TxStoreNames = ('bottles' | 'photos' | 'meta')[];
+
+async function purgeBottlePhotosInTx(
+  photoStore: IDBPObjectStore<SakeCollectionDBSchema, TxStoreNames, 'photos', 'readwrite'>,
+  metaStore: IDBPObjectStore<SakeCollectionDBSchema, TxStoreNames, 'meta', 'readwrite'>,
+  bottleIds: readonly string[],
+  nowIso: string
+): Promise<void> {
+  const removedSyncedMetas: PhotoSyncMeta[] = [];
+
+  for (const bottleId of bottleIds) {
+    const relatedPhotos = await photoStore.index('by_bottleId').getAll(bottleId);
+    for (const p of relatedPhotos) {
+      if (p.driveFileId !== null) {
+        const meta = toPhotoSyncMeta(p);
+        removedSyncedMetas.push({
+          ...meta,
+          deleted: true,
+          updatedAt: nowIso,
+        });
+      }
+      // ローカル photos ストアからは即座に物理削除
+      await photoStore.delete(p.id);
+    }
+  }
+
+  // Drive 同期済みだった写真があれば pendingDeletedPhotos に追記
+  if (removedSyncedMetas.length > 0) {
+    const existingMetaRecord = await metaStore.get('pendingDeletedPhotos');
+    const currentPending = Array.isArray(existingMetaRecord?.value)
+      ? (existingMetaRecord.value as PhotoSyncMeta[])
+      : [];
+
+    const pendingMap = new Map<string, PhotoSyncMeta>(currentPending.map((m) => [m.id, m]));
+    for (const m of removedSyncedMetas) {
+      pendingMap.set(m.id, m);
+    }
+
+    await metaStore.put({
+      key: 'pendingDeletedPhotos',
+      value: Array.from(pendingMap.values()),
+      updatedAt: nowIso,
+    });
+  }
+}
+
+export interface ApplyBottleCountAdjustmentResult {
+  plan: BottleCountAdjustmentPlan;
+  remainingInStockCount: number;
+  remainingOpenedCount: number;
+  /** 変更後に DB へ書き込まれた更新済み・追加ボトル（詳細モーダル同期用） */
+  updatedBottleMap: Record<string, BottleRecord>;
+}
+
+/**
+ * 同一銘柄（groupKey）の本数・開封数直接調整を単一トランザクションで原子的に反映する
+ *
+ * - トランザクション内で最新の在庫ボトルを再読込し、楽観的同時実行チェックを実施
+ * - 追加ボトルの代表写真クローン・状態変更・論理削除＋写真物理削除＋pendingDeletedPhotos 退避を原子的に実行
+ */
+export async function applyBottleCountAdjustmentInDb(
+  request: CountAdjustmentRequest,
+  options: { nowIso?: string } = {}
+): Promise<ApplyBottleCountAdjustmentResult> {
+  if (
+    request.removalMode !== undefined &&
+    request.removalMode !== 'finished' &&
+    request.removalMode !== 'disposed' &&
+    request.removalMode !== 'delete'
+  ) {
+    throw new Error(`不正な減少時処理モードです: ${String(request.removalMode)}`);
+  }
+  if (typeof request.openedDate === 'string' && !isValidCalendarDate(request.openedDate)) {
+    throw new Error(`不正な開封日が指定されました: ${request.openedDate}`);
+  }
+  if (typeof request.removalDate === 'string' && !isValidCalendarDate(request.removalDate)) {
+    throw new Error(`不正な日付が指定されました: ${request.removalDate}`);
+  }
+  if (!Number.isInteger(request.targetTotal) || request.targetTotal < 0) {
+    throw new Error(`目標の所持本数が不正です: ${String(request.targetTotal)}`);
+  }
+  if (
+    !Number.isInteger(request.targetOpened) ||
+    request.targetOpened < 0 ||
+    request.targetOpened > request.targetTotal
+  ) {
+    throw new Error(`目標の開封済み本数が不正です: ${String(request.targetOpened)}`);
+  }
+
+  const nowIso = options.nowIso ?? new Date().toISOString();
+  const db = await getDb();
+  const tx = db.transaction(['bottles', 'photos', 'meta'], 'readwrite');
+  const bottleStore = tx.objectStore('bottles');
+  const photoStore = tx.objectStore('photos');
+  const metaStore = tx.objectStore('meta');
+
+  try {
+    const allLiveBottles = await bottleStore.getAll();
+    const liveGroupBottles = getInStockBottlesForGroup(allLiveBottles, request.groupKey);
+    const plan = buildBottleCountAdjustmentPlan(liveGroupBottles, request, { nowIso });
+
+    // クローン写真の読み込みと生成（元写真がローカル欠落時は参照をクリアして整合維持）
+    const clonedPhotos: PhotoRecord[] = [];
+    if (plan.photosToClone.length > 0) {
+      const sourcePhotoCache = new Map<string, PhotoRecord | undefined>();
+      const missingBottleIds = new Set<string>();
+
+      for (const ptc of plan.photosToClone) {
+        let src = sourcePhotoCache.get(ptc.sourcePhotoId);
+        if (src === undefined && !sourcePhotoCache.has(ptc.sourcePhotoId)) {
+          src = await photoStore.get(ptc.sourcePhotoId);
+          sourcePhotoCache.set(ptc.sourcePhotoId, src);
+        }
+
+        if (!src || src.deleted) {
+          missingBottleIds.add(ptc.bottleId);
+          continue;
+        }
+
+        clonedPhotos.push({
+          id: ptc.newPhotoId,
+          bottleId: ptc.bottleId,
+          mimeType: src.mimeType,
+          dataUrl: src.dataUrl,
+          width: src.width,
+          height: src.height,
+          byteSize: src.byteSize,
+          contentHash: src.contentHash,
+          driveFileId: null,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deleted: false,
+        });
+      }
+
+      if (missingBottleIds.size > 0) {
+        for (let i = 0; i < plan.addedBottles.length; i++) {
+          const added = plan.addedBottles[i]!;
+          if (missingBottleIds.has(added.id)) {
+            plan.addedBottles[i] = {
+              ...added,
+              photoIds: [],
+              primaryPhotoId: null,
+            };
+          }
+        }
+      }
+    }
+
+    for (const photo of clonedPhotos) {
+      await photoStore.put(photo);
+    }
+    for (const bottle of plan.addedBottles) {
+      await bottleStore.put(bottle);
+    }
+    for (const bottle of plan.updatedBottles) {
+      await bottleStore.put(bottle);
+    }
+
+    if (plan.deletedBottles.length > 0) {
+      for (const tombstone of plan.deletedBottles) {
+        await bottleStore.put(tombstone);
+      }
+      await purgeBottlePhotosInTx(photoStore, metaStore, plan.deletedBottleIds, nowIso);
+    }
+
+    await tx.done;
+
+    const updatedBottleMap: Record<string, BottleRecord> = {};
+    for (const b of plan.addedBottles) {
+      updatedBottleMap[b.id] = b;
+    }
+    for (const b of plan.updatedBottles) {
+      updatedBottleMap[b.id] = b;
+    }
+
+    return {
+      plan,
+      remainingInStockCount: plan.resultingTotal,
+      remainingOpenedCount: plan.resultingOpened,
+      updatedBottleMap,
+    };
+  } catch (err) {
+    try {
+      tx.abort();
+    } catch {
+      // 既に abort 済みの場合は無視
+    }
+    await tx.done.catch(() => {});
+    throw err;
+  }
+}
+
 /**
  * ボトルを論理削除する（deleted = true, updatedAt = now, photoIds = [], primaryPhotoId = null）
  * 紐づく写真は photos ストアから物理削除し、Drive 同期済み（driveFileId !== null）だった写真は
@@ -262,43 +461,7 @@ export async function deleteBottle(id: string, nowIso: string = new Date().toISO
     bottle.primaryPhotoId = null;
     await bottleStore.put(bottle);
 
-    // 紐づく写真を取得し、同期済み写真の退避と photos ストアからの物理削除を行う
-    const relatedPhotos = await photoStore.index('by_bottleId').getAll(id);
-    if (relatedPhotos.length > 0) {
-      const removedSyncedMetas: PhotoSyncMeta[] = [];
-
-      for (const p of relatedPhotos) {
-        if (p.driveFileId !== null) {
-          const meta = toPhotoSyncMeta(p);
-          removedSyncedMetas.push({
-            ...meta,
-            deleted: true,
-            updatedAt: nowIso,
-          });
-        }
-        // ローカル photos ストアからは即座に物理削除
-        await photoStore.delete(p.id);
-      }
-
-      // Drive 同期済みだった写真があれば pendingDeletedPhotos に追記
-      if (removedSyncedMetas.length > 0) {
-        const existingMetaRecord = await metaStore.get('pendingDeletedPhotos');
-        const currentPending = Array.isArray(existingMetaRecord?.value)
-          ? (existingMetaRecord.value as PhotoSyncMeta[])
-          : [];
-
-        const pendingMap = new Map<string, PhotoSyncMeta>(currentPending.map((m) => [m.id, m]));
-        for (const m of removedSyncedMetas) {
-          pendingMap.set(m.id, m);
-        }
-
-        await metaStore.put({
-          key: 'pendingDeletedPhotos',
-          value: Array.from(pendingMap.values()),
-          updatedAt: nowIso,
-        });
-      }
-    }
+    await purgeBottlePhotosInTx(photoStore, metaStore, [id], nowIso);
   }
 
   await tx.done;

@@ -23,12 +23,14 @@ import {
   loadSampleData,
   saveBottleWithPhotos,
   bulkOpenBottlesInDb,
+  applyBottleCountAdjustmentInDb,
   getPendingDeletedPhotos,
   saveSyncDownloadCache,
   getSyncDownloadCache,
 } from '../src/storage/db';
 import { SAMPLE_BOTTLES, SAMPLE_PHOTOS } from '../src/data/sampleData';
 import { createNewBottle } from '../src/domain/bottleUtils';
+import { generateGroupKey } from '../src/domain/sortAndGroup';
 import { mergeBottleCollections } from '../src/domain/syncMerge';
 import { validateBackupData } from '../src/domain/validation';
 import { BottleRecord, BackupData, PhotoRecord } from '../src/types/sake';
@@ -700,6 +702,250 @@ describe('storage (IndexedDB 永続化レイヤー) テスト', () => {
       expect(mergedMap.get(bOpenedLocally.id)?.status).toBe('opened');
       expect(mergedMap.get(bOpenedLocally.id)?.openedDate).toBe('2026-11-29');
       expect(mergedMap.get(bUntouchedLocally.id)?.tastingNote).toBe('他端末で追記したメモ');
+    });
+  });
+
+  describe('applyBottleCountAdjustmentInDb (本数直接調整の原子的永続化)', () => {
+    const makePhoto = (
+      id: string,
+      bottleId: string,
+      driveFileId: string | null = null
+    ): PhotoRecord => ({
+      id,
+      bottleId,
+      mimeType: 'image/jpeg',
+      dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+      width: 800,
+      height: 1000,
+      byteSize: 12345,
+      contentHash: 'a'.repeat(64),
+      driveFileId,
+      createdAt: '2026-11-01T10:00:00.000Z',
+      updatedAt: '2026-11-01T10:00:00.000Z',
+      deleted: false,
+    });
+
+    it('1本→3本への増加時に代表写真1枚のみが各新規ボトルへ新UUIDでクローンされ、バックアップ検証に通ること', async () => {
+      const bottleId = '00000000-0000-4000-8000-000000001001';
+      const photo1 = makePhoto('10000000-0000-4000-8000-000000001001', bottleId, 'drive-src-1');
+      const photo2 = makePhoto('10000000-0000-4000-8000-000000001002', bottleId, 'drive-src-2');
+      const baseBottle = createNewBottle(
+        {
+          name: '調整増加テスト酒',
+          category: '日本酒',
+          volumeMl: 720,
+          purchaseInfo: { purchaseDate: '2026-11-01', purchasePriceYen: 3000 },
+          photoIds: [photo1.id, photo2.id],
+          primaryPhotoId: photo2.id,
+        },
+        { id: bottleId, nowIso: '2026-11-01T10:00:00.000Z' }
+      );
+      await saveBottleWithPhotos(baseBottle, [photo1, photo2]);
+
+      const groupKey = generateGroupKey(baseBottle);
+      const res = await applyBottleCountAdjustmentInDb(
+        {
+          groupKey,
+          targetTotal: 3,
+          targetOpened: 1,
+          openedDate: '2026-11-29',
+          expectedCurrentTotal: 1,
+          expectedCurrentOpened: 0,
+        },
+        { nowIso: '2026-11-29T10:00:00.000Z' }
+      );
+
+      expect(res.remainingInStockCount).toBe(3);
+      expect(res.remainingOpenedCount).toBe(1);
+      expect(res.plan.addedBottles).toHaveLength(2);
+      expect(res.plan.updatedBottles).toHaveLength(1); // 既存1本を開封
+
+      const allPhotos = await getAllPhotos(true);
+      expect(allPhotos).toHaveLength(4); // 元2枚 + クローン2枚(各1枚)
+      for (const added of res.plan.addedBottles) {
+        expect(added.photoIds).toHaveLength(1);
+        const cloned = await getPhoto(added.photoIds[0]!);
+        expect(cloned?.bottleId).toBe(added.id);
+        expect(cloned?.driveFileId).toBeNull();
+        expect(cloned?.contentHash).toBe(photo2.contentHash);
+      }
+
+      const backup = await exportBackupData('2026-11-29T10:05:00.000Z');
+      expect(validateBackupData(backup).success).toBe(true);
+    });
+
+    it('削除モード時に論理削除・写真物理削除・pendingDeletedPhotos退避が原子的に実行され、バックアップ検証に通ること', async () => {
+      const bKeepId = '00000000-0000-4000-8000-000000001011';
+      const bDelId = '00000000-0000-4000-8000-000000001012';
+      const pKeep = makePhoto('10000000-0000-4000-8000-000000001011', bKeepId, 'drive-keep');
+      const pDel = makePhoto('10000000-0000-4000-8000-000000001012', bDelId, 'drive-del');
+
+      const bKeep = createNewBottle(
+        {
+          name: '調整削除テスト酒',
+          category: 'ウイスキー',
+          volumeMl: 700,
+          tastingNote: '大事なメモ',
+          purchaseInfo: { purchaseDate: '2026-11-01', purchasePriceYen: 8000 },
+          photoIds: [pKeep.id],
+          primaryPhotoId: pKeep.id,
+        },
+        { id: bKeepId, nowIso: '2026-11-01T10:00:00.000Z' }
+      );
+      const bDel = createNewBottle(
+        {
+          name: '調整削除テスト酒',
+          category: 'ウイスキー',
+          volumeMl: 700,
+          photoIds: [pDel.id],
+          primaryPhotoId: pDel.id,
+        },
+        { id: bDelId, nowIso: '2026-11-02T10:00:00.000Z' }
+      );
+      await saveBottles([bKeep, bDel]);
+      await savePhotos([pKeep, pDel]);
+
+      const groupKey = generateGroupKey(bKeep);
+      const res = await applyBottleCountAdjustmentInDb(
+        {
+          groupKey,
+          targetTotal: 1,
+          targetOpened: 0,
+          removalMode: 'delete',
+        },
+        { nowIso: '2026-11-29T11:00:00.000Z' }
+      );
+
+      expect(res.plan.deletedBottleIds).toEqual([bDelId]);
+      const deletedRecord = await getBottle(bDelId);
+      expect(deletedRecord?.deleted).toBe(true);
+      expect(deletedRecord?.photoIds).toEqual([]);
+      expect(await getPhoto(pDel.id)).toBeUndefined();
+
+      const pendingDeleted = await getPendingDeletedPhotos();
+      expect(pendingDeleted.some((m) => m.id === pDel.id && m.deleted)).toBe(true);
+
+      // 残したボトルの内容・updatedAt は不変
+      expect(await getBottle(bKeepId)).toEqual(bKeep);
+
+      const backup = await exportBackupData('2026-11-29T11:05:00.000Z');
+      expect(validateBackupData(backup).success).toBe(true);
+    });
+
+    it('複合調整で未対象ボトルの updatedAt に触れず、LWW 同期マージとも整合すること', async () => {
+      const bOpened = createNewBottle(
+        {
+          name: '複合調整テスト酒',
+          category: 'ワイン',
+          volumeMl: 750,
+          status: 'opened',
+          openedDate: '2026-11-10',
+        },
+        { id: '00000000-0000-4000-8000-000000001021', nowIso: '2026-11-10T10:00:00.000Z' }
+      );
+      const bOther = createNewBottle(
+        { name: '他銘柄の酒', category: 'ジン', volumeMl: 700 },
+        { id: '00000000-0000-4000-8000-000000001022', nowIso: '2026-11-10T10:00:00.000Z' }
+      );
+      await saveBottles([bOpened, bOther]);
+
+      const remoteBottles: BottleRecord[] = [
+        bOpened,
+        {
+          ...bOther,
+          tastingNote: 'リモートで更新された感想',
+          updatedAt: '2026-11-20T10:00:00.000Z',
+        },
+      ];
+
+      await applyBottleCountAdjustmentInDb(
+        {
+          groupKey: generateGroupKey(bOpened),
+          targetTotal: 2,
+          targetOpened: 0, // 既存1本を未開封戻し + 新規未開封1本追加
+        },
+        { nowIso: '2026-11-29T12:00:00.000Z' }
+      );
+
+      expect(await getBottle(bOther.id)).toEqual(bOther);
+
+      const localAfter = await getAllBottles(true);
+      const merged = mergeBottleCollections({
+        localBottles: localAfter,
+        remoteBottles,
+      });
+      const mergedMap = new Map(merged.map((b) => [b.id, b]));
+      expect(mergedMap.get(bOpened.id)?.status).toBe('unopened');
+      expect(mergedMap.get(bOpened.id)?.openedDate).toBeNull();
+      expect(mergedMap.get(bOther.id)?.tastingNote).toBe('リモートで更新された感想');
+      expect(merged.filter((b) => !b.deleted && b.name === '複合調整テスト酒')).toHaveLength(2);
+    });
+
+    it('異常系（楽観的チェック不一致・不正日付・不整合 overrides）時にロールバックし DB を一切変更しないこと', async () => {
+      const b1 = createNewBottle(
+        { name: '異常系テスト酒', category: '焼酎', volumeMl: 900, status: 'unopened' },
+        { id: '00000000-0000-4000-8000-000000001031', nowIso: '2026-11-01T10:00:00.000Z' }
+      );
+      await saveBottle(b1);
+      const groupKey = generateGroupKey(b1);
+
+      await expect(
+        applyBottleCountAdjustmentInDb({
+          groupKey,
+          targetTotal: 2,
+          targetOpened: 0,
+          expectedCurrentTotal: 99,
+        })
+      ).rejects.toThrow();
+
+      await expect(
+        applyBottleCountAdjustmentInDb({
+          groupKey,
+          targetTotal: 1,
+          targetOpened: 1,
+          openedDate: '2026-02-30',
+        })
+      ).rejects.toThrow();
+
+      await expect(
+        applyBottleCountAdjustmentInDb({
+          groupKey,
+          targetTotal: 0,
+          targetOpened: 0,
+          targetOverrides: { removeUnopenedIds: ['00000000-0000-4000-8000-000000009999'] },
+        })
+      ).rejects.toThrow();
+
+      const allAfter = await getAllBottles(true);
+      expect(allAfter).toEqual([b1]);
+    });
+
+    it('元写真がローカル photos ストアに欠落している状態で増加しても壊れた参照を残さず保存・バックアップできること', async () => {
+      const missingPhotoId = '10000000-0000-4000-8000-000000009999';
+      const bMissingPhoto = createNewBottle(
+        {
+          name: '写真欠落時増加テスト',
+          category: '日本酒',
+          volumeMl: 720,
+          photoIds: [missingPhotoId],
+          primaryPhotoId: missingPhotoId,
+        },
+        { id: '00000000-0000-4000-8000-000000001041', nowIso: '2026-11-01T10:00:00.000Z' }
+      );
+      await saveBottle(bMissingPhoto);
+
+      const res = await applyBottleCountAdjustmentInDb({
+        groupKey: generateGroupKey(bMissingPhoto),
+        targetTotal: 2,
+        targetOpened: 0,
+      });
+
+      expect(res.plan.addedBottles).toHaveLength(1);
+      expect(res.plan.addedBottles[0]?.photoIds).toEqual([]);
+      expect(res.plan.addedBottles[0]?.primaryPhotoId).toBeNull();
+      const fetchedAdded = await getBottle(res.plan.addedBottles[0]!.id);
+      expect(fetchedAdded?.photoIds).toEqual([]);
+      expect(fetchedAdded?.primaryPhotoId).toBeNull();
     });
   });
 });

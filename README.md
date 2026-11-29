@@ -19,6 +19,7 @@ https://sake-collection-cs2.pages.dev/ （Cloudflare Pages で公開中。利用
 - [全体点検修正 設計書](docs/audit-fixes-design.md)
 - [ワイド画面レイアウト変更 設計書](docs/wide-layout-design.md)
 - [一覧からのまとめて開封 機能設計書](docs/bulk-open-design.md)
+- [本数の直接調整 機能設計書](docs/bottle-count-adjustment-design.md)
 - [説明の修正 機能設計書](docs/explanation-correction-design.md)
 - [登録時 Gemini 相談プロンプト 種類ヒント改善 設計書](docs/category-hint-fix-design.md)
 - [種類の改定（10種 → 12種）設計書](docs/category-revision-design.md)

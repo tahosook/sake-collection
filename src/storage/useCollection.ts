@@ -8,6 +8,8 @@ import {
   saveBottlesBatchWithPhotos,
   PhotoCloneInstruction,
   bulkOpenBottlesInDb,
+  applyBottleCountAdjustmentInDb,
+  ApplyBottleCountAdjustmentResult,
   deleteBottle as dbDeleteBottle,
   exportBackupData,
   exportBackupBlob as dbExportBackupBlob,
@@ -23,6 +25,7 @@ import {
   transitionBottleStatus,
 } from '../domain/bottleUtils';
 import { BulkOpenResult } from '../domain/bulkOpen';
+import { CountAdjustmentRequest } from '../domain/bottleCountAdjustment';
 
 export interface UseCollectionReturn {
   /** 有効なボトル一覧（未削除） */
@@ -67,6 +70,11 @@ export interface UseCollectionReturn {
     bottleIds: string[],
     openedDate?: string | null
   ) => Promise<BulkOpenResult>;
+
+  /** 同一銘柄の本数・開封数を直接調整して永続化 */
+  adjustBottleCounts: (
+    request: CountAdjustmentRequest
+  ) => Promise<ApplyBottleCountAdjustmentResult>;
 
   /** ボトルを論理削除 */
   deleteBottle: (bottleId: string) => Promise<void>;
@@ -194,6 +202,21 @@ export function useCollection(): UseCollectionReturn {
     [refresh]
   );
 
+  const adjustBottleCounts = useCallback(
+    async (request: CountAdjustmentRequest): Promise<ApplyBottleCountAdjustmentResult> => {
+      const result = await applyBottleCountAdjustmentInDb(request);
+      if (
+        result.plan.addedBottles.length > 0 ||
+        result.plan.updatedBottles.length > 0 ||
+        result.plan.deletedBottles.length > 0
+      ) {
+        await refresh();
+      }
+      return result;
+    },
+    [refresh]
+  );
+
   const deleteBottle = useCallback(
     async (bottleId: string): Promise<void> => {
       await dbDeleteBottle(bottleId);
@@ -247,6 +270,7 @@ export function useCollection(): UseCollectionReturn {
     saveBottlesBatch,
     changeBottleStatus,
     bulkOpenBottles,
+    adjustBottleCounts,
     deleteBottle,
     exportBackup,
     exportBackupBlob,
