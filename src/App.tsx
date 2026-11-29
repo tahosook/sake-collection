@@ -16,6 +16,11 @@ import {
   selectAllEligibleBottles,
   resolveSelectedBottlesForPreview,
 } from './domain/bulkOpen';
+import {
+  ExplanationCorrectionProposal,
+  applyExplanationCorrection,
+  toExplanationCorrectionTarget,
+} from './domain/explanationCorrection';
 import { Navigation, TabKey } from './components/Navigation';
 import { SearchBar } from './components/SearchBar';
 import { BottleGrid } from './components/BottleGrid';
@@ -26,6 +31,7 @@ import { BottleFormModal } from './components/BottleFormModal';
 import { DataManagementView } from './components/DataManagementView';
 import { BulkOpenActionBar } from './components/BulkOpenActionBar';
 import { BulkOpenConfirmModal } from './components/BulkOpenConfirmModal';
+import { ExplanationCorrectionModal } from './components/ExplanationCorrectionModal';
 import { executeFullSync } from './services/syncService';
 import { CloudIcon, ArrowPathIcon, CheckIcon, CloseIcon } from './components/Icons';
 
@@ -64,6 +70,9 @@ export const App: React.FC = () => {
   // モーダル・シート状態
   const [selectedGroupForSheet, setSelectedGroupForSheet] = useState<BottleGroup | null>(null);
   const [selectedBottleForDetail, setSelectedBottleForDetail] = useState<BottleRecord | null>(null);
+  const [bottleForExplanationCorrection, setBottleForExplanationCorrection] =
+    useState<BottleRecord | null>(null);
+  const [detailExplanationNotice, setDetailExplanationNotice] = useState<string | null>(null);
   const [isFormModalOpen, setIsFormModalOpen] = useState<boolean>(false);
   const [editingBottle, setEditingBottle] = useState<BottleRecord | null>(null);
 
@@ -255,8 +264,23 @@ export const App: React.FC = () => {
 
   // 編集モーダルを開く
   const handleOpenEdit = (bottle: BottleRecord) => {
+    setDetailExplanationNotice(null);
     setEditingBottle(bottle);
     setIsFormModalOpen(true);
+  };
+
+  // 詳細画面からの説明修正を確定保存
+  const handleConfirmExplanationCorrection = async (
+    proposal: ExplanationCorrectionProposal
+  ) => {
+    if (!bottleForExplanationCorrection) return;
+    const updated = applyExplanationCorrection(bottleForExplanationCorrection, proposal);
+    await updateBottle(updated);
+    if (selectedBottleForDetail?.id === updated.id) {
+      setSelectedBottleForDetail(updated);
+    }
+    setDetailExplanationNotice('指定されたURLの内容をもとに説明を更新しました。');
+    setBottleForExplanationCorrection(null);
   };
 
   // 新規登録モーダルを開く
@@ -660,14 +684,35 @@ export const App: React.FC = () => {
           key={selectedBottleForDetail.id}
           bottle={selectedBottleForDetail}
           photos={photos}
-          onClose={() => setSelectedBottleForDetail(null)}
+          onClose={() => {
+            setSelectedBottleForDetail(null);
+            setDetailExplanationNotice(null);
+          }}
           onEdit={handleOpenEdit}
           onDelete={async (id) => {
             await deleteBottle(id);
             setSelectedBottleForDetail(null);
+            setDetailExplanationNotice(null);
           }}
           onChangeStatus={handleChangeStatus}
           onToggleWantToBuyAgain={handleToggleWantToBuyAgain}
+          onOpenExplanationCorrection={(bottle) => {
+            setDetailExplanationNotice(null);
+            setBottleForExplanationCorrection(bottle);
+          }}
+          explanationNotice={detailExplanationNotice}
+          onDismissExplanationNotice={() => setDetailExplanationNotice(null)}
+        />
+      )}
+
+      {/* 説明の修正モーダル（詳細画面起点） */}
+      {bottleForExplanationCorrection && (
+        <ExplanationCorrectionModal
+          isOpen={true}
+          target={toExplanationCorrectionTarget(bottleForExplanationCorrection)}
+          mode="save"
+          onClose={() => setBottleForExplanationCorrection(null)}
+          onConfirm={handleConfirmExplanationCorrection}
         />
       )}
 
