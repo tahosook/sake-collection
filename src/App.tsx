@@ -26,6 +26,11 @@ import {
   applyExplanationCorrection,
   toExplanationCorrectionTarget,
 } from './domain/explanationCorrection';
+import {
+  ReferencePriceEstimateProposal,
+  applyReferencePriceEstimate,
+  toReferencePriceEstimateTarget,
+} from './domain/referencePriceEstimate';
 import { Navigation, TabKey } from './components/Navigation';
 import { SearchBar } from './components/SearchBar';
 import { BottleGrid } from './components/BottleGrid';
@@ -38,6 +43,7 @@ import { BulkOpenActionBar } from './components/BulkOpenActionBar';
 import { BulkOpenConfirmModal } from './components/BulkOpenConfirmModal';
 import { BottleCountAdjustmentModal } from './components/BottleCountAdjustmentModal';
 import { ExplanationCorrectionModal } from './components/ExplanationCorrectionModal';
+import { ReferencePriceEstimateModal } from './components/ReferencePriceEstimateModal';
 import { executeFullSync } from './services/syncService';
 import { SAMPLE_BOTTLES } from './data/sampleData';
 import { CloudIcon, ArrowPathIcon, CheckIcon, CloseIcon } from './components/Icons';
@@ -81,6 +87,9 @@ export const App: React.FC = () => {
   const [bottleForExplanationCorrection, setBottleForExplanationCorrection] =
     useState<BottleRecord | null>(null);
   const [detailExplanationNotice, setDetailExplanationNotice] = useState<string | null>(null);
+  const [bottleForReferencePriceEstimate, setBottleForReferencePriceEstimate] =
+    useState<BottleRecord | null>(null);
+  const [detailReferencePriceNotice, setDetailReferencePriceNotice] = useState<string | null>(null);
   const [adjustmentTargetGroupKey, setAdjustmentTargetGroupKey] = useState<string | null>(null);
   const [inventoryAdjustmentNotice, setInventoryAdjustmentNotice] = useState<string | null>(null);
   const [sheetAdjustmentNotice, setSheetAdjustmentNotice] = useState<string | null>(null);
@@ -302,6 +311,7 @@ export const App: React.FC = () => {
       if (isDeleted || movedOutOfStock) {
         setSelectedBottleForDetail(null);
         setDetailExplanationNotice(null);
+        setDetailReferencePriceNotice(null);
         setDetailAdjustmentNotice(null);
 
         if (selectedGroupForSheet && result.remainingInStockCount >= 2) {
@@ -364,6 +374,7 @@ export const App: React.FC = () => {
   // 編集モーダルを開く
   const handleOpenEdit = (bottle: BottleRecord) => {
     setDetailExplanationNotice(null);
+    setDetailReferencePriceNotice(null);
     setEditingBottle(bottle);
     setIsFormModalOpen(true);
   };
@@ -380,6 +391,20 @@ export const App: React.FC = () => {
     }
     setDetailExplanationNotice('指定されたURLの内容をもとに説明を更新しました。');
     setBottleForExplanationCorrection(null);
+  };
+
+  // 詳細画面からの相場目安再推定を確定保存
+  const handleConfirmReferencePriceEstimate = async (
+    proposal: ReferencePriceEstimateProposal
+  ) => {
+    if (!bottleForReferencePriceEstimate) return;
+    const updated = applyReferencePriceEstimate(bottleForReferencePriceEstimate, proposal);
+    await updateBottle(updated);
+    if (selectedBottleForDetail?.id === updated.id) {
+      setSelectedBottleForDetail(updated);
+    }
+    setDetailReferencePriceNotice('相場目安を更新しました。');
+    setBottleForReferencePriceEstimate(null);
   };
 
   // 新規登録モーダルを開く
@@ -815,6 +840,7 @@ export const App: React.FC = () => {
           onClose={() => {
             setSelectedBottleForDetail(null);
             setDetailExplanationNotice(null);
+            setDetailReferencePriceNotice(null);
             setDetailAdjustmentNotice(null);
           }}
           onEdit={handleOpenEdit}
@@ -822,6 +848,7 @@ export const App: React.FC = () => {
             await deleteBottle(id);
             setSelectedBottleForDetail(null);
             setDetailExplanationNotice(null);
+            setDetailReferencePriceNotice(null);
             setDetailAdjustmentNotice(null);
           }}
           onChangeStatus={handleChangeStatus}
@@ -832,6 +859,12 @@ export const App: React.FC = () => {
           }}
           explanationNotice={detailExplanationNotice}
           onDismissExplanationNotice={() => setDetailExplanationNotice(null)}
+          onOpenReferencePriceEstimate={(bottle) => {
+            setDetailReferencePriceNotice(null);
+            setBottleForReferencePriceEstimate(bottle);
+          }}
+          referencePriceNotice={detailReferencePriceNotice}
+          onDismissReferencePriceNotice={() => setDetailReferencePriceNotice(null)}
           groupInventorySummary={detailGroupInventorySummary}
           onOpenCountAdjustment={
             isDetailInStock
@@ -866,6 +899,17 @@ export const App: React.FC = () => {
           mode="save"
           onClose={() => setBottleForExplanationCorrection(null)}
           onConfirm={handleConfirmExplanationCorrection}
+        />
+      )}
+
+      {/* 相場目安の再推定モーダル（詳細画面起点） */}
+      {bottleForReferencePriceEstimate && (
+        <ReferencePriceEstimateModal
+          isOpen={true}
+          target={toReferencePriceEstimateTarget(bottleForReferencePriceEstimate)}
+          mode="save"
+          onClose={() => setBottleForReferencePriceEstimate(null)}
+          onConfirm={handleConfirmReferencePriceEstimate}
         />
       )}
 

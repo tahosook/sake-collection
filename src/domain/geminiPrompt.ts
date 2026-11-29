@@ -405,6 +405,92 @@ export function extractJsonFromText(rawText: string): string {
 }
 
 /**
+ * 相場目安の estimatedPriceYen を予備検証・整数丸めする共通ヘルパー
+ */
+export function parseEstimatedPriceYen(
+  rawValue: unknown
+): { valid: true; value: number | null } | { valid: false; error: string } {
+  if (rawValue === undefined || rawValue === null) {
+    return { valid: true, value: null };
+  }
+  if (typeof rawValue === 'number' && Number.isFinite(rawValue) && rawValue >= 0) {
+    return { valid: true, value: Math.round(rawValue) };
+  }
+  return {
+    valid: false,
+    error: '相場目安（estimatedPriceYen）は 0 以上の数値または null である必要があります。',
+  };
+}
+
+/**
+ * 相場目安オブジェクトの各フィールド（fetchedDate / estimationBasis / note）を
+ * 正規化・警告生成する共通ヘルパー
+ */
+export function normalizeReferencePriceFields(
+  r: Record<string, unknown>,
+  estPrice: number | null,
+  today: string
+): { referencePrice: ReferencePriceInfo | null; warnings: string[] } {
+  const warnings: string[] = [];
+
+  let fetchedDate: string | null = null;
+  if (typeof r['fetchedDate'] === 'string' && isValidCalendarDate(r['fetchedDate'].trim())) {
+    fetchedDate = r['fetchedDate'].trim();
+  } else if (estPrice !== null) {
+    fetchedDate = today;
+    warnings.push(`相場目安の取得日を本日の日付（${today}）で補完しました。`);
+  }
+
+  const note = typeof r['note'] === 'string' && r['note'].trim().length > 0
+    ? r['note'].trim()
+    : undefined;
+
+  let estimationBasis: ReferencePriceBasis | undefined;
+  const rawBasis = r['estimationBasis'];
+  const isEmptyBasis =
+    rawBasis === undefined ||
+    rawBasis === null ||
+    (typeof rawBasis === 'string' && rawBasis.trim().length === 0);
+
+  if (!isEmptyBasis) {
+    if (estPrice === null) {
+      warnings.push('相場目安の金額が null のため根拠区分（estimationBasis）を除外しました。');
+    } else if (typeof rawBasis === 'string') {
+      const normalizedBasis = rawBasis.trim().toLowerCase();
+      if ((REFERENCE_PRICE_BASES as readonly string[]).includes(normalizedBasis)) {
+        estimationBasis = normalizedBasis as ReferencePriceBasis;
+      } else {
+        warnings.push(
+          `相場目安の根拠区分（estimationBasis）「${rawBasis.trim()}」が未対応の値だったため未指定として取り込みました。`
+        );
+      }
+    } else {
+      warnings.push(
+        `相場目安の根拠区分（estimationBasis）「${String(rawBasis)}」が未対応の値だったため未指定として取り込みました。`
+      );
+    }
+  }
+
+  if (estPrice !== null && estimationBasis === 'inferred' && note === undefined) {
+    warnings.push('相場目安が根拠ベースの推測（inferred）ですが、推測根拠のメモ（note）が空欄です。');
+  }
+
+  if (estPrice === null && fetchedDate === null && note === undefined) {
+    return { referencePrice: null, warnings };
+  }
+
+  return {
+    referencePrice: {
+      estimatedPriceYen: estPrice,
+      fetchedDate,
+      ...(estimationBasis !== undefined ? { estimationBasis } : {}),
+      ...(note ? { note } : {}),
+    },
+    warnings,
+  };
+}
+
+/**
  * 単一の JSON オブジェクトを二段階検証する純粋関数
  */
 export function validateSingleGeminiItem(
@@ -459,12 +545,11 @@ export function validateSingleGeminiItem(
   let estPrice: number | null = null;
   if (typeof obj['referencePrice'] === 'object' && obj['referencePrice'] !== null && !Array.isArray(obj['referencePrice'])) {
     const r = obj['referencePrice'] as Record<string, unknown>;
-    if (r['estimatedPriceYen'] === undefined || r['estimatedPriceYen'] === null) {
-      estPrice = null;
-    } else if (typeof r['estimatedPriceYen'] === 'number' && Number.isFinite(r['estimatedPriceYen']) && r['estimatedPriceYen'] >= 0) {
-      estPrice = Math.round(r['estimatedPriceYen']);
+    const priceRes = parseEstimatedPriceYen(r['estimatedPriceYen']);
+    if (priceRes.valid) {
+      estPrice = priceRes.value;
     } else {
-      errors.push('相場目安（estimatedPriceYen）は 0 以上の数値または null である必要があります。');
+      errors.push(priceRes.error);
     }
   }
 
@@ -549,58 +634,13 @@ export function validateSingleGeminiItem(
   // 9. 相場目安: referencePrice (購入価格とは完全分離)
   let referencePrice: ReferencePriceInfo | null = null;
   if (typeof obj['referencePrice'] === 'object' && obj['referencePrice'] !== null && !Array.isArray(obj['referencePrice'])) {
-    const r = obj['referencePrice'] as Record<string, unknown>;
-
-    let fetchedDate: string | null = null;
-    if (typeof r['fetchedDate'] === 'string' && isValidCalendarDate(r['fetchedDate'].trim())) {
-      fetchedDate = r['fetchedDate'].trim();
-    } else if (estPrice !== null) {
-      fetchedDate = today;
-      warnings.push(`相場目安の取得日を本日の日付（${today}）で補完しました。`);
-    }
-
-    const note = typeof r['note'] === 'string' && r['note'].trim().length > 0
-      ? r['note'].trim()
-      : undefined;
-
-    let estimationBasis: ReferencePriceBasis | undefined;
-    const rawBasis = r['estimationBasis'];
-    const isEmptyBasis =
-      rawBasis === undefined ||
-      rawBasis === null ||
-      (typeof rawBasis === 'string' && rawBasis.trim().length === 0);
-
-    if (!isEmptyBasis) {
-      if (estPrice === null) {
-        warnings.push('相場目安の金額が null のため根拠区分（estimationBasis）を除外しました。');
-      } else if (typeof rawBasis === 'string') {
-        const normalizedBasis = rawBasis.trim().toLowerCase();
-        if ((REFERENCE_PRICE_BASES as readonly string[]).includes(normalizedBasis)) {
-          estimationBasis = normalizedBasis as ReferencePriceBasis;
-        } else {
-          warnings.push(
-            `相場目安の根拠区分（estimationBasis）「${rawBasis.trim()}」が未対応の値だったため未指定として取り込みました。`
-          );
-        }
-      } else {
-        warnings.push(
-          `相場目安の根拠区分（estimationBasis）「${String(rawBasis)}」が未対応の値だったため未指定として取り込みました。`
-        );
-      }
-    }
-
-    if (estPrice !== null && estimationBasis === 'inferred' && note === undefined) {
-      warnings.push('相場目安が根拠ベースの推測（inferred）ですが、推測根拠のメモ（note）が空欄です。');
-    }
-
-    if (estPrice !== null || fetchedDate !== null || note !== undefined) {
-      referencePrice = {
-        estimatedPriceYen: estPrice,
-        fetchedDate,
-        ...(estimationBasis !== undefined ? { estimationBasis } : {}),
-        ...(note ? { note } : {}),
-      };
-    }
+    const normalized = normalizeReferencePriceFields(
+      obj['referencePrice'] as Record<string, unknown>,
+      estPrice,
+      today
+    );
+    referencePrice = normalized.referencePrice;
+    warnings.push(...normalized.warnings);
   }
 
   // 10. 切り抜き座標: cropBox
