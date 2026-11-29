@@ -11,6 +11,7 @@ import {
   migrateCategoryAttributesOnChange,
 } from '../src/domain/categories';
 import { STATUS_LABELS } from '../src/domain/status';
+import { validateBottleRecord } from '../src/domain/validation';
 
 describe('PR #1 検証環境セットアップテスト', () => {
   it('固定12種類が定義されており判定ガードが正しく動作すること', () => {
@@ -133,6 +134,35 @@ describe('PR #1 検証環境セットアップテスト', () => {
           expect(bottle.referencePrice.estimatedPriceYen).toBeGreaterThanOrEqual(0);
         }
       }
+    }
+  });
+
+  it('サンプルデータに market / inferred（非空note付き）/ 区分省略 / null の4パターンが含まれ全件検証を通ること', () => {
+    const hasMarket = SAMPLE_BOTTLES.some(
+      (b) => b.referencePrice !== null && b.referencePrice.estimationBasis === 'market'
+    );
+    const inferredBottles = SAMPLE_BOTTLES.filter(
+      (b) => b.referencePrice !== null && b.referencePrice.estimationBasis === 'inferred'
+    );
+    const hasOmittedBasis = SAMPLE_BOTTLES.some(
+      (b) =>
+        b.referencePrice !== null &&
+        b.referencePrice.estimatedPriceYen !== null &&
+        b.referencePrice.estimationBasis === undefined
+    );
+    const hasNullRefPrice = SAMPLE_BOTTLES.some((b) => b.referencePrice === null);
+
+    expect(hasMarket).toBe(true);
+    expect(inferredBottles.length).toBeGreaterThanOrEqual(1);
+    for (const b of inferredBottles) {
+      expect(typeof b.referencePrice?.note).toBe('string');
+      expect(b.referencePrice?.note?.trim().length).toBeGreaterThan(0);
+    }
+    expect(hasOmittedBasis).toBe(true);
+    expect(hasNullRefPrice).toBe(true);
+
+    for (const bottle of SAMPLE_BOTTLES) {
+      expect(validateBottleRecord(bottle).success).toBe(true);
     }
   });
 

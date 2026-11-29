@@ -1,5 +1,13 @@
-import { BackupData, BottleRecord, PhotoRecord, SakeCategory, BottleStatus } from '../types/sake';
-import { SAKE_CATEGORIES, BOTTLE_STATUSES } from '../types/sake';
+import {
+  BackupData,
+  BottleRecord,
+  PhotoRecord,
+  SakeCategory,
+  BottleStatus,
+  SAKE_CATEGORIES,
+  BOTTLE_STATUSES,
+  REFERENCE_PRICE_BASES,
+} from '../types/sake';
 import { isAllowedCategoryAttributeKey } from './categories';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -162,15 +170,43 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
 
   // 相場目安 (referencePrice - 購入価格と構造上完全分離)
   if (b['referencePrice'] !== null) {
-    if (typeof b['referencePrice'] !== 'object' || b['referencePrice'] === null) {
+    if (typeof b['referencePrice'] !== 'object' || b['referencePrice'] === null || Array.isArray(b['referencePrice'])) {
       return { success: false, error: `${prefix}referencePrice はオブジェクトまたは null である必要があります。` };
     }
     const rPrice = b['referencePrice'] as Record<string, unknown>;
-    if (rPrice['estimatedPriceYen'] !== null && (typeof rPrice['estimatedPriceYen'] !== 'number' || rPrice['estimatedPriceYen'] < 0)) {
+    if (
+      rPrice['estimatedPriceYen'] !== null &&
+      (typeof rPrice['estimatedPriceYen'] !== 'number' ||
+        !Number.isFinite(rPrice['estimatedPriceYen']) ||
+        rPrice['estimatedPriceYen'] < 0)
+    ) {
       return { success: false, error: `${prefix}相場目安推定値 (estimatedPriceYen) は正の数値または null である必要があります。` };
     }
     if (rPrice['fetchedDate'] !== null && (typeof rPrice['fetchedDate'] !== 'string' || !isValidCalendarDate(rPrice['fetchedDate']))) {
       return { success: false, error: `${prefix}相場目安取得日 (fetchedDate) は実在する有効な日付 (YYYY-MM-DD) または null である必要があります: ${String(rPrice['fetchedDate'])}` };
+    }
+    if (rPrice['estimationBasis'] !== undefined) {
+      if (
+        typeof rPrice['estimationBasis'] !== 'string' ||
+        !(REFERENCE_PRICE_BASES as readonly string[]).includes(rPrice['estimationBasis'])
+      ) {
+        return {
+          success: false,
+          error: `${prefix}相場目安の根拠区分 (estimationBasis) が不正です: ${String(rPrice['estimationBasis'])}`,
+        };
+      }
+      if (rPrice['estimatedPriceYen'] === null) {
+        return {
+          success: false,
+          error: `${prefix}相場目安推定値が null の場合、推定根拠区分 (estimationBasis) は指定できません。`,
+        };
+      }
+    }
+    if (rPrice['note'] !== undefined && typeof rPrice['note'] !== 'string') {
+      return {
+        success: false,
+        error: `${prefix}相場目安の補足 (note) は文字列である必要があります。`,
+      };
     }
   }
 

@@ -133,11 +133,20 @@ export interface PurchaseInfo {
   purchasePriceYen: number | null; // 購入価格（円・未入力はnull）
 }
 
+/** 相場目安の推定根拠区分 */
+export const REFERENCE_PRICE_BASES = [
+  'market',   // 販売情報ベース（同一商品・同一容量の国内販売情報から推定）
+  'inferred', // 根拠ベースの推測（定価・別容量換算・同格類似銘柄の相場等から推測）
+] as const;
+
+export type ReferencePriceBasis = (typeof REFERENCE_PRICE_BASES)[number];
+
 /** 相場目安（購入価格とは完全に別フィールドとして保持） */
 export interface ReferencePriceInfo {
-  estimatedPriceYen: number | null; // 推定値（円）
-  fetchedDate: string | null;       // 取得日（YYYY-MM-DD、相談実行日）
-  note?: string;                    // 容量条件などの補足（任意）
+  estimatedPriceYen: number | null;      // 推定値（円）
+  fetchedDate: string | null;            // 取得日（YYYY-MM-DD、相談実行日）
+  estimationBasis?: ReferencePriceBasis; // 推定の根拠区分（旧データ・区分未指定の手入力は undefined）
+  note?: string;                         // 補足メモ（estimationBasis === 'inferred' の場合は推測根拠を一言で記載）
 }
 
 /** ボトル1本レコードの基底インターフェース */

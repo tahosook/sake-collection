@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   CATEGORY_DESCRIPTION_AXES,
+  REFERENCE_PRICE_PROMPT_RULES,
   buildGeminiConsultationPrompt,
   extractJsonFromText,
   parseAndValidateGeminiJson,
@@ -31,7 +32,7 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       }
     });
 
-    it('相談用プロンプトに正確さの原則、固定12種・全属性キー、分類ガイド、4部構成、相場目安、中立な種類判定指示が含まれること', () => {
+    it('相談用プロンプトに正確さの原則、固定12種・全属性キー、分類ガイド、4部構成、相場目安ルール、中立な種類判定指示が含まれること', () => {
       const prompt = buildGeminiConsultationPrompt({
         todayDate: '2026-11-09',
       });
@@ -41,8 +42,19 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       expect(prompt).toContain('「不明」と明記');
       expect(prompt).toContain('宣伝文句や誇張は禁止');
       expect(prompt).toContain('300〜500字を目安');
+      expect(prompt).toContain('相場目安（referencePrice）のみ');
+      expect(prompt).toContain('銘柄名・属性・解説本文（description）には推測を持ち込まず、原則1〜4を厳守');
+      expect(prompt).toContain(REFERENCE_PRICE_PROMPT_RULES);
       expect(prompt).toContain('日本円のみ');
       expect(prompt).toContain('容量（volumeMl）が異なる商品の相場は絶対に混ぜない');
+      expect(prompt).toContain('"market"');
+      expect(prompt).toContain('"inferred"');
+      expect(prompt).toContain('メーカー希望小売価格');
+      expect(prompt).toContain('別容量価格からの容量換算');
+      expect(prompt).toContain('類似銘柄の国内相場');
+      expect(prompt).toContain('海外公式価格');
+      expect(prompt).toContain('estimatedPriceYen を null');
+      expect(prompt).toContain('解説本文（description）には書かないでください');
       expect(prompt).toContain('特定の種類を前提にせず');
       expect(prompt).toContain(`次の${SAKE_CATEGORIES.length}種類`);
       expect(prompt).toContain('2026-11-09');
@@ -103,6 +115,7 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       expect(validated.success).toBe(true);
       if (validated.success) {
         expect(validated.warnings).toHaveLength(0);
+        expect(validated.data.referencePrice?.estimationBasis).toBe('market');
       }
 
       // 種類別属性キー案内がコードブロック外に残っていること
@@ -387,6 +400,144 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
         expect(res.data.referencePrice?.estimatedPriceYen).toBe(5000);
         expect(res.data.referencePrice?.fetchedDate).toBe('2026-11-09');
         expect(res.warnings.some((w) => w.includes('相場目安の取得日を本日の日付'))).toBe(true);
+      }
+    });
+
+    it('相場目安の根拠区分（estimationBasis）が仕様どおり検証・正規化されること', () => {
+      // 1. market: 警告なし
+      const marketRes = parseAndValidateGeminiJson({
+        name: 'テスト酒A',
+        category: '日本酒',
+        referencePrice: {
+          estimatedPriceYen: 3200,
+          fetchedDate: '2026-11-29',
+          estimationBasis: 'market',
+          note: '720ml 国内酒販店の税込実売目安',
+        },
+      });
+      expect(marketRes.success).toBe(true);
+      if (marketRes.success) {
+        expect(marketRes.data.referencePrice?.estimationBasis).toBe('market');
+        expect(marketRes.warnings).toHaveLength(0);
+      }
+
+      // 2. inferred + 根拠メモあり: 警告なし
+      const inferredRes = parseAndValidateGeminiJson({
+        name: 'テスト酒B',
+        category: '日本酒',
+        referencePrice: {
+          estimatedPriceYen: 3800,
+          fetchedDate: '2026-11-29',
+          estimationBasis: 'inferred',
+          note: '720ml メーカー希望小売価格（税込定価）から推測',
+        },
+      });
+      expect(inferredRes.success).toBe(true);
+      if (inferredRes.success) {
+        expect(inferredRes.data.referencePrice?.estimationBasis).toBe('inferred');
+        expect(inferredRes.data.referencePrice?.note).toBe('720ml メーカー希望小売価格（税込定価）から推測');
+        expect(inferredRes.warnings).toHaveLength(0);
+      }
+
+      // 3. 大文字・前後空白の正規化
+      const trimmedUpperRes = parseAndValidateGeminiJson({
+        name: 'テスト酒C',
+        category: 'ワイン',
+        referencePrice: {
+          estimatedPriceYen: 4500,
+          fetchedDate: '2026-11-29',
+          estimationBasis: '  INFERRED ',
+          note: '同格の赤ワイン750ml相場から推測',
+        },
+      });
+      expect(trimmedUpperRes.success).toBe(true);
+      if (trimmedUpperRes.success) {
+        expect(trimmedUpperRes.data.referencePrice?.estimationBasis).toBe('inferred');
+        expect(trimmedUpperRes.warnings).toHaveLength(0);
+      }
+
+      // 4. inferred だが note が空欄の場合は警告付きで通す
+      const inferredNoNoteRes = parseAndValidateGeminiJson({
+        name: 'テスト酒D',
+        category: '焼酎',
+        referencePrice: {
+          estimatedPriceYen: 2200,
+          fetchedDate: '2026-11-29',
+          estimationBasis: 'inferred',
+        },
+      });
+      expect(inferredNoNoteRes.success).toBe(true);
+      if (inferredNoNoteRes.success) {
+        expect(inferredNoNoteRes.data.referencePrice?.estimationBasis).toBe('inferred');
+        expect(inferredNoNoteRes.warnings.some((w) => w.includes('推測根拠のメモ（note）が空欄'))).toBe(true);
+      }
+
+      // 5. 省略・null・空文字（旧フォーマット互換）は undefined で警告なし
+      for (const emptyBasis of [undefined, null, '', '   ']) {
+        const legacyRes = parseAndValidateGeminiJson({
+          name: 'テスト酒E',
+          category: '日本酒',
+          referencePrice: {
+            estimatedPriceYen: 3000,
+            fetchedDate: '2026-11-29',
+            ...(emptyBasis !== undefined ? { estimationBasis: emptyBasis } : {}),
+          },
+        });
+        expect(legacyRes.success).toBe(true);
+        if (legacyRes.success) {
+          expect(legacyRes.data.referencePrice?.estimationBasis).toBeUndefined();
+          expect(legacyRes.warnings).toHaveLength(0);
+        }
+      }
+
+      // 6. 未知文字列・非文字列は警告付きで未指定フォールバック
+      for (const invalidBasis of ['guess', 123]) {
+        const fallbackRes = parseAndValidateGeminiJson({
+          name: 'テスト酒F',
+          category: 'ジン',
+          referencePrice: {
+            estimatedPriceYen: 4000,
+            fetchedDate: '2026-11-29',
+            estimationBasis: invalidBasis,
+          },
+        });
+        expect(fallbackRes.success).toBe(true);
+        if (fallbackRes.success) {
+          expect(fallbackRes.data.referencePrice?.estimationBasis).toBeUndefined();
+          expect(fallbackRes.warnings.some((w) => w.includes('根拠区分（estimationBasis）'))).toBe(true);
+        }
+      }
+
+      // 7. estimatedPriceYen === null のとき非空 estimationBasis は除外され警告、null なら警告なし
+      const nullPriceWithBasis = parseAndValidateGeminiJson({
+        name: 'テスト酒G',
+        category: 'ウイスキー',
+        referencePrice: {
+          estimatedPriceYen: null,
+          fetchedDate: '2026-11-29',
+          estimationBasis: 'inferred',
+        },
+      });
+      expect(nullPriceWithBasis.success).toBe(true);
+      if (nullPriceWithBasis.success) {
+        expect(nullPriceWithBasis.data.referencePrice?.estimatedPriceYen).toBeNull();
+        expect(nullPriceWithBasis.data.referencePrice?.estimationBasis).toBeUndefined();
+        expect(nullPriceWithBasis.warnings.some((w) => w.includes('金額が null のため根拠区分'))).toBe(true);
+      }
+
+      const nullPriceWithNullBasis = parseAndValidateGeminiJson({
+        name: 'テスト酒H',
+        category: 'ウイスキー',
+        referencePrice: {
+          estimatedPriceYen: null,
+          fetchedDate: null,
+          estimationBasis: null,
+        },
+      });
+      expect(nullPriceWithNullBasis.success).toBe(true);
+      if (nullPriceWithNullBasis.success) {
+        expect(nullPriceWithNullBasis.data.referencePrice).toBeNull();
+        expect(nullPriceWithNullBasis.warnings).toHaveLength(0);
       }
     });
   });

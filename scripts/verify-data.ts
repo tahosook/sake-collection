@@ -4,7 +4,12 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SAMPLE_BOTTLES, SAMPLE_PHOTOS } from '../src/data/sampleData';
-import { SAKE_CATEGORIES, BOTTLE_STATUSES, BottleRecord } from '../src/types/sake';
+import {
+  SAKE_CATEGORIES,
+  BOTTLE_STATUSES,
+  REFERENCE_PRICE_BASES,
+  BottleRecord,
+} from '../src/types/sake';
 import { isAllowedCategoryAttributeKey } from '../src/domain/categories';
 import { isValidCalendarDate } from '../src/domain/validation';
 
@@ -129,7 +134,9 @@ function verifySampleData(): void {
     if (bottle.referencePrice !== null) {
       if (bottle.referencePrice.estimatedPriceYen !== null) {
         assert(
-          typeof bottle.referencePrice.estimatedPriceYen === 'number' && bottle.referencePrice.estimatedPriceYen >= 0,
+          typeof bottle.referencePrice.estimatedPriceYen === 'number' &&
+            Number.isFinite(bottle.referencePrice.estimatedPriceYen) &&
+            bottle.referencePrice.estimatedPriceYen >= 0,
           `相場目安推定値は正の数値または null である必要があります: ${bottle.id}`
         );
       }
@@ -137,6 +144,23 @@ function verifySampleData(): void {
         assert(
           isValidCalendarDate(bottle.referencePrice.fetchedDate),
           `相場目安取得日が実在する有効な日付ではありません: ${bottle.referencePrice.fetchedDate}`
+        );
+      }
+      if (bottle.referencePrice.estimationBasis !== undefined) {
+        assert(
+          typeof bottle.referencePrice.estimationBasis === 'string' &&
+            (REFERENCE_PRICE_BASES as readonly string[]).includes(bottle.referencePrice.estimationBasis),
+          `相場目安の根拠区分 (estimationBasis) が不正です: ${bottle.id}`
+        );
+        assert(
+          bottle.referencePrice.estimatedPriceYen !== null,
+          `相場目安推定値が null の場合、推定根拠区分 (estimationBasis) は指定できません: ${bottle.id}`
+        );
+      }
+      if (bottle.referencePrice.note !== undefined) {
+        assert(
+          typeof bottle.referencePrice.note === 'string',
+          `相場目安の補足 (note) は文字列である必要があります: ${bottle.id}`
         );
       }
     }

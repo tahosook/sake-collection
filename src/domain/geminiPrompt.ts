@@ -4,7 +4,9 @@ import {
   CategoryAttributes,
   SakeDescription,
   DescriptionSource,
+  ReferencePriceBasis,
   ReferencePriceInfo,
+  REFERENCE_PRICE_BASES,
   BottleRecord,
 } from '../types/sake';
 import { isAllowedCategoryAttributeKey, isSakeCategory } from './categories';
@@ -90,6 +92,19 @@ export const CATEGORY_DESCRIPTION_AXES: Record<SakeCategory, DescriptionAxis> = 
 };
 
 /**
+ * 相場目安（referencePrice）の判断ルール共通定数
+ * 登録用プロンプトおよび既登録ボトル再推定用プロンプトの単一正本
+ */
+export const REFERENCE_PRICE_PROMPT_RULES = `【相場目安（referencePrice）のルール】
+- 通貨は税込目安の整数・日本円のみとしてください。容量（volumeMl）が異なる商品の相場は絶対に混ぜないでください。
+- 優先順位1（販売情報ベース）: 同一商品・同一容量の日本国内の販売情報（酒販店・公式通販・国内EC等）が確認できる場合は、その実売目安を estimatedPriceYen に設定し、estimationBasis を "market"、note に容量条件や参照元の種別を簡潔に記載してください。
+- 優先順位2（根拠ベースの推測）: 同一商品・同一容量の国内販売情報が確認できない場合でも、次の筋の通る根拠がある場合に限り estimatedPriceYen を推測して構いません。その場合は必ず estimationBasis を "inferred" とし、note に容量と推測の根拠を一言（20〜40字程度）で明記してください。
+  許可する根拠: (a) 同一商品・同一容量のメーカー希望小売価格（定価・税抜なら税込換算）、(b) 同一銘柄の別容量価格からの容量換算、(c) 同一生産者の同格品または同格・同容量（同じ種類・産地/等級/特定名称/熟成年数等）の類似銘柄の国内相場、(d) 海外公式価格・現地小売価格からの国内税込目安換算。
+  （推測時の記述例: estimationBasis に "inferred"、note に "720ml メーカー希望小売価格（税込定価）から推測" や "同格の純米大吟醸720ml相場から推測"）
+- 推測禁止（null にする条件）: 銘柄や格付け・容量が特定できず上記(a)〜(d)の根拠が何も成り立たない場合は、無根拠な推測をせず estimatedPriceYen を null、estimationBasis を null（または省略）にしてください。
+- 推測した価格や根拠は referencePrice 内にのみ記載し、解説本文（description）には書かないでください。`;
+
+/**
  * Gemini 相談用プロンプトを構築する純粋関数
  */
 export function buildGeminiConsultationPrompt(options: {
@@ -105,12 +120,14 @@ export function buildGeminiConsultationPrompt(options: {
 2. 不確かな情報は絶対に推測で埋めず、属性値なら null、解説文中なら「不明」と明記してください。
 3. 文体は事実ベースで淡々と書き、「至高の」「極上の」「奇跡の」といった宣伝文句や誇張は禁止します。
 4. 解説（description）は4部構成（①ひとことで ②味わい ③背景 ④飲み方）とし、文字数は4部合計で300〜500字を目安としますが、不明点が多い場合は正確さを最優先して短くなって構いません。
-5. 相場目安（referencePrice）は、日本国内の販売情報（税込目安の整数・日本円のみ）から推定してください。容量（volumeMl）が異なる商品の相場は絶対に混ぜないでください。同一商品・同一容量と確認できない場合は無理に推定せず estimatedPriceYen を null にしてください。
+5. 相場目安（referencePrice）のみ、下記の【相場目安（referencePrice）のルール】に従って根拠に基づく推測を許可します。銘柄名・属性・解説本文（description）には推測を持ち込まず、原則1〜4を厳守してください。
 6. category は特定の種類を前提にせず、必ず写真（ラベル・ボトル形状・箱）とWeb情報の裏付けから判定し、次の${SAKE_CATEGORIES.length}種類の中から最も適切なものを1つ選んでください:
    [${categoryListJson}]
    - 発泡性ワイン（シャンパーニュ・カヴァ・プロセッコ・クレマン・フランチャコルタ等）は「ワイン」ではなく「スパークリングワイン」を選んでください。
    - 梅酒や果実を使ったリキュール（ゆず酒・もも酒・カシス等）は「その他」ではなく「梅酒・果実酒」を選んでください。
    - テキーラ・ラム・紹興酒・ハーブ系リキュール・ミード等は「その他」を選んでください。
+
+${REFERENCE_PRICE_PROMPT_RULES}
 
 【解説（description）の記述方針】
 写真とWeb情報から判定した category にふさわしい専門的な観点で、次の4部構成を書いてください。判定した種類以外の観点や用語は混ぜないでください。複数のお酒が写っている場合は、1本ごとに判定した種類に応じた観点で書いてください。
@@ -170,7 +187,8 @@ export function buildGeminiConsultationPrompt(options: {
   "referencePrice": {
     "estimatedPriceYen": 3500,
     "fetchedDate": "${today}",
-    "note": "720ml 税込希望小売価格の目安（確認できない場合はnull）"
+    "estimationBasis": "market",
+    "note": "720ml 国内酒販店の税込実売目安"
   }
 }
 \`\`\``;
@@ -443,7 +461,7 @@ export function validateSingleGeminiItem(
     const r = obj['referencePrice'] as Record<string, unknown>;
     if (r['estimatedPriceYen'] === undefined || r['estimatedPriceYen'] === null) {
       estPrice = null;
-    } else if (typeof r['estimatedPriceYen'] === 'number' && !isNaN(r['estimatedPriceYen']) && r['estimatedPriceYen'] >= 0) {
+    } else if (typeof r['estimatedPriceYen'] === 'number' && Number.isFinite(r['estimatedPriceYen']) && r['estimatedPriceYen'] >= 0) {
       estPrice = Math.round(r['estimatedPriceYen']);
     } else {
       errors.push('相場目安（estimatedPriceYen）は 0 以上の数値または null である必要があります。');
@@ -545,10 +563,41 @@ export function validateSingleGeminiItem(
       ? r['note'].trim()
       : undefined;
 
+    let estimationBasis: ReferencePriceBasis | undefined;
+    const rawBasis = r['estimationBasis'];
+    const isEmptyBasis =
+      rawBasis === undefined ||
+      rawBasis === null ||
+      (typeof rawBasis === 'string' && rawBasis.trim().length === 0);
+
+    if (!isEmptyBasis) {
+      if (estPrice === null) {
+        warnings.push('相場目安の金額が null のため根拠区分（estimationBasis）を除外しました。');
+      } else if (typeof rawBasis === 'string') {
+        const normalizedBasis = rawBasis.trim().toLowerCase();
+        if ((REFERENCE_PRICE_BASES as readonly string[]).includes(normalizedBasis)) {
+          estimationBasis = normalizedBasis as ReferencePriceBasis;
+        } else {
+          warnings.push(
+            `相場目安の根拠区分（estimationBasis）「${rawBasis.trim()}」が未対応の値だったため未指定として取り込みました。`
+          );
+        }
+      } else {
+        warnings.push(
+          `相場目安の根拠区分（estimationBasis）「${String(rawBasis)}」が未対応の値だったため未指定として取り込みました。`
+        );
+      }
+    }
+
+    if (estPrice !== null && estimationBasis === 'inferred' && note === undefined) {
+      warnings.push('相場目安が根拠ベースの推測（inferred）ですが、推測根拠のメモ（note）が空欄です。');
+    }
+
     if (estPrice !== null || fetchedDate !== null || note !== undefined) {
       referencePrice = {
         estimatedPriceYen: estPrice,
         fetchedDate,
+        ...(estimationBasis !== undefined ? { estimationBasis } : {}),
         ...(note ? { note } : {}),
       };
     }

@@ -369,6 +369,55 @@ describe('Gemini 相談結果の配列一括取り込み (PR 1: ドメインロ�
         xmax: 400,
       });
     });
+
+    it('配列内で market / inferred（根拠付き）/ referencePrice: null が混在しても個別に正しく検証・保持されること', () => {
+      const batchData = [
+        {
+          name: '販売情報あり銘柄',
+          category: '日本酒',
+          volumeMl: 720,
+          referencePrice: {
+            estimatedPriceYen: 3500,
+            fetchedDate: '2026-11-29',
+            estimationBasis: 'market',
+            note: '720ml 国内酒販店の税込実売目安',
+          },
+        },
+        {
+          name: '根拠推測銘柄',
+          category: 'ウイスキー',
+          volumeMl: 700,
+          referencePrice: {
+            estimatedPriceYen: 6600,
+            fetchedDate: '2026-11-29',
+            estimationBasis: 'inferred',
+            note: '700ml メーカー希望小売価格（税込定価）から推測',
+          },
+        },
+        {
+          name: '価格不明銘柄',
+          category: 'その他',
+          volumeMl: 500,
+          referencePrice: null,
+        },
+      ];
+
+      const res = parseAndValidateGeminiBatchJson(batchData);
+      expect(res.globalErrors).toHaveLength(0);
+      expect(res.totalCount).toBe(3);
+      expect(res.validCount).toBe(3);
+
+      expect(res.items[0]!.data?.referencePrice?.estimationBasis).toBe('market');
+      expect(res.items[0]!.data?.referencePrice?.note).toBe('720ml 国内酒販店の税込実売目安');
+      expect(res.items[0]!.warnings).toHaveLength(0);
+
+      expect(res.items[1]!.data?.referencePrice?.estimationBasis).toBe('inferred');
+      expect(res.items[1]!.data?.referencePrice?.note).toBe('700ml メーカー希望小売価格（税込定価）から推測');
+      expect(res.items[1]!.warnings).toHaveLength(0);
+
+      expect(res.items[2]!.data?.referencePrice).toBeNull();
+      expect(res.items[2]!.warnings).toHaveLength(0);
+    });
   });
 
   describe('4. 単一・配列判別エントリーポイント (parseAndValidateGeminiInput)', () => {

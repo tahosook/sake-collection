@@ -131,7 +131,8 @@ export const SAMPLE_BOTTLES: BottleRecord[] = [
     referencePrice: {
       estimatedPriceYen: 4000,
       fetchedDate: '2026-10-01',
-      note: '720ml 定価目安',
+      estimationBasis: 'market',
+      note: '720ml 国内酒販店の税込実売目安',
     },
     photoIds: [
       '11111111-0001-4000-8000-000000000001',
@@ -182,6 +183,8 @@ export const SAMPLE_BOTTLES: BottleRecord[] = [
     referencePrice: {
       estimatedPriceYen: 4000,
       fetchedDate: '2026-10-15',
+      estimationBasis: 'market',
+      note: '720ml 国内酒販店の税込実売目安',
     },
     photoIds: ['11111111-0002-4000-8000-000000000001'],
     primaryPhotoId: '11111111-0002-4000-8000-000000000001',
@@ -230,6 +233,8 @@ export const SAMPLE_BOTTLES: BottleRecord[] = [
     referencePrice: {
       estimatedPriceYen: 5800,
       fetchedDate: '2026-09-01',
+      estimationBasis: 'inferred',
+      note: '同格・同容量のボルドー格付けセカンド750ml相場から推測',
     },
     photoIds: ['11111111-0003-4000-8000-000000000001'],
     primaryPhotoId: '11111111-0003-4000-8000-000000000001',
@@ -649,6 +654,8 @@ export const SAMPLE_BOTTLES: BottleRecord[] = [
     referencePrice: {
       estimatedPriceYen: 9200,
       fetchedDate: '2026-10-22',
+      estimationBasis: 'market',
+      note: '750ml 正規輸入元の参考小売価格・実売目安',
     },
     photoIds: [],
     primaryPhotoId: null,
@@ -731,6 +738,8 @@ export const SAMPLE_BOTTLES: BottleRecord[] = [
     referencePrice: {
       estimatedPriceYen: 2100,
       fetchedDate: '2026-10-26',
+      estimationBasis: 'inferred',
+      note: '720ml メーカー希望小売価格（税込定価）から推測',
     },
     photoIds: [],
     primaryPhotoId: null,
