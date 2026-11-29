@@ -8,6 +8,14 @@ import {
   createBottlesBatch,
   CreateBottleInput,
 } from './domain/bottleUtils';
+import {
+  isBottleBulkOpenEligible,
+  sanitizeSelectedBottleIds,
+  toggleBottleSelection,
+  toggleGroupUnopenedSelection,
+  selectAllEligibleBottles,
+  resolveSelectedBottlesForPreview,
+} from './domain/bulkOpen';
 import { Navigation, TabKey } from './components/Navigation';
 import { SearchBar } from './components/SearchBar';
 import { BottleGrid } from './components/BottleGrid';
@@ -16,8 +24,10 @@ import { GroupDetailSheet } from './components/GroupDetailSheet';
 import { BottleDetailModal } from './components/BottleDetailModal';
 import { BottleFormModal } from './components/BottleFormModal';
 import { DataManagementView } from './components/DataManagementView';
+import { BulkOpenActionBar } from './components/BulkOpenActionBar';
+import { BulkOpenConfirmModal } from './components/BulkOpenConfirmModal';
 import { executeFullSync } from './services/syncService';
-import { CloudIcon, ArrowPathIcon } from './components/Icons';
+import { CloudIcon, ArrowPathIcon, CheckIcon, CloseIcon } from './components/Icons';
 
 export const App: React.FC = () => {
   const {
@@ -31,6 +41,7 @@ export const App: React.FC = () => {
     saveBottleAndPhotos,
     saveBottlesBatch,
     changeBottleStatus,
+    bulkOpenBottles,
     deleteBottle,
     exportBackup,
     exportBackupBlob,
@@ -55,6 +66,15 @@ export const App: React.FC = () => {
   const [selectedBottleForDetail, setSelectedBottleForDetail] = useState<BottleRecord | null>(null);
   const [isFormModalOpen, setIsFormModalOpen] = useState<boolean>(false);
   const [editingBottle, setEditingBottle] = useState<BottleRecord | null>(null);
+
+  // まとめて開封（選択モード）状態
+  const [isSelectionMode, setIsSelectionMode] = useState<boolean>(false);
+  const [selectedBottleIds, setSelectedBottleIds] = useState<Set<string>>(() => new Set());
+  const [isBulkOpenConfirmOpen, setIsBulkOpenConfirmOpen] = useState<boolean>(false);
+  const [previousStatusFilterBeforeSelection, setPreviousStatusFilterBeforeSelection] = useState<
+    BottleStatus | 'all' | null
+  >(null);
+  const [bulkOpenNotice, setBulkOpenNotice] = useState<string | null>(null);
 
   // 空端末時のワンタップ復元状態
   const [isRestoring, setIsRestoring] = useState<boolean>(false);
@@ -108,8 +128,96 @@ export const App: React.FC = () => {
     category: selectedCategory,
   });
 
-  // グループタップ時のハンドラー（1本なら直接詳細へ、2本以上ならシートを開く）
+  // まとめて開封用の導出値
+  const hasUnopenedInInventory = inventoryBottles.some(isBottleBulkOpenEligible);
+  const effectiveSelectedBottleIds = sanitizeSelectedBottleIds(selectedBottleIds, bottles);
+  const selectedBottlesForPreview = resolveSelectedBottlesForPreview(
+    bottles,
+    effectiveSelectedBottleIds
+  );
+  const visibleUnopenedCount = filteredInventoryBottles.filter(isBottleBulkOpenEligible).length;
+  const activeGroupForSheet = selectedGroupForSheet
+    ? inventoryGroups.find((g) => g.groupKey === selectedGroupForSheet.groupKey) ??
+      selectedGroupForSheet
+    : null;
+
+  // 選択モードの開始・終了ハンドラー
+  const handleEnterSelectionMode = () => {
+    if (!hasUnopenedInInventory) return;
+    setBulkOpenNotice(null);
+    setSelectedBottleIds(new Set());
+    setSelectedGroupForSheet(null);
+    setSelectedBottleForDetail(null);
+    if (inventoryStatusFilter === 'opened') {
+      setPreviousStatusFilterBeforeSelection('opened');
+      setInventoryStatusFilter('unopened');
+    } else {
+      setPreviousStatusFilterBeforeSelection(null);
+    }
+    setIsSelectionMode(true);
+  };
+
+  const handleExitSelectionMode = (options: { restoreStatusFilter?: boolean } = {}) => {
+    setIsSelectionMode(false);
+    setSelectedBottleIds(new Set());
+    setIsBulkOpenConfirmOpen(false);
+    setSelectedGroupForSheet(null);
+    if (options.restoreStatusFilter && previousStatusFilterBeforeSelection !== null) {
+      setInventoryStatusFilter(previousStatusFilterBeforeSelection);
+    }
+    setPreviousStatusFilterBeforeSelection(null);
+  };
+
+  const handleInventoryStatusFilterChange = (status: BottleStatus | 'all') => {
+    setInventoryStatusFilter(status);
+    if (isSelectionMode) {
+      setPreviousStatusFilterBeforeSelection(null);
+    }
+  };
+
+  const handleSelectTab = (tab: TabKey) => {
+    if (tab !== 'inventory' && isSelectionMode) {
+      handleExitSelectionMode({ restoreStatusFilter: true });
+    }
+    setActiveTab(tab);
+  };
+
+  const handleSelectAllVisibleUnopened = () => {
+    setSelectedBottleIds((prev) => selectAllEligibleBottles(prev, filteredInventoryBottles));
+  };
+
+  const handleClearSelection = () => {
+    setSelectedBottleIds(new Set());
+  };
+
+  const handleConfirmBulkOpen = async (openedDate: string | null) => {
+    const targetIds = selectedBottlesForPreview.map((b) => b.id);
+    const result = await bulkOpenBottles(targetIds, openedDate);
+    const updatedCount = result.updatedBottles.length;
+    handleExitSelectionMode({ restoreStatusFilter: true });
+    if (updatedCount > 0) {
+      setBulkOpenNotice(
+        `${updatedCount}本を開封済みに変更しました（開封日: ${openedDate ?? '未設定'}）`
+      );
+    } else {
+      setBulkOpenNotice('対象となる未開封のボトルがありませんでした');
+    }
+  };
+
+  // グループタップ時のハンドラー（通常: 1本なら詳細/2本以上ならシート、選択モード: 未開封を1本単位で選択）
   const handleSelectGroup = (group: BottleGroup) => {
+    if (isSelectionMode) {
+      if (group.bottles.length === 1 && group.bottles[0]) {
+        const target = group.bottles[0];
+        if (isBottleBulkOpenEligible(target)) {
+          setSelectedBottleIds((prev) => toggleBottleSelection(prev, target));
+        }
+      } else if (group.bottles.some(isBottleBulkOpenEligible)) {
+        setSelectedGroupForSheet(group);
+      }
+      return;
+    }
+
     if (group.bottles.length === 1 && group.bottles[0]) {
       setSelectedBottleForDetail(group.bottles[0]);
     } else {
@@ -153,6 +261,9 @@ export const App: React.FC = () => {
 
   // 新規登録モーダルを開く
   const handleOpenCreate = () => {
+    if (isSelectionMode) {
+      handleExitSelectionMode({ restoreStatusFilter: true });
+    }
     setEditingBottle(null);
     setIsFormModalOpen(true);
   };
@@ -336,7 +447,7 @@ export const App: React.FC = () => {
             selectedCategory={selectedCategory}
             onCategoryChange={setSelectedCategory}
             selectedStatus={inventoryStatusFilter}
-            onStatusChange={setInventoryStatusFilter}
+            onStatusChange={handleInventoryStatusFilterChange}
             showStatusFilter={activeTab === 'inventory'}
             showWantToBuyAgainFilter={activeTab === 'finished' && historySubTab === 'finished'}
             wantToBuyAgainOnly={wantToBuyAgainOnly}
@@ -353,17 +464,84 @@ export const App: React.FC = () => {
           <>
             {/* 1. 家にある酒（一覧：写真グリッド・まとめ表示） */}
             {activeTab === 'inventory' && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs text-stone-500 px-1">
-                  <span>表示中: {filteredInventoryBottles.length}本（{inventoryGroups.length}銘柄）</span>
-                  {inventoryBottles.length !== filteredInventoryBottles.length && (
-                    <span className="text-amber-700 font-medium">絞り込み中</span>
+              <div className="space-y-2.5">
+                {bulkOpenNotice && !isSelectionMode && (
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>{bulkOpenNotice}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setBulkOpenNotice(null)}
+                      aria-label="通知を閉じる"
+                      className="min-h-touch min-w-touch p-1.5 -mr-1.5 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
+                    >
+                      <CloseIcon className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2 text-xs text-stone-500 px-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span>
+                      表示中: {filteredInventoryBottles.length}本（{inventoryGroups.length}銘柄）
+                    </span>
+                    {inventoryBottles.length !== filteredInventoryBottles.length && (
+                      <span className="text-amber-700 font-medium">絞り込み中</span>
+                    )}
+                  </div>
+
+                  {!isSelectionMode && hasUnopenedInInventory && (
+                    <button
+                      type="button"
+                      onClick={handleEnterSelectionMode}
+                      className="min-h-touch px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs rounded-xl transition shrink-0"
+                    >
+                      まとめて開封
+                    </button>
                   )}
                 </div>
+
+                {isSelectionMode && (
+                  <div className="p-3 bg-emerald-50/90 border border-emerald-200 rounded-2xl space-y-2">
+                    <p className="text-xs font-bold text-emerald-900">
+                      選択モード：未開封の瓶を選んでください（複数本グループはタップして1本ずつ選べます）
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllVisibleUnopened}
+                        disabled={visibleUnopenedCount === 0}
+                        className="min-h-touch px-3 py-1.5 bg-white hover:bg-emerald-100 disabled:opacity-50 border border-emerald-300 text-emerald-900 font-semibold text-xs rounded-xl transition"
+                      >
+                        表示中の未開封を全選択（{visibleUnopenedCount}本）
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearSelection}
+                        disabled={effectiveSelectedBottleIds.size === 0}
+                        className="min-h-touch px-3 py-1.5 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-300 text-stone-700 font-semibold text-xs rounded-xl transition"
+                      >
+                        選択をすべて解除
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExitSelectionMode({ restoreStatusFilter: true })}
+                        className="min-h-touch px-3 py-1.5 bg-stone-200 hover:bg-stone-300 text-stone-800 font-semibold text-xs rounded-xl transition ml-auto"
+                      >
+                        キャンセル
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <BottleGrid
                   groups={inventoryGroups}
                   photos={photos}
                   onSelectGroup={handleSelectGroup}
+                  selectionMode={isSelectionMode}
+                  selectedBottleIds={effectiveSelectedBottleIds}
                   emptyMessage={
                     searchQuery || selectedCategory !== 'all' || inventoryStatusFilter !== 'all'
                       ? '条件に一致するお酒がありません'
@@ -449,16 +627,32 @@ export const App: React.FC = () => {
       </main>
 
       {/* 同一銘柄展開モーダルシート */}
-      {selectedGroupForSheet && (
+      {activeGroupForSheet && (
         <GroupDetailSheet
-          key={selectedGroupForSheet.groupKey}
-          group={selectedGroupForSheet}
+          key={activeGroupForSheet.groupKey}
+          group={activeGroupForSheet}
           onClose={() => setSelectedGroupForSheet(null)}
           onSelectBottle={(bottle) => {
             setSelectedBottleForDetail(bottle);
           }}
+          selectionMode={isSelectionMode}
+          selectedBottleIds={effectiveSelectedBottleIds}
+          onToggleBottle={(bottle) => {
+            setSelectedBottleIds((prev) => toggleBottleSelection(prev, bottle));
+          }}
+          onToggleAllUnopened={(group) => {
+            setSelectedBottleIds((prev) => toggleGroupUnopenedSelection(prev, group));
+          }}
         />
       )}
+
+      {/* まとめて開封 確認モーダル */}
+      <BulkOpenConfirmModal
+        isOpen={isBulkOpenConfirmOpen}
+        selectedBottles={selectedBottlesForPreview}
+        onClose={() => setIsBulkOpenConfirmOpen(false)}
+        onConfirm={handleConfirmBulkOpen}
+      />
 
       {/* ボトル詳細モーダル */}
       {selectedBottleForDetail && (
@@ -494,15 +688,23 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* 主要ボトムナビゲーション（家にある酒 / 飲んだ記録 / 登録 / データ管理） */}
-      <Navigation
-        activeTab={activeTab}
-        isRegisterOpen={isFormModalOpen && !editingBottle}
-        onSelectTab={setActiveTab}
-        onOpenCreate={handleOpenCreate}
-        inventoryCount={inventoryBottles.length}
-        finishedCount={finishedBottles.length}
-      />
+      {/* 選択モード下部アクションバー または 主要ボトムナビゲーション */}
+      {isSelectionMode ? (
+        <BulkOpenActionBar
+          selectedCount={effectiveSelectedBottleIds.size}
+          onCancel={() => handleExitSelectionMode({ restoreStatusFilter: true })}
+          onProceed={() => setIsBulkOpenConfirmOpen(true)}
+        />
+      ) : (
+        <Navigation
+          activeTab={activeTab}
+          isRegisterOpen={isFormModalOpen && !editingBottle}
+          onSelectTab={handleSelectTab}
+          onOpenCreate={handleOpenCreate}
+          inventoryCount={inventoryBottles.length}
+          finishedCount={finishedBottles.length}
+        />
+      )}
     </div>
   );
 };
