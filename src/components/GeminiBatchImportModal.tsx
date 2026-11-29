@@ -11,6 +11,7 @@ import {
 import { cropPhotoRecordToNewPhotoRecord } from '../domain/photoUtils';
 import { CATEGORY_ATTRIBUTE_LABELS, hasVintageYearCategory } from '../domain/categories';
 import { CloseIcon, BottlePlaceholderIcon, SparklesIcon } from './Icons';
+import { ReferencePriceBasisBadge } from './Badge';
 
 export interface GeminiBatchImportModalProps {
   isOpen: boolean;
@@ -478,25 +479,50 @@ export const GeminiBatchImportModal: React.FC<GeminiBatchImportModalProps> = ({
                   </div>
 
                   {/* 相場目安表示 */}
-                  {item.data.referencePrice?.estimatedPriceYen !== null &&
-                    item.data.referencePrice?.estimatedPriceYen !== undefined && (
-                      <div className="text-xs text-stone-700 bg-stone-100/80 px-2.5 py-1.5 rounded-lg flex items-center gap-2">
-                        <span className="font-bold">相場目安:</span>
-                        <span>
-                          ¥{item.data.referencePrice.estimatedPriceYen.toLocaleString()}
-                        </span>
-                        {item.data.referencePrice.fetchedDate && (
-                          <span className="text-[11px] text-stone-500">
-                            （取得日: {item.data.referencePrice.fetchedDate}）
-                          </span>
-                        )}
-                        {item.data.referencePrice.note && (
-                          <span className="text-[11px] text-stone-500">
-                            ※{item.data.referencePrice.note}
-                          </span>
-                        )}
-                      </div>
-                    )}
+                  {item.data.referencePrice &&
+                    item.data.referencePrice.estimatedPriceYen !== null &&
+                    item.data.referencePrice.estimatedPriceYen !== undefined && (() => {
+                      const refPrice = item.data.referencePrice;
+                      const estYen = refPrice.estimatedPriceYen;
+                      if (estYen === null) return null;
+                      const isInferred = refPrice.estimationBasis === 'inferred';
+                      return (
+                        <div className="text-xs text-stone-700 bg-stone-100/80 px-2.5 py-1.5 rounded-lg space-y-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="font-bold">
+                              {isInferred ? '相場目安（推測）:' : '相場目安:'}
+                            </span>
+                            <span className="font-semibold text-stone-900">
+                              ¥{estYen.toLocaleString()}
+                            </span>
+                            <ReferencePriceBasisBadge basis={refPrice.estimationBasis} />
+                            {refPrice.fetchedDate && (
+                              <span className="text-[11px] text-stone-500">
+                                （取得日: {refPrice.fetchedDate}）
+                              </span>
+                            )}
+                          </div>
+                          {refPrice.note && (
+                            <div
+                              className={
+                                isInferred
+                                  ? 'text-[11px] text-orange-950 bg-orange-50/80 border border-orange-200/70 rounded px-2 py-1'
+                                  : 'text-[11px] text-stone-500'
+                              }
+                            >
+                              {isInferred ? (
+                                <>
+                                  <span className="font-semibold">根拠: </span>
+                                  <span>{refPrice.note}</span>
+                                </>
+                              ) : (
+                                <span>※{refPrice.note}</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                   {/* 解説のサマリー */}
                   {item.data.description && (
