@@ -44,9 +44,16 @@ import { BulkOpenConfirmModal } from './components/BulkOpenConfirmModal';
 import { BottleCountAdjustmentModal } from './components/BottleCountAdjustmentModal';
 import { ExplanationCorrectionModal } from './components/ExplanationCorrectionModal';
 import { ReferencePriceEstimateModal } from './components/ReferencePriceEstimateModal';
+import { FoodPairingConsultModal } from './components/FoodPairingConsultModal';
 import { executeFullSync } from './services/syncService';
 import { SAMPLE_BOTTLES } from './data/sampleData';
-import { CloudIcon, ArrowPathIcon, CheckIcon, CloseIcon } from './components/Icons';
+import {
+  CloudIcon,
+  ArrowPathIcon,
+  CheckIcon,
+  CloseIcon,
+  SparklesIcon,
+} from './components/Icons';
 
 export const App: React.FC = () => {
   const {
@@ -96,6 +103,7 @@ export const App: React.FC = () => {
   const [detailAdjustmentNotice, setDetailAdjustmentNotice] = useState<string | null>(null);
   const [isFormModalOpen, setIsFormModalOpen] = useState<boolean>(false);
   const [editingBottle, setEditingBottle] = useState<BottleRecord | null>(null);
+  const [isFoodPairingModalOpen, setIsFoodPairingModalOpen] = useState<boolean>(false);
 
   // まとめて開封（選択モード）状態
   const [isSelectionMode, setIsSelectionMode] = useState<boolean>(false);
@@ -522,18 +530,28 @@ export const App: React.FC = () => {
     <div className="min-h-screen bg-stone-100 text-stone-900 pb-24 select-none sm:select-auto">
       {/* グローバルヘッダー */}
       <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-200">
-        <div className="max-w-md sm:max-w-2xl md:max-w-4xl lg:max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between">
-          <div>
+        <div className="max-w-md sm:max-w-2xl md:max-w-4xl lg:max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-2">
+          <div className="min-w-0">
             <h1 className="text-base font-black text-stone-900 tracking-tight">
               sake-collection
             </h1>
-            <p className="text-[11px] text-stone-500 font-medium">
+            <p className="text-[11px] text-stone-500 font-medium truncate">
               {activeTab === 'inventory' && 'いま家にある酒'}
               {activeTab === 'finished' &&
                 (historySubTab === 'finished' ? '飲んだ記録（時系列）' : '手放した酒')}
               {activeTab === 'settings' && 'データ管理・設定'}
             </p>
           </div>
+          {activeTab === 'inventory' && !isSelectionMode && inventoryBottles.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setIsFoodPairingModalOpen(true)}
+              className="min-h-touch px-3 py-1.5 bg-amber-50 hover:bg-amber-100 active:bg-amber-200/70 text-amber-950 border border-amber-200 font-bold text-xs rounded-xl transition flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <SparklesIcon className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>食事に合う酒を相談</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -930,6 +948,15 @@ export const App: React.FC = () => {
           mode="save"
           onClose={() => setBottleForReferencePriceEstimate(null)}
           onConfirm={handleConfirmReferencePriceEstimate}
+        />
+      )}
+
+      {/* 食事に合うお酒の相談モーダル */}
+      {isFoodPairingModalOpen && (
+        <FoodPairingConsultModal
+          isOpen={isFoodPairingModalOpen}
+          bottles={inventoryBottles}
+          onClose={() => setIsFoodPairingModalOpen(false)}
         />
       )}
 
