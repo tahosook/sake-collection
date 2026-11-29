@@ -29,6 +29,14 @@ export interface BottleDetailModalProps {
   onOpenExplanationCorrection?: (bottle: BottleRecord) => void;
   explanationNotice?: string | null;
   onDismissExplanationNotice?: () => void;
+  groupInventorySummary?: {
+    total: number;
+    opened: number;
+    unopened: number;
+  } | null;
+  onOpenCountAdjustment?: (bottle: BottleRecord) => void;
+  adjustmentNotice?: string | null;
+  onDismissAdjustmentNotice?: () => void;
 }
 
 export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
@@ -42,6 +50,10 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
   onOpenExplanationCorrection,
   explanationNotice,
   onDismissExplanationNotice,
+  groupInventorySummary,
+  onOpenCountAdjustment,
+  adjustmentNotice,
+  onDismissAdjustmentNotice,
 }) => {
   const [activePhotoIndex, setActivePhotoIndex] = useState<number>(0);
   const [isChangingStatus, setIsChangingStatus] = useState<boolean>(false);
@@ -228,6 +240,52 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
               )}
             </div>
           </div>
+
+          {/* 2.5 この銘柄の在庫（在庫中かつ未削除のときのみ表示） */}
+          {!bottle.deleted &&
+            (bottle.status === 'unopened' || bottle.status === 'opened') &&
+            onOpenCountAdjustment && (
+              <div className="bg-amber-50/60 p-3.5 rounded-2xl border border-amber-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 className="text-xs font-bold text-amber-900 uppercase tracking-wider">
+                      この銘柄の在庫
+                    </h2>
+                    <p className="text-xs font-semibold text-stone-800 mt-0.5">
+                      {groupInventorySummary
+                        ? `在庫: 全${groupInventorySummary.total}本（開封済み ${groupInventorySummary.opened}本・未開封 ${groupInventorySummary.unopened}本）`
+                        : `在庫: 全1本（${bottle.status === 'opened' ? '開封済み 1本・未開封 0本' : '開封済み 0本・未開封 1本'}）`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenCountAdjustment(bottle)}
+                    className="min-h-touch px-3 py-1.5 bg-white hover:bg-stone-100 border border-stone-300 text-stone-800 text-xs font-bold rounded-xl transition shrink-0"
+                  >
+                    本数を調整
+                  </button>
+                </div>
+
+                {adjustmentNotice && (
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>{adjustmentNotice}</span>
+                    </div>
+                    {onDismissAdjustmentNotice && (
+                      <button
+                        type="button"
+                        onClick={onDismissAdjustmentNotice}
+                        aria-label="本数調整の通知を閉じる"
+                        className="min-h-touch min-w-touch p-1 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
+                      >
+                        <CloseIcon className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
           {/* 3. 状態・日付と状態変更 UI */}
           <div className="bg-stone-50 p-4 rounded-2xl border border-stone-200 space-y-3">

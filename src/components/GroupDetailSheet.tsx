@@ -19,6 +19,14 @@ export interface GroupDetailSheetProps {
   selectedBottleIds?: ReadonlySet<string>;
   onToggleBottle?: (bottle: BottleRecord) => void;
   onToggleAllUnopened?: (group: BottleGroup) => void;
+  fullInventorySummary?: {
+    total: number;
+    opened: number;
+    unopened: number;
+  } | null;
+  onOpenCountAdjustment?: (group: BottleGroup) => void;
+  adjustmentNotice?: string | null;
+  onDismissAdjustmentNotice?: () => void;
 }
 
 export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
@@ -29,12 +37,24 @@ export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
   selectedBottleIds = EMPTY_SELECTED_IDS,
   onToggleBottle,
   onToggleAllUnopened,
+  fullInventorySummary,
+  onOpenCountAdjustment,
+  adjustmentNotice,
+  onDismissAdjustmentNotice,
 }) => {
   if (!group) return null;
 
   const selectionSummary = selectionMode
     ? getGroupSelectionSummary(group, selectedBottleIds)
     : null;
+
+  const fallbackOpened = group.bottles.filter((b) => b.status === 'opened').length;
+  const fallbackUnopened = group.bottles.length - fallbackOpened;
+  const inventorySummary = fullInventorySummary ?? {
+    total: group.bottles.length,
+    opened: fallbackOpened,
+    unopened: fallbackUnopened,
+  };
 
   return (
     <div
@@ -81,6 +101,43 @@ export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
             <CloseIcon className="w-5 h-5" />
           </button>
         </div>
+
+        {/* 通常モード時: 在庫サマリー＋本数直接調整入口バー */}
+        {!selectionMode && onOpenCountAdjustment && (
+          <div className="px-4 py-2.5 bg-amber-50/70 border-b border-amber-200 flex items-center justify-between gap-2 shrink-0">
+            <span className="text-xs font-semibold text-stone-800">
+              所持 {inventorySummary.total}本（開封済み {inventorySummary.opened}本・未開封{' '}
+              {inventorySummary.unopened}本）
+            </span>
+            <button
+              type="button"
+              onClick={() => onOpenCountAdjustment(group)}
+              className="min-h-touch px-3 py-1.5 bg-white hover:bg-stone-100 border border-stone-300 text-stone-800 text-xs font-bold rounded-xl transition shrink-0"
+            >
+              本数を調整
+            </button>
+          </div>
+        )}
+
+        {/* 通常モード時: 調整完了通知バナー */}
+        {!selectionMode && adjustmentNotice && (
+          <div className="mx-4 mt-3 p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{adjustmentNotice}</span>
+            </div>
+            {onDismissAdjustmentNotice && (
+              <button
+                type="button"
+                onClick={onDismissAdjustmentNotice}
+                aria-label="本数調整の通知を閉じる"
+                className="min-h-touch min-w-touch p-1 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
+              >
+                <CloseIcon className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        )}
 
         {/* 選択モード時: グループ内未開封の一括選択・解除バー */}
         {selectionMode && selectionSummary && selectionSummary.unopenedCount >= 2 && onToggleAllUnopened && (
