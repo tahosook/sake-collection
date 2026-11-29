@@ -369,6 +369,125 @@ describe('validation ドメインロジックテスト', () => {
       };
       expect(validateBottleRecord(bValid).success).toBe(true);
     });
+
+    it('referencePrice の estimationBasis（market / inferred / 省略）・note・整合性制約を正しく検証すること', () => {
+      // 1. market / inferred / 省略 / null がすべて通過すること
+      const bMarket = {
+        ...SAMPLE_BOTTLES[0],
+        referencePrice: {
+          estimatedPriceYen: 4000,
+          fetchedDate: '2026-11-29',
+          estimationBasis: 'market' as const,
+          note: '720ml 国内酒販店の税込実売目安',
+        },
+      };
+      expect(validateBottleRecord(bMarket).success).toBe(true);
+
+      const bInferred = {
+        ...SAMPLE_BOTTLES[0],
+        referencePrice: {
+          estimatedPriceYen: 5800,
+          fetchedDate: '2026-11-29',
+          estimationBasis: 'inferred' as const,
+          note: '750ml メーカー希望小売価格（税込定価）から推測',
+        },
+      };
+      expect(validateBottleRecord(bInferred).success).toBe(true);
+
+      const bLegacy = {
+        ...SAMPLE_BOTTLES[0],
+        referencePrice: {
+          estimatedPriceYen: 5000,
+          fetchedDate: '2026-11-29',
+        },
+      };
+      expect(validateBottleRecord(bLegacy).success).toBe(true);
+
+      const bNull = {
+        ...SAMPLE_BOTTLES[0],
+        referencePrice: null,
+      };
+      expect(validateBottleRecord(bNull).success).toBe(true);
+
+      // 2. 未知の estimationBasis や非文字列は拒否されること
+      for (const badBasis of ['unknown', 123, true]) {
+        const resBadBasis = validateBottleRecord({
+          ...SAMPLE_BOTTLES[0],
+          referencePrice: {
+            estimatedPriceYen: 3000,
+            fetchedDate: '2026-11-29',
+            estimationBasis: badBasis,
+          },
+        });
+        expect(resBadBasis.success).toBe(false);
+        if (!resBadBasis.success) {
+          expect(resBadBasis.error).toContain('根拠区分 (estimationBasis) が不正');
+        }
+      }
+
+      // 3. estimatedPriceYen === null のときに estimationBasis を持つ矛盾レコードは拒否されること
+      const resNullWithBasis = validateBottleRecord({
+        ...SAMPLE_BOTTLES[0],
+        referencePrice: {
+          estimatedPriceYen: null,
+          fetchedDate: '2026-11-29',
+          estimationBasis: 'inferred',
+        },
+      });
+      expect(resNullWithBasis.success).toBe(false);
+      if (!resNullWithBasis.success) {
+        expect(resNullWithBasis.error).toContain('相場目安推定値が null の場合');
+        expect(resNullWithBasis.error).toContain('estimationBasis');
+      }
+
+      // 4. note が文字列以外の型の場合は拒否されること
+      const resBadNote = validateBottleRecord({
+        ...SAMPLE_BOTTLES[0],
+        referencePrice: {
+          estimatedPriceYen: 3000,
+          fetchedDate: '2026-11-29',
+          note: 12345,
+        },
+      });
+      expect(resBadNote.success).toBe(false);
+      if (!resBadNote.success) {
+        expect(resBadNote.error).toContain('相場目安の補足 (note) は文字列');
+      }
+
+      // 5. estimatedPriceYen が NaN / Infinity の場合は拒否されること
+      for (const badYen of [Number.NaN, Number.POSITIVE_INFINITY]) {
+        const resBadYen = validateBottleRecord({
+          ...SAMPLE_BOTTLES[0],
+          referencePrice: {
+            estimatedPriceYen: badYen,
+            fetchedDate: '2026-11-29',
+          },
+        });
+        expect(resBadYen.success).toBe(false);
+      }
+
+      // 6. purchaseInfo との分離が維持されること（referencePrice 変更が purchaseInfo 検証と独立）
+      const resSeparated = validateBottleRecord({
+        ...SAMPLE_BOTTLES[0],
+        purchaseInfo: {
+          purchaseDate: '2026-11-01',
+          purchasePlace: '酒屋',
+          purchasePriceYen: 3500,
+        },
+        referencePrice: {
+          estimatedPriceYen: 4800,
+          fetchedDate: '2026-11-29',
+          estimationBasis: 'inferred',
+          note: '同格類似銘柄相場から推測',
+        },
+      });
+      expect(resSeparated.success).toBe(true);
+      if (resSeparated.success) {
+        expect(resSeparated.data.purchaseInfo.purchasePriceYen).toBe(3500);
+        expect(resSeparated.data.referencePrice?.estimatedPriceYen).toBe(4800);
+        expect(resSeparated.data.referencePrice?.estimationBasis).toBe('inferred');
+      }
+    });
   });
 
   describe('validatePhotoRecord', () => {

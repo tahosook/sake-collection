@@ -146,6 +146,8 @@ describe('登録フロー統合ロジックテスト (PR #8)', () => {
         referencePrice: {
           estimatedPriceYen: 15000,
           fetchedDate: '2026-11-09',
+          estimationBasis: 'inferred',
+          note: '700ml 同格・同熟成年数のシングルモルト相場から推測',
         },
         photoIds: ['photo-yoichi-1'],
         primaryPhotoId: 'photo-yoichi-1',
@@ -166,6 +168,10 @@ describe('登録フロー統合ロジックテスト (PR #8)', () => {
       expect(resWithPhoto.draft.tastingNote).toBe('');
       expect(resWithPhoto.draft.description?.summary).toBe(sourceBottle.description?.summary);
       expect(resWithPhoto.draft.referencePrice?.estimatedPriceYen).toBe(15000);
+      expect(resWithPhoto.draft.referencePrice?.estimationBasis).toBe('inferred');
+      expect(resWithPhoto.draft.referencePrice?.note).toBe(
+        '700ml 同格・同熟成年数のシングルモルト相場から推測'
+      );
       expect(resWithPhoto.photosToClone).toHaveLength(1);
       expect(resWithPhoto.photosToClone[0]?.sourcePhotoId).toBe('photo-yoichi-1');
       expect(resWithPhoto.draft.photoIds).toHaveLength(1);
@@ -285,6 +291,49 @@ describe('登録フロー統合ロジックテスト (PR #8)', () => {
       // 未編集の name, categoryAttributes は payload の値で更新される
       expect(result.merged.name).toBe('Gemini銘柄');
       expect((result.merged.categoryAttributes as { brewery?: string }).brewery).toBe('新蔵元');
+    });
+
+    it('userEditedFields に referencePrice がある場合は既存の estimationBasis を保護し、未編集時は新しい estimationBasis を反映すること', () => {
+      const currentBottle = {
+        name: 'テスト銘柄',
+        category: '日本酒' as const,
+        status: 'unopened' as const,
+        volumeMl: 720,
+        abv: 16.0,
+        categoryAttributes: {},
+        description: null,
+        sources: [],
+        referencePrice: {
+          estimatedPriceYen: 4200,
+          fetchedDate: '2026-11-20',
+          estimationBasis: 'inferred' as const,
+          note: '720ml メーカー希望小売価格（税込定価）から推測',
+        },
+      };
+
+      const payload: GeminiImportPayload = {
+        name: 'テスト銘柄',
+        category: '日本酒',
+        abv: 16.0,
+        volumeMl: 720,
+        categoryAttributes: {},
+        description: null,
+        sources: [],
+        referencePrice: {
+          estimatedPriceYen: 4800,
+          fetchedDate: '2026-11-29',
+          estimationBasis: 'market',
+          note: '720ml 国内酒販店の税込実売目安',
+        },
+      };
+
+      const protectedResult = mergeGeminiPayloadIntoBottle(currentBottle, payload, ['referencePrice']);
+      expect(protectedResult.skippedFields).toContain('referencePrice');
+      expect(protectedResult.merged.referencePrice).toEqual(currentBottle.referencePrice);
+
+      const updatedResult = mergeGeminiPayloadIntoBottle(currentBottle, payload, []);
+      expect(updatedResult.skippedFields).not.toContain('referencePrice');
+      expect(updatedResult.merged.referencePrice).toEqual(payload.referencePrice);
     });
   });
 

@@ -23,6 +23,7 @@ https://sake-collection-cs2.pages.dev/ （Cloudflare Pages で公開中。利用
 - [説明の修正 機能設計書](docs/explanation-correction-design.md)
 - [登録時 Gemini 相談プロンプト 種類ヒント改善 設計書](docs/category-hint-fix-design.md)
 - [種類の改定（10種 → 12種）設計書](docs/category-revision-design.md)
+- [相場目安の推測許可 設計書](docs/reference-price-inference-design.md)
 - [障害・設計判断ログ](docs/decisions-and-incidents.md)
 - [公開・運用手順書](docs/step4-operations.md)
 - 開発ルール：[AGENTS.md](AGENTS.md)
