@@ -15,21 +15,23 @@ import {
   CreateBottleInput,
 } from '../src/domain/bottleUtils';
 import { SAKE_CATEGORIES } from '../src/types/sake';
+import { CATEGORY_ATTRIBUTE_LABELS } from '../src/domain/categories';
 import { SAMPLE_BOTTLES } from '../src/data/sampleData';
 
 describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #6)', () => {
   describe('CATEGORY_DESCRIPTION_AXES & buildGeminiConsultationPrompt', () => {
-    it('固定10種類すべての解説軸が漏れなく定義されていること', () => {
+    it('固定12種類すべての解説軸と属性ラベルが漏れなく定義されていること', () => {
       for (const cat of SAKE_CATEGORIES) {
         const axes = CATEGORY_DESCRIPTION_AXES[cat];
         expect(axes).toBeDefined();
         expect(axes.tasteAxis.length).toBeGreaterThan(0);
         expect(axes.backgroundAxis.length).toBeGreaterThan(0);
         expect(axes.servingAxis.length).toBeGreaterThan(0);
+        expect(CATEGORY_ATTRIBUTE_LABELS[cat]).toBeDefined();
       }
     });
 
-    it('相談用プロンプトに正確さの原則、固定10種、4部構成、相場目安、中立な種類判定指示が含まれること', () => {
+    it('相談用プロンプトに正確さの原則、固定12種・全属性キー、分類ガイド、4部構成、相場目安、中立な種類判定指示が含まれること', () => {
       const prompt = buildGeminiConsultationPrompt({
         todayDate: '2026-11-09',
       });
@@ -42,9 +44,15 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       expect(prompt).toContain('日本円のみ');
       expect(prompt).toContain('容量（volumeMl）が異なる商品の相場は絶対に混ぜない');
       expect(prompt).toContain('特定の種類を前提にせず');
+      expect(prompt).toContain(`次の${SAKE_CATEGORIES.length}種類`);
       expect(prompt).toContain('2026-11-09');
+      expect(prompt).toContain('スパークリングワイン');
+      expect(prompt).toContain('梅酒・果実酒');
       for (const cat of SAKE_CATEGORIES) {
         expect(prompt).toContain(`"${cat}"`);
+        for (const attrKey of Object.keys(CATEGORY_ATTRIBUTE_LABELS[cat])) {
+          expect(prompt).toContain(attrKey);
+        }
       }
     });
 
@@ -183,12 +191,77 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       }
     });
 
-    it('未知の種類（固定10種以外）の場合はエラーとなること', () => {
-      const unknownCat = JSON.stringify({ name: 'テキーラサンライズ', category: 'テキーラ' });
-      const res = parseAndValidateGeminiJson(unknownCat);
-      expect(res.success).toBe(false);
-      if (!res.success) {
-        expect(res.errors.some((e) => e.includes('種類「テキーラ」は未対応です'))).toBe(true);
+    it('未知の種類（固定12種以外）の場合はエラーとなること', () => {
+      for (const invalidCat of ['テキーラ', '紹興酒', 'シャンパン']) {
+        const unknownCat = JSON.stringify({ name: `テスト_${invalidCat}`, category: invalidCat });
+        const res = parseAndValidateGeminiJson(unknownCat);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.errors.some((e) => e.includes(`種類「${invalidCat}」は未対応です`))).toBe(true);
+        }
+      }
+    });
+
+    it('新設種類（スパークリングワイン・梅酒・果実酒）の属性と年号検証が正しく動作すること', () => {
+      const sparklingRes = parseAndValidateGeminiJson(
+        JSON.stringify({
+          name: 'ドン・ペリニヨン',
+          category: 'スパークリングワイン',
+          abv: 12.5,
+          volumeMl: 750,
+          categoryAttributes: {
+            grapeVarieties: 'シャルドネ、ピノ・ノワール',
+            region: 'フランス シャンパーニュ',
+            sparklingType: '白・ブリュット（瓶内二次発酵）',
+            vintageYear: 2013,
+          },
+        })
+      );
+      expect(sparklingRes.success).toBe(true);
+      if (sparklingRes.success) {
+        expect(sparklingRes.data.category).toBe('スパークリングワイン');
+        expect(sparklingRes.data.categoryAttributes['sparklingType']).toBe('白・ブリュット（瓶内二次発酵）');
+        expect(sparklingRes.data.categoryAttributes['vintageYear']).toBe(2013);
+        expect(sparklingRes.warnings).toHaveLength(0);
+      }
+
+      const invalidYearSparkling = parseAndValidateGeminiJson(
+        JSON.stringify({
+          name: '不正年号スパークリング',
+          category: 'スパークリングワイン',
+          categoryAttributes: { vintageYear: 1700 },
+        })
+      );
+      expect(invalidYearSparkling.success).toBe(true);
+      if (invalidYearSparkling.success) {
+        expect(invalidYearSparkling.data.categoryAttributes['vintageYear']).toBeNull();
+        expect(
+          invalidYearSparkling.warnings.some((w) => w.includes('スパークリングワインの年号（ヴィンテージ）'))
+        ).toBe(true);
+      }
+
+      const fruitRes = parseAndValidateGeminiJson(
+        JSON.stringify({
+          name: '鶴梅 完熟',
+          category: '梅酒・果実酒',
+          abv: 10.0,
+          volumeMl: 720,
+          categoryAttributes: {
+            fruit: '紀州南高梅',
+            baseLiquor: '日本酒',
+            producer: '平和酒造',
+            brewery: '未定義キー警告確認用',
+          },
+        })
+      );
+      expect(fruitRes.success).toBe(true);
+      if (fruitRes.success) {
+        expect(fruitRes.data.category).toBe('梅酒・果実酒');
+        expect(fruitRes.data.categoryAttributes['fruit']).toBe('紀州南高梅');
+        expect(fruitRes.data.categoryAttributes['baseLiquor']).toBe('日本酒');
+        expect(fruitRes.data.categoryAttributes['producer']).toBe('平和酒造');
+        expect(fruitRes.data.categoryAttributes['brewery']).toBeUndefined();
+        expect(fruitRes.warnings.some((w) => w.includes('梅酒・果実酒に未定義の属性キー「brewery」'))).toBe(true);
       }
     });
 
@@ -266,6 +339,19 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
         expect(res.data.categoryAttributes['brewery']).toBe('山田蔵');
         expect(res.data.categoryAttributes['distillery']).toBeUndefined();
         expect(res.warnings.some((w) => w.includes('未定義の属性キー'))).toBe(true);
+      }
+    });
+
+    it('プロトタイプ由来の属性キー（constructor / toString / __proto__）は除外され警告が出ること', () => {
+      const jsonWithProtoKeys =
+        '{"name":"プロトタイプ検査酒","category":"日本酒","categoryAttributes":{"brewery":"山田蔵","constructor":"x","toString":"y","__proto__":"z"}}';
+      const res = parseAndValidateGeminiJson(jsonWithProtoKeys);
+      expect(res.success).toBe(true);
+      if (res.success) {
+        expect(Object.keys(res.data.categoryAttributes)).toEqual(['brewery']);
+        expect(res.warnings.some((w) => w.includes('constructor'))).toBe(true);
+        expect(res.warnings.some((w) => w.includes('toString'))).toBe(true);
+        expect(res.warnings.some((w) => w.includes('__proto__'))).toBe(true);
       }
     });
 
@@ -522,6 +608,27 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       expect(res.exactMatches).toHaveLength(0);
       expect(res.nameMatches).toHaveLength(0);
       expect(res.breakdown.inventory).toBe(0);
+    });
+
+    it('スパークリングワインのヴィンテージ違いは nameMatches のみ、同ヴィンテージは exactMatches に含まれること', () => {
+      const diffYear = findDuplicateBottles(SAMPLE_BOTTLES, {
+        name: 'シャンパーニュ・ミレジメ・ブリュット',
+        category: 'スパークリングワイン',
+        volumeMl: 750,
+        vintageYear: 2020,
+      });
+      expect(diffYear.hasDuplicate).toBe(true);
+      expect(diffYear.nameMatches).toHaveLength(2);
+      expect(diffYear.exactMatches).toHaveLength(0);
+
+      const sameYear = findDuplicateBottles(SAMPLE_BOTTLES, {
+        name: 'シャンパーニュ・ミレジメ・ブリュット',
+        category: 'スパークリングワイン',
+        volumeMl: 750,
+        vintageYear: 2018,
+      });
+      expect(sameYear.hasDuplicate).toBe(true);
+      expect(sameYear.exactMatches).toHaveLength(1);
     });
   });
 

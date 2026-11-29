@@ -1,5 +1,5 @@
 import { BottleRecord, SakeCategory, BottleStatus } from '../types/sake';
-import { CATEGORY_ORDER } from './categories';
+import { CATEGORY_ORDER, hasVintageYearCategory } from './categories';
 
 /**
  * 表示用のグループ化されたボトル群
@@ -13,7 +13,7 @@ export interface BottleGroup {
   category: SakeCategory;
   /** 容量 (ml, 未指定は null) */
   volumeMl: number | null;
-  /** ワインの年 (ヴィンテージ, ワイン以外または未指定は null) */
+  /** ワイン・スパークリングワインの年 (ヴィンテージ, それ以外または未指定は null) */
   vintageYear: number | null;
   /** グループ内のボトル一覧 (compareBottles でソート済み) */
   bottles: BottleRecord[];
@@ -53,14 +53,14 @@ export function normalizeSakeName(name: string): string {
  * - normalizedName
  * - category
  * - volumeMl (null のときは 'unknown')
- * - vintageKey (ワインの場合のみ vintageYear ?? 'nv'、ワイン以外は固定値 '')
+ * - vintageKey (ワイン・スパークリングワインの場合のみ vintageYear ?? 'nv'、それ以外は固定値 '')
  */
 export function generateGroupKey(bottle: BottleRecord): string {
   const normName = normalizeSakeName(bottle.name);
   const volKey = bottle.volumeMl !== null ? `${bottle.volumeMl}ml` : 'unknown';
 
   let vintageKey = '';
-  if (bottle.category === 'ワイン') {
+  if (hasVintageYearCategory(bottle.category)) {
     const wineAttrs = bottle.categoryAttributes as { vintageYear?: number | null };
     vintageKey = wineAttrs.vintageYear !== undefined && wineAttrs.vintageYear !== null
       ? String(wineAttrs.vintageYear)
@@ -148,7 +148,7 @@ export function compareGroups(a: BottleGroup, b: BottleGroup): number {
  *
  * 要件:
  * - 対象は未開封・開封済み (status in ('unopened', 'opened')) かつ deleted でないボトル。
- * - 名前＋種類＋容量が一致＝同じ銘柄、ワインの年違いは別銘柄。
+ * - 名前＋種類＋容量が一致＝同じ銘柄、ワイン・スパークリングワインの年違いは別銘柄。
  * - グループ化は表示時の計算で、データは1本単位のまま。
  * - 絞り込み後の配列を渡すことで、表示本数（count）は絞り込み後の数となる。
  */
@@ -214,7 +214,7 @@ export function groupBottlesForDisplay(bottles: BottleRecord[]): BottleGroup[] {
     }
 
     let vintageYear: number | null = null;
-    if (primaryBottle.category === 'ワイン') {
+    if (hasVintageYearCategory(primaryBottle.category)) {
       const wineAttrs = primaryBottle.categoryAttributes as { vintageYear?: number | null };
       vintageYear = wineAttrs.vintageYear ?? null;
     }

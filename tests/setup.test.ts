@@ -2,24 +2,111 @@ import crypto from 'node:crypto';
 import { describe, it, expect } from 'vitest';
 import { SAMPLE_BOTTLES, SAMPLE_PHOTOS } from '../src/data/sampleData';
 import { SAKE_CATEGORIES, BOTTLE_STATUSES, BottleRecord } from '../src/types/sake';
-import { CATEGORY_ORDER, isSakeCategory, CATEGORY_ATTRIBUTE_LABELS } from '../src/domain/categories';
+import {
+  CATEGORY_ORDER,
+  isSakeCategory,
+  CATEGORY_ATTRIBUTE_LABELS,
+  hasVintageYearCategory,
+  isAllowedCategoryAttributeKey,
+  migrateCategoryAttributesOnChange,
+} from '../src/domain/categories';
 import { STATUS_LABELS } from '../src/domain/status';
 
 describe('PR #1 検証環境セットアップテスト', () => {
-  it('固定10種類が定義されており判定ガードが正しく動作すること', () => {
-    expect(SAKE_CATEGORIES).toHaveLength(10);
+  it('固定12種類が定義されており判定ガードが正しく動作すること', () => {
+    expect(SAKE_CATEGORIES).toHaveLength(12);
     expect(isSakeCategory('日本酒')).toBe(true);
     expect(isSakeCategory('ワイン')).toBe(true);
+    expect(isSakeCategory('スパークリングワイン')).toBe(true);
+    expect(isSakeCategory('梅酒・果実酒')).toBe(true);
+    expect(isSakeCategory('テキーラ')).toBe(false);
+    expect(isSakeCategory('紹興酒')).toBe(false);
+    expect(isSakeCategory('シャンパン')).toBe(false);
     expect(isSakeCategory('未知のお酒')).toBe(false);
   });
 
-  it('固定種類の順序マップが0〜9で定義されていること', () => {
+  it('固定種類の順序マップが0〜11で確定順どおり定義されていること', () => {
     expect(CATEGORY_ORDER['日本酒']).toBe(0);
     expect(CATEGORY_ORDER['ワイン']).toBe(1);
-    expect(CATEGORY_ORDER['その他']).toBe(9);
+    expect(CATEGORY_ORDER['スパークリングワイン']).toBe(2);
+    expect(CATEGORY_ORDER['ウイスキー']).toBe(3);
+    expect(CATEGORY_ORDER['ウォッカ']).toBe(9);
+    expect(CATEGORY_ORDER['梅酒・果実酒']).toBe(10);
+    expect(CATEGORY_ORDER['その他']).toBe(11);
   });
 
-  it('サンプルデータに固定4状態と固定10種類がすべて含まれていること', () => {
+  it('hasVintageYearCategory がワインとスパークリングワインのみ true を返すこと', () => {
+    expect(hasVintageYearCategory('ワイン')).toBe(true);
+    expect(hasVintageYearCategory('スパークリングワイン')).toBe(true);
+    for (const cat of SAKE_CATEGORIES) {
+      if (cat !== 'ワイン' && cat !== 'スパークリングワイン') {
+        expect(hasVintageYearCategory(cat)).toBe(false);
+      }
+    }
+  });
+
+  it('migrateCategoryAttributesOnChange が種類切替時の属性引き継ぎと不要キー除去を正しく行うこと', () => {
+    // ワイン -> スパークリングワイン: 共通属性保持 ＋ 非空 wineType -> sparklingType 引き継ぎ
+    const fromBubbleWine = migrateCategoryAttributesOnChange('ワイン', 'スパークリングワイン', {
+      grapeVarieties: 'シャルドネ',
+      region: 'シャンパーニュ',
+      wineType: '泡',
+      vintageYear: 2018,
+    });
+    expect(fromBubbleWine).toEqual({
+      grapeVarieties: 'シャルドネ',
+      region: 'シャンパーニュ',
+      sparklingType: '泡',
+      vintageYear: 2018,
+    });
+    expect('wineType' in fromBubbleWine).toBe(false);
+
+    // ワイン -> スパークリングワイン: wineType が空白のみなら sparklingType を作らない
+    const fromEmptyTypeWine = migrateCategoryAttributesOnChange('ワイン', 'スパークリングワイン', {
+      region: 'ブルゴーニュ',
+      wineType: '   ',
+    });
+    expect(fromEmptyTypeWine).toEqual({ region: 'ブルゴーニュ' });
+
+    // その他 -> 梅酒・果実酒
+    expect(migrateCategoryAttributesOnChange('その他', '梅酒・果実酒', {})).toEqual({});
+
+    // 日本酒 -> 焼酎: 共通キー brewery のみ保持し固有キーを除去
+    expect(
+      migrateCategoryAttributesOnChange('日本酒', '焼酎', {
+        brewery: 'テスト蔵',
+        ricePolishingRatio: '50%',
+        specificName: '純米大吟醸',
+      })
+    ).toEqual({ brewery: 'テスト蔵' });
+
+    // 日本酒 -> その他: 全キー除去
+    expect(
+      migrateCategoryAttributesOnChange('日本酒', 'その他', {
+        brewery: 'テスト蔵',
+        specificName: '純米酒',
+      })
+    ).toEqual({});
+
+    // プロトタイプ由来のキー（constructor / toString / __proto__）が許可・引き継ぎされないこと
+    const protoAttrs = JSON.parse(
+      '{"brewery":"テスト蔵","constructor":"bad","toString":"bad","__proto__":"bad"}'
+    ) as Record<string, string | number>;
+    const migratedSame = migrateCategoryAttributesOnChange('日本酒', '日本酒', protoAttrs);
+    expect(Object.keys(migratedSame)).toEqual(['brewery']);
+    const migratedCross = migrateCategoryAttributesOnChange('日本酒', '焼酎', protoAttrs);
+    expect(Object.keys(migratedCross)).toEqual(['brewery']);
+  });
+
+  it('isAllowedCategoryAttributeKey がプロトタイプ由来のキーを拒否すること', () => {
+    expect(isAllowedCategoryAttributeKey('日本酒', 'brewery')).toBe(true);
+    for (const protoKey of ['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__']) {
+      expect(isAllowedCategoryAttributeKey('日本酒', protoKey)).toBe(false);
+      expect(isAllowedCategoryAttributeKey('その他', protoKey)).toBe(false);
+    }
+  });
+
+  it('サンプルデータに固定4状態と固定12種類がすべて含まれていること', () => {
     const statuses = new Set(SAMPLE_BOTTLES.map((b) => b.status));
     for (const status of BOTTLE_STATUSES) {
       expect(statuses.has(status)).toBe(true);
@@ -87,7 +174,7 @@ describe('PR #1 検証環境セットアップテスト', () => {
     for (const bottle of SAMPLE_BOTTLES) {
       const allowedAttrs = CATEGORY_ATTRIBUTE_LABELS[bottle.category];
       for (const key of Object.keys(bottle.categoryAttributes)) {
-        expect(key in allowedAttrs).toBe(true);
+        expect(Object.hasOwn(allowedAttrs, key)).toBe(true);
       }
     }
 

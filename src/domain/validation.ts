@@ -1,6 +1,6 @@
 import { BackupData, BottleRecord, PhotoRecord, SakeCategory, BottleStatus } from '../types/sake';
 import { SAKE_CATEGORIES, BOTTLE_STATUSES } from '../types/sake';
-import { CATEGORY_ATTRIBUTE_LABELS } from './categories';
+import { isAllowedCategoryAttributeKey } from './categories';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/;
@@ -61,7 +61,7 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
     return { success: false, error: `${prefix}名前は空にできません (id: ${b['id']})。` };
   }
 
-  // 種類 (固定10種)
+  // 種類 (固定12種)
   if (typeof b['category'] !== 'string' || !SAKE_CATEGORIES.includes(b['category'] as SakeCategory)) {
     return {
       success: false,
@@ -135,10 +135,9 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
   if (typeof b['categoryAttributes'] !== 'object' || b['categoryAttributes'] === null) {
     return { success: false, error: `${prefix}categoryAttributes がオブジェクトではありません。` };
   }
-  const allowedAttrs = CATEGORY_ATTRIBUTE_LABELS[category];
   const actualKeys = Object.keys(b['categoryAttributes']);
   for (const k of actualKeys) {
-    if (!(k in allowedAttrs)) {
+    if (!isAllowedCategoryAttributeKey(category, k)) {
       return {
         success: false,
         error: `${prefix}種類 '${category}' に許可されていない属性キー '${k}' が含まれています。`,

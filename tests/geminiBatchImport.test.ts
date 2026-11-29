@@ -288,10 +288,10 @@ describe('Gemini 相談結果の配列一括取り込み (PR 1: ドメインロ�
   describe('3. 配列検証と上限6本ルール (parseAndValidateGeminiBatchJson)', () => {
     it('1〜6件の有効な配列データが受理され、全件検証されること', () => {
       const batchData = [
-        { name: 'スパークリング A', category: 'ワイン', abv: 12, volumeMl: 750 },
-        { name: 'スパークリング B', category: 'ワイン', abv: 11.5, volumeMl: 750 },
-        { name: 'スパークリング C', category: 'ワイン', abv: 12.5, volumeMl: 750 },
-        { name: 'スパークリング D', category: 'ワイン', abv: 12, volumeMl: 750 },
+        { name: 'スパークリング A', category: 'スパークリングワイン', abv: 12, volumeMl: 750 },
+        { name: 'スパークリング B', category: 'スパークリングワイン', abv: 11.5, volumeMl: 750 },
+        { name: '梅酒 C', category: '梅酒・果実酒', abv: 12.5, volumeMl: 720, categoryAttributes: { fruit: '南高梅' } },
+        { name: 'スパークリング D', category: 'スパークリングワイン', abv: 12, volumeMl: 750 },
       ];
 
       const res = parseAndValidateGeminiBatchJson(batchData);

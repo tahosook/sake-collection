@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { BottleRecord, PhotoRecord, BottleStatus } from '../types/sake';
 import { StatusBadge, CategoryBadge } from './Badge';
 import { STATUS_LABELS } from '../domain/status';
-import { CATEGORY_ATTRIBUTE_LABELS } from '../domain/categories';
+import { CATEGORY_ATTRIBUTE_LABELS, hasVintageYearCategory } from '../domain/categories';
 import { calculateOpenedDays, getTodayDateString } from '../domain/bottleUtils';
 import {
   CloseIcon,
@@ -100,6 +100,9 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
   const attributeEntries = Object.entries(bottle.categoryAttributes).filter(
     ([, value]) => value !== undefined && value !== null && value !== ''
   );
+  const bottleVintageYear = hasVintageYearCategory(bottle.category)
+    ? (bottle.categoryAttributes as { vintageYear?: number | null }).vintageYear ?? null
+    : null;
 
   return (
     <div
@@ -220,8 +223,8 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
             <div className="flex items-center gap-3 mt-2 text-sm text-stone-600 flex-wrap">
               {bottle.volumeMl !== null && <span>容量: {bottle.volumeMl}ml</span>}
               {bottle.abv !== null && <span>度数: {bottle.abv}%</span>}
-              {bottle.category === 'ワイン' && bottle.categoryAttributes.vintageYear && (
-                <span>ヴィンテージ: {bottle.categoryAttributes.vintageYear}年</span>
+              {bottleVintageYear !== null && (
+                <span>ヴィンテージ: {bottleVintageYear}年</span>
               )}
             </div>
           </div>

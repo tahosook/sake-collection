@@ -33,6 +33,19 @@ describe('searchAndFilter ドメインロジックテスト', () => {
 
       expect(text).toContain('グレンハイランド蒸留所');
     });
+
+    it('スパークリングワインおよび梅酒・果実酒の新規属性（sparklingType, fruit, baseLiquor, producer）が含まれること', () => {
+      const sparkling = SAMPLE_BOTTLES.find((b) => b.category === 'スパークリングワイン')!;
+      const sparklingText = extractSearchableText(sparkling);
+      expect(sparklingText).toContain('瓶内二次発酵');
+      expect(sparklingText).toContain('シャンパーニュ');
+
+      const umeshu = SAMPLE_BOTTLES.find((b) => b.category === '梅酒・果実酒')!;
+      const umeshuText = extractSearchableText(umeshu);
+      expect(umeshuText).toContain('紀州南高梅');
+      expect(umeshuText).toContain('日本酒');
+      expect(umeshuText).toContain('紀伊国酒造');
+    });
   });
 
   describe('matchesQuery', () => {
@@ -77,6 +90,14 @@ describe('searchAndFilter ドメインロジックテスト', () => {
 
       const all = filterBottles(SAMPLE_BOTTLES, { category: 'all' });
       expect(all.length).toBe(SAMPLE_BOTTLES.length);
+
+      const sparklings = filterBottles(SAMPLE_BOTTLES, { category: 'スパークリングワイン' });
+      expect(sparklings.length).toBeGreaterThan(0);
+      expect(sparklings.every((b) => b.category === 'スパークリングワイン')).toBe(true);
+
+      const fruitLiqueurs = filterBottles(SAMPLE_BOTTLES, { category: '梅酒・果実酒' });
+      expect(fruitLiqueurs.length).toBeGreaterThan(0);
+      expect(fruitLiqueurs.every((b) => b.category === '梅酒・果実酒')).toBe(true);
     });
 
     it('状態フィルタ (in_stock) で未開封と開封済みのみ抽出されること', () => {

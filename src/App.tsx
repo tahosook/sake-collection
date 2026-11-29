@@ -33,6 +33,7 @@ import { BulkOpenActionBar } from './components/BulkOpenActionBar';
 import { BulkOpenConfirmModal } from './components/BulkOpenConfirmModal';
 import { ExplanationCorrectionModal } from './components/ExplanationCorrectionModal';
 import { executeFullSync } from './services/syncService';
+import { SAMPLE_BOTTLES } from './data/sampleData';
 import { CloudIcon, ArrowPathIcon, CheckIcon, CloseIcon } from './components/Icons';
 
 export const App: React.FC = () => {
@@ -457,7 +458,7 @@ export const App: React.FC = () => {
                 disabled={isRestoring}
                 className="w-full min-h-touch bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-xs py-2.5 rounded-xl transition"
               >
-                受入確認用サンプルデータを読み込む（14本）
+                受入確認用サンプルデータを読み込む（{SAMPLE_BOTTLES.length}本）
               </button>
             </div>
           </div>

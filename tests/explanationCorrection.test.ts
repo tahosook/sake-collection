@@ -239,7 +239,51 @@ describe('explanationCorrection ドメインロジックテスト', () => {
           { sourceUrls: ['https://example.com/item'] }
         );
         expect(prompt).toContain(CATEGORY_DESCRIPTION_AXES[category].tasteAxis);
+        expect(prompt).toContain(CATEGORY_DESCRIPTION_AXES[category].backgroundAxis);
+        expect(prompt).toContain(CATEGORY_DESCRIPTION_AXES[category].servingAxis);
       }
+
+      const sparklingPrompt = buildExplanationCorrectionPrompt(
+        {
+          name: 'テスト・ブリュット',
+          category: 'スパークリングワイン',
+          abv: 12.5,
+          volumeMl: 750,
+          categoryAttributes: {
+            grapeVarieties: 'シャルドネ',
+            region: 'シャンパーニュ',
+            sparklingType: '白・ブリュット',
+            vintageYear: 2018,
+          },
+          description: null,
+          sources: [],
+        },
+        { sourceUrls: ['https://example.com/sparkling'] }
+      );
+      expect(sparklingPrompt).toContain('タイプ・製法: 白・ブリュット');
+      expect(sparklingPrompt).toContain('年（ヴィンテージ）: 2018');
+      expect(sparklingPrompt).toContain(CATEGORY_DESCRIPTION_AXES['スパークリングワイン'].tasteAxis);
+
+      const umeshuPrompt = buildExplanationCorrectionPrompt(
+        {
+          name: 'テスト梅酒',
+          category: '梅酒・果実酒',
+          abv: 14,
+          volumeMl: 720,
+          categoryAttributes: {
+            fruit: '紀州南高梅',
+            baseLiquor: '日本酒',
+            producer: '紀伊国酒造',
+          },
+          description: null,
+          sources: [],
+        },
+        { sourceUrls: ['https://example.com/umeshu'] }
+      );
+      expect(umeshuPrompt).toContain('主な果実: 紀州南高梅');
+      expect(umeshuPrompt).toContain('ベース酒: 日本酒');
+      expect(umeshuPrompt).toContain('生産者・蔵元: 紀伊国酒造');
+      expect(umeshuPrompt).toContain(CATEGORY_DESCRIPTION_AXES['梅酒・果実酒'].tasteAxis);
     });
 
     it('修正メモが最大長を超える場合は安全に切り詰められ、sourceUrls が空なら例外となること', () => {

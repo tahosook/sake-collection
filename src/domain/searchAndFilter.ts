@@ -1,4 +1,5 @@
 import { BottleRecord, SakeCategory, BottleStatus } from '../types/sake';
+import { CATEGORY_ATTRIBUTE_LABELS } from './categories';
 
 export type StatusFilterOption = 'all' | 'in_stock' | BottleStatus;
 
@@ -22,23 +23,11 @@ export interface FilterOptions {
 export function extractSearchableText(bottle: BottleRecord): string {
   const parts: string[] = [bottle.name];
 
-  const attrs = bottle.categoryAttributes as Record<string, unknown>;
-  const targetAttrKeys = [
-    'brewery',            // 蔵元 (日本酒, 焼酎) / 醸造所 (ビール)
-    'distillery',         // 蒸留所 (ウイスキー, ジン)
-    'bodega',             // ボデガ (シェリー)
-    'region',             // 産地 (ワイン, ブランデー, ウォッカ)
-    'grapeVarieties',     // 品種 (ワイン)
-    'specificName',       // 特定名称 (日本酒)
-    'beerStyle',          // スタイル (ビール)
-    'wineType',           // タイプ (ワイン)
-    'sherryType',         // タイプ (シェリー)
-    'botanicals',         // 主なボタニカル (ジン)
-    'ingredients',        // 原材料・原料 (焼酎, ウォッカ)
-    'grade',              // 等級 (ブランデー)
-  ];
+  const attrs = (bottle.categoryAttributes ?? {}) as Record<string, unknown>;
+  const allowedKeys = Object.keys(CATEGORY_ATTRIBUTE_LABELS[bottle.category] ?? {});
 
-  for (const key of targetAttrKeys) {
+  for (const key of allowedKeys) {
+    if (!Object.hasOwn(attrs, key)) continue;
     const val = attrs[key];
     if (typeof val === 'string' && val.trim().length > 0) {
       parts.push(val);
