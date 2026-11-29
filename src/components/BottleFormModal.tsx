@@ -184,8 +184,8 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
   const [fetchedDate, setFetchedDate] = useState<string>(
     initialBottle?.referencePrice?.fetchedDate ?? ''
   );
-  const [estimationBasis, setEstimationBasis] = useState<ReferencePriceBasis | undefined>(
-    initialBottle?.referencePrice?.estimationBasis
+  const [estimationBasis, setEstimationBasis] = useState<ReferencePriceBasis | ''>(
+    initialBottle?.referencePrice?.estimationBasis ?? ''
   );
   const [referencePriceNote, setReferencePriceNote] = useState<string>(
     initialBottle?.referencePrice?.note ?? ''
@@ -283,7 +283,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
         : ''
     );
     setFetchedDate(initialBottle?.referencePrice?.fetchedDate ?? '');
-    setEstimationBasis(initialBottle?.referencePrice?.estimationBasis);
+    setEstimationBasis(initialBottle?.referencePrice?.estimationBasis ?? '');
     setReferencePriceNote(initialBottle?.referencePrice?.note ?? '');
 
     // 購入情報
@@ -460,7 +460,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
           ? ({
               estimatedPriceYen: numRef,
               fetchedDate: fetchedDate || null,
-              ...(numRef !== null && estimationBasis !== undefined ? { estimationBasis } : {}),
+              ...(numRef !== null && estimationBasis !== '' ? { estimationBasis } : {}),
               note: referencePriceNote || undefined,
             } as ReferencePriceInfo)
           : null,
@@ -496,8 +496,8 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     setEstimationBasis(
       merged.referencePrice?.estimatedPriceYen !== null &&
       merged.referencePrice?.estimatedPriceYen !== undefined
-        ? merged.referencePrice.estimationBasis
-        : undefined
+        ? (merged.referencePrice.estimationBasis ?? '')
+        : ''
     );
     setReferencePriceNote(merged.referencePrice?.note ?? '');
 
@@ -543,8 +543,8 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     setEstimationBasis(
       draft.referencePrice?.estimatedPriceYen !== null &&
       draft.referencePrice?.estimatedPriceYen !== undefined
-        ? draft.referencePrice.estimationBasis
-        : undefined
+        ? (draft.referencePrice.estimationBasis ?? '')
+        : ''
     );
     setReferencePriceNote(draft.referencePrice?.note ?? '');
 
@@ -740,7 +740,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
       ? {
           estimatedPriceYen: numRefPrice,
           fetchedDate: fetchedDate.trim() || null,
-          ...(numRefPrice !== null && estimationBasis !== undefined ? { estimationBasis } : {}),
+          ...(numRefPrice !== null && estimationBasis !== '' ? { estimationBasis } : {}),
           ...(referencePriceNote.trim() ? { note: referencePriceNote.trim() } : {}),
         }
       : null;
@@ -1304,7 +1304,11 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
                     type="number"
                     value={estimatedPriceYen}
                     onChange={(e) => {
-                      setEstimatedPriceYen(e.target.value);
+                      const nextVal = e.target.value;
+                      setEstimatedPriceYen(nextVal);
+                      if (nextVal.trim() === '') {
+                        setEstimationBasis('');
+                      }
                       markUserEdited('referencePrice');
                     }}
                     placeholder="例: 1800"
@@ -1331,7 +1335,29 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-amber-900 mb-1">
-                  相場の補足メモ
+                  推定の根拠区分
+                </label>
+                <select
+                  value={estimationBasis}
+                  disabled={estimatedPriceYen.trim() === ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setEstimationBasis(
+                      val === 'market' || val === 'inferred' ? val : ''
+                    );
+                    markUserEdited('referencePrice');
+                  }}
+                  className="w-full min-h-touch px-3 py-2 bg-white border border-amber-300 rounded-xl text-sm outline-none disabled:bg-amber-50/50 disabled:text-stone-400 disabled:cursor-not-allowed"
+                >
+                  <option value="">未指定</option>
+                  <option value="market">販売情報ベース（国内販売価格より）</option>
+                  <option value="inferred">根拠から推測（定価・類似銘柄等）</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-amber-900 mb-1">
+                  {estimationBasis === 'inferred' ? '推測の根拠（一言）' : '相場の補足メモ'}
                 </label>
                 <input
                   type="text"
@@ -1340,7 +1366,11 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
                     setReferencePriceNote(e.target.value);
                     markUserEdited('referencePrice');
                   }}
-                  placeholder="例: 公式通販直販価格、限定出荷品など"
+                  placeholder={
+                    estimationBasis === 'inferred'
+                      ? '例: 720ml メーカー希望小売価格（税込定価）から推測'
+                      : '例: 720ml 国内酒販店の税込実売目安、公式通販価格など'
+                  }
                   className="w-full min-h-touch px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs outline-none"
                 />
               </div>

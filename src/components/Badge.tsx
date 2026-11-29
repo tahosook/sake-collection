@@ -1,5 +1,5 @@
 import React from 'react';
-import { BottleStatus, SakeCategory } from '../types/sake';
+import { BottleStatus, SakeCategory, ReferencePriceBasis } from '../types/sake';
 import { STATUS_LABELS } from '../domain/status';
 
 export interface StatusBadgeProps {
@@ -67,6 +67,41 @@ export const GroupCountBadge: React.FC<GroupCountBadgeProps> = ({ count, classNa
       className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-amber-500 text-white shadow-sm ${className}`}
     >
       {count}本
+    </span>
+  );
+};
+
+export interface ReferencePriceBasisBadgeProps {
+  basis?: ReferencePriceBasis;
+  className?: string;
+}
+
+const REFERENCE_PRICE_BASIS_STYLES: Record<
+  ReferencePriceBasis,
+  { label: string; colorClass: string }
+> = {
+  market: {
+    label: '販売情報ベース',
+    colorClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  },
+  inferred: {
+    label: '根拠から推測',
+    colorClass: 'bg-orange-100 text-orange-900 border-orange-300',
+  },
+};
+
+export const ReferencePriceBasisBadge: React.FC<ReferencePriceBasisBadgeProps> = ({
+  basis,
+  className = '',
+}) => {
+  if (!basis) return null;
+  const config = REFERENCE_PRICE_BASIS_STYLES[basis];
+  if (!config) return null;
+  return (
+    <span
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${config.colorClass} ${className}`}
+    >
+      {config.label}
     </span>
   );
 };
