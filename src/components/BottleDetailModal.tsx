@@ -10,6 +10,8 @@ import {
   EditIcon,
   TrashIcon,
   BottlePlaceholderIcon,
+  CheckIcon,
+  SparklesIcon,
 } from './Icons';
 
 export interface BottleDetailModalProps {
@@ -24,6 +26,9 @@ export interface BottleDetailModalProps {
     dateOverride?: string | null
   ) => Promise<BottleRecord | null>;
   onToggleWantToBuyAgain: (bottle: BottleRecord) => Promise<void>;
+  onOpenExplanationCorrection?: (bottle: BottleRecord) => void;
+  explanationNotice?: string | null;
+  onDismissExplanationNotice?: () => void;
 }
 
 export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
@@ -34,6 +39,9 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
   onDelete,
   onChangeStatus,
   onToggleWantToBuyAgain,
+  onOpenExplanationCorrection,
+  explanationNotice,
+  onDismissExplanationNotice,
 }) => {
   const [activePhotoIndex, setActivePhotoIndex] = useState<number>(0);
   const [isChangingStatus, setIsChangingStatus] = useState<boolean>(false);
@@ -374,37 +382,73 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
           )}
 
           {/* 6. 解説（4部構成）と出典 */}
-          {bottle.description && (
+          {(bottle.description || onOpenExplanationCorrection) && (
             <div className="bg-stone-50 p-4 rounded-2xl border border-stone-200 space-y-3">
-              <h2 className="text-xs font-bold text-stone-500 uppercase tracking-wider">
-                お酒の解説
-              </h2>
-              <div className="space-y-3 text-sm">
-                {bottle.description.summary && (
-                  <div>
-                    <span className="text-xs font-bold text-stone-600 block">① ひとことで</span>
-                    <p className="text-stone-800 mt-0.5">{bottle.description.summary}</p>
-                  </div>
-                )}
-                {bottle.description.tasteProfile && (
-                  <div>
-                    <span className="text-xs font-bold text-stone-600 block">② 味わい</span>
-                    <p className="text-stone-800 mt-0.5">{bottle.description.tasteProfile}</p>
-                  </div>
-                )}
-                {bottle.description.background && (
-                  <div>
-                    <span className="text-xs font-bold text-stone-600 block">③ 背景・歴史</span>
-                    <p className="text-stone-800 mt-0.5">{bottle.description.background}</p>
-                  </div>
-                )}
-                {bottle.description.servingSuggestion && (
-                  <div>
-                    <span className="text-xs font-bold text-stone-600 block">④ おすすめの飲み方</span>
-                    <p className="text-stone-800 mt-0.5">{bottle.description.servingSuggestion}</p>
-                  </div>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h2 className="text-xs font-bold text-stone-500 uppercase tracking-wider">
+                  お酒の解説
+                </h2>
+                {onOpenExplanationCorrection && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenExplanationCorrection(bottle)}
+                    className="min-h-touch px-3 py-1.5 bg-white hover:bg-stone-100 border border-stone-300 text-stone-800 text-xs font-bold rounded-xl transition inline-flex items-center gap-1.5"
+                  >
+                    <SparklesIcon className="w-3.5 h-3.5 text-amber-600" />
+                    <span>{bottle.description ? '説明を修正する' : 'URLから説明を作成'}</span>
+                  </button>
                 )}
               </div>
+
+              {explanationNotice && (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{explanationNotice}</span>
+                  </div>
+                  {onDismissExplanationNotice && (
+                    <button
+                      type="button"
+                      onClick={onDismissExplanationNotice}
+                      aria-label="説明更新の通知を閉じる"
+                      className="min-h-touch min-w-touch p-1 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
+                    >
+                      <CloseIcon className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {bottle.description ? (
+                <div className="space-y-3 text-sm">
+                  {bottle.description.summary && (
+                    <div>
+                      <span className="text-xs font-bold text-stone-600 block">① ひとことで</span>
+                      <p className="text-stone-800 mt-0.5">{bottle.description.summary}</p>
+                    </div>
+                  )}
+                  {bottle.description.tasteProfile && (
+                    <div>
+                      <span className="text-xs font-bold text-stone-600 block">② 味わい</span>
+                      <p className="text-stone-800 mt-0.5">{bottle.description.tasteProfile}</p>
+                    </div>
+                  )}
+                  {bottle.description.background && (
+                    <div>
+                      <span className="text-xs font-bold text-stone-600 block">③ 背景・歴史</span>
+                      <p className="text-stone-800 mt-0.5">{bottle.description.background}</p>
+                    </div>
+                  )}
+                  {bottle.description.servingSuggestion && (
+                    <div>
+                      <span className="text-xs font-bold text-stone-600 block">④ おすすめの飲み方</span>
+                      <p className="text-stone-800 mt-0.5">{bottle.description.servingSuggestion}</p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs text-stone-500">解説はまだ登録されていません。</p>
+              )}
 
               {bottle.sources.length > 0 && (
                 <div className="pt-2 border-t border-stone-200 text-xs">

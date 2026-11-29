@@ -32,11 +32,16 @@ import {
   GeminiImportPayload,
   GeminiBatchValidationResult,
 } from '../domain/geminiPrompt';
-import { CloseIcon, PlusIcon, TrashIcon, ArrowPathIcon } from './Icons';
+import {
+  ExplanationCorrectionTarget,
+  ExplanationCorrectionProposal,
+} from '../domain/explanationCorrection';
+import { CloseIcon, PlusIcon, TrashIcon, ArrowPathIcon, CheckIcon, SparklesIcon } from './Icons';
 import { PhotoManagerSection } from './PhotoManagerSection';
 import { GeminiConsultSection } from './GeminiConsultSection';
 import { ReuseBottlePickerModal } from './ReuseBottlePickerModal';
 import { GeminiBatchImportModal } from './GeminiBatchImportModal';
+import { ExplanationCorrectionModal } from './ExplanationCorrectionModal';
 
 export interface BottleFormModalProps {
   initialBottle?: BottleRecord | null;
@@ -70,10 +75,12 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
   // 一時的なボトルID（新規登録時の写真の関連付け用）
   const tempBottleId = useMemo(() => initialBottle?.id ?? generateUuid(), [initialBottle?.id]);
 
-  // モーダル管理（流用ピッカー・Gemini一括取り込み）
+  // モーダル管理（流用ピッカー・Gemini一括取り込み・説明修正）
   const [isReuseModalOpen, setIsReuseModalOpen] = useState<boolean>(false);
   const [batchImportResult, setBatchImportResult] = useState<GeminiBatchValidationResult | null>(null);
   const [isBatchModalOpen, setIsBatchModalOpen] = useState<boolean>(false);
+  const [isExplanationCorrectionOpen, setIsExplanationCorrectionOpen] = useState<boolean>(false);
+  const [explanationAppliedNotice, setExplanationAppliedNotice] = useState<string | null>(null);
 
   const handleImportBatch = (batchResult: GeminiBatchValidationResult) => {
     setBatchImportResult(batchResult);
@@ -285,7 +292,49 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     setUserEditedFields(new Set(initialBottle?.userEditedFields ?? []));
     setErrorMessage(null);
     setIsSubmitting(false);
+    setIsExplanationCorrectionOpen(false);
+    setExplanationAppliedNotice(null);
   }, [isOpen, initialBottle, photos]);
+
+  const explanationCorrectionTarget = useMemo<ExplanationCorrectionTarget>(() => {
+    const numVol = volumeMl.trim() ? Number(volumeMl) : null;
+    const numAbv = abv.trim() ? Number(abv) : null;
+    const cleanAttributes: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(attributes)) {
+      if (val !== undefined && val !== null && val !== '') {
+        cleanAttributes[key] = key === 'vintageYear' && typeof val !== 'number' ? Number(val) : val;
+      }
+    }
+    const hasDesc =
+      summary.trim() || tasteProfile.trim() || background.trim() || servingSuggestion.trim();
+    return {
+      name: name.trim(),
+      category,
+      abv: numAbv !== null && !isNaN(numAbv) ? numAbv : null,
+      volumeMl: numVol !== null && !isNaN(numVol) ? numVol : null,
+      categoryAttributes: cleanAttributes as CategoryAttributes,
+      description: hasDesc
+        ? {
+            summary: summary.trim(),
+            tasteProfile: tasteProfile.trim(),
+            background: background.trim(),
+            servingSuggestion: servingSuggestion.trim(),
+          }
+        : null,
+      sources,
+    };
+  }, [
+    name,
+    category,
+    abv,
+    volumeMl,
+    attributes,
+    summary,
+    tasteProfile,
+    background,
+    servingSuggestion,
+    sources,
+  ]);
 
   // 重複チェック
   const duplicateInfo = useMemo(() => {
@@ -1019,12 +1068,42 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
 
             {/* お酒の解説（4部構成） */}
             <div className="p-3.5 bg-stone-50 rounded-2xl border border-stone-200 space-y-3">
-              <div>
-                <h3 className="text-xs font-bold text-stone-700">お酒の解説（4部構成・任意）</h3>
-                <p className="text-[11px] text-stone-500">
-                  目安300〜500字。Gemini 相談で自動入力、または手入力・修正できます。
-                </p>
+              <div className="flex items-start justify-between gap-2 flex-wrap">
+                <div>
+                  <h3 className="text-xs font-bold text-stone-700">お酒の解説（4部構成・任意）</h3>
+                  <p className="text-[11px] text-stone-500">
+                    目安300〜500字。Gemini 相談で自動入力、または手入力・修正できます。
+                  </p>
+                </div>
+                {isEditing && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => setIsExplanationCorrectionOpen(true)}
+                    className="min-h-touch px-3 py-1.5 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-300 text-stone-800 text-xs font-bold rounded-xl transition inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <SparklesIcon className="w-3.5 h-3.5 text-amber-600" />
+                    <span>URLから説明を修正</span>
+                  </button>
+                )}
               </div>
+
+              {isEditing && explanationAppliedNotice && (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{explanationAppliedNotice}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setExplanationAppliedNotice(null)}
+                    aria-label="反映通知を閉じる"
+                    className="min-h-touch min-w-touch p-1 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
+                  >
+                    <CloseIcon className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
@@ -1387,6 +1466,36 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
             setBatchImportResult(null);
           }}
           onSubmitBatch={handleBatchModalSubmit}
+        />
+      )}
+
+      {/* 説明の修正モーダル（既存ボトル編集時のみ） */}
+      {isEditing && isExplanationCorrectionOpen && (
+        <ExplanationCorrectionModal
+          isOpen={isExplanationCorrectionOpen}
+          target={explanationCorrectionTarget}
+          mode="applyToForm"
+          onClose={() => setIsExplanationCorrectionOpen(false)}
+          onConfirm={(proposal: ExplanationCorrectionProposal) => {
+            setSummary(proposal.description.summary);
+            setTasteProfile(proposal.description.tasteProfile);
+            setBackground(proposal.description.background);
+            setServingSuggestion(proposal.description.servingSuggestion);
+            setSources(proposal.sources);
+            setUserEditedFields((prev) => {
+              const next = new Set(prev);
+              next.add('description.summary');
+              next.add('description.tasteProfile');
+              next.add('description.background');
+              next.add('description.servingSuggestion');
+              next.add('sources');
+              return next;
+            });
+            setExplanationAppliedNotice(
+              '修正案をフォームに反映しました。下の「更新を保存」を押すと確定します。'
+            );
+            setIsExplanationCorrectionOpen(false);
+          }}
         />
       )}
     </>
