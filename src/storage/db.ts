@@ -9,8 +9,9 @@ import {
   BottleStatus,
 } from '../types/sake';
 import { SAMPLE_BOTTLES, SAMPLE_PHOTOS } from '../data/sampleData';
-import { validateBackupData, validateBottleRecord, validatePhotoRecord } from '../domain/validation';
+import { validateBackupData, validateBottleRecord, validatePhotoRecord, isValidCalendarDate } from '../domain/validation';
 import { hasSampleDataRecords, sanitizeDeletedBottle, toPhotoSyncMeta } from '../domain/syncMerge';
+import { prepareBulkOpenBottles, BulkOpenResult } from '../domain/bulkOpen';
 
 export const DB_NAME = 'sake-collection-db';
 export const DB_VERSION = 1;
@@ -185,6 +186,59 @@ export async function saveBottles(bottles: BottleRecord[]): Promise<void> {
     await tx.store.put(bottle);
   }
   await tx.done;
+}
+
+/**
+ * 複数の未開封ボトルを単一トランザクションで原子的に開封済みへ遷移・保存する
+ *
+ * - トランザクション内で対象 ID の最新レコードを読み直してから prepareBulkOpenBottles を適用する
+ * - 未開封かつ未削除のボトルのみを更新し、対象外レコードや updatedAt には一切触れない
+ */
+export async function bulkOpenBottlesInDb(
+  bottleIds: string[],
+  options: {
+    openedDate?: string | null;
+    nowIso?: string;
+  } = {}
+): Promise<BulkOpenResult> {
+  if (typeof options.openedDate === 'string' && !isValidCalendarDate(options.openedDate)) {
+    throw new Error(`不正な開封日が指定されました: ${options.openedDate}`);
+  }
+
+  const uniqueIds = Array.from(new Set(bottleIds));
+  if (uniqueIds.length === 0) {
+    return { updatedBottles: [], skippedIds: [] };
+  }
+
+  const db = await getDb();
+  const tx = db.transaction('bottles', 'readwrite');
+  const bottleStore = tx.objectStore('bottles');
+
+  try {
+    const fetchedBottles: BottleRecord[] = [];
+    for (const id of uniqueIds) {
+      const record = await bottleStore.get(id);
+      if (record) {
+        fetchedBottles.push(record);
+      }
+    }
+
+    const result = prepareBulkOpenBottles(fetchedBottles, uniqueIds, options);
+    for (const bottle of result.updatedBottles) {
+      await bottleStore.put(bottle);
+    }
+
+    await tx.done;
+    return result;
+  } catch (err) {
+    try {
+      tx.abort();
+    } catch {
+      // 既に abort 済みの場合は無視
+    }
+    await tx.done.catch(() => {});
+    throw err;
+  }
 }
 
 /**
