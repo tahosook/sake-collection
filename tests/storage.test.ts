@@ -22,12 +22,14 @@ import {
   importBackupData,
   loadSampleData,
   saveBottleWithPhotos,
+  bulkOpenBottlesInDb,
   getPendingDeletedPhotos,
   saveSyncDownloadCache,
   getSyncDownloadCache,
 } from '../src/storage/db';
 import { SAMPLE_BOTTLES, SAMPLE_PHOTOS } from '../src/data/sampleData';
 import { createNewBottle } from '../src/domain/bottleUtils';
+import { mergeBottleCollections } from '../src/domain/syncMerge';
 import { validateBackupData } from '../src/domain/validation';
 import { BottleRecord, BackupData, PhotoRecord } from '../src/types/sake';
 
@@ -562,6 +564,142 @@ describe('storage (IndexedDB 永続化レイヤー) テスト', () => {
       expect(await getMeta('isSampleDataLoaded')).toBe(false);
       expect(await getSyncDownloadCache()).toHaveLength(0);
       expect(await getMeta('pendingBackupRestoreAt')).toBe(restoredBottle?.updatedAt);
+    });
+  });
+
+  describe('bulkOpenBottlesInDb (まとめて開封の原子的永続化)', () => {
+    it('対象未開封ボトルのみを開封済みへ更新し、未選択・既開封ボトルの updatedAt や値を変更しないこと', async () => {
+      const b1 = createNewBottle(
+        { name: '一括対象酒 1', category: '日本酒', status: 'unopened' },
+        { id: '00000000-0000-4000-8000-000000000901', nowIso: '2026-11-01T10:00:00.000Z' }
+      );
+      const b2 = createNewBottle(
+        { name: '一括対象酒 2', category: 'ウイスキー', status: 'unopened' },
+        { id: '00000000-0000-4000-8000-000000000902', nowIso: '2026-11-02T10:00:00.000Z' }
+      );
+      const bUnselected = createNewBottle(
+        { name: '未選択未開封酒', category: 'ワイン', status: 'unopened' },
+        { id: '00000000-0000-4000-8000-000000000903', nowIso: '2026-11-03T10:00:00.000Z' }
+      );
+      const bAlreadyOpened = createNewBottle(
+        {
+          name: '既開封酒',
+          category: 'ジン',
+          status: 'opened',
+          openedDate: '2026-10-15',
+        },
+        { id: '00000000-0000-4000-8000-000000000904', nowIso: '2026-10-15T10:00:00.000Z' }
+      );
+
+      await saveBottles([b1, b2, bUnselected, bAlreadyOpened]);
+
+      const result = await bulkOpenBottlesInDb(
+        [b1.id, b2.id, bAlreadyOpened.id, '00000000-0000-4000-8000-000000009999'],
+        {
+          openedDate: '2026-11-28',
+          nowIso: '2026-11-29T10:00:00.000Z',
+        }
+      );
+
+      expect(result.updatedBottles.map((b) => b.id)).toEqual([b1.id, b2.id]);
+      expect(result.skippedIds).toEqual([
+        bAlreadyOpened.id,
+        '00000000-0000-4000-8000-000000009999',
+      ]);
+
+      const stored = await getAllBottles(true);
+      const storedMap = new Map(stored.map((b) => [b.id, b]));
+
+      expect(storedMap.get(b1.id)?.status).toBe('opened');
+      expect(storedMap.get(b1.id)?.openedDate).toBe('2026-11-28');
+      expect(storedMap.get(b1.id)?.updatedAt).toBe('2026-11-29T10:00:00.000Z');
+
+      expect(storedMap.get(b2.id)?.status).toBe('opened');
+      expect(storedMap.get(b2.id)?.openedDate).toBe('2026-11-28');
+      expect(storedMap.get(b2.id)?.updatedAt).toBe('2026-11-29T10:00:00.000Z');
+
+      // 未選択・既開封は完全不変
+      expect(storedMap.get(bUnselected.id)).toEqual(bUnselected);
+      expect(storedMap.get(bAlreadyOpened.id)).toEqual(bAlreadyOpened);
+    });
+
+    it('openedDate: null で一括開封した後もバックアップ書き出しおよび整合性検証が成功すること', async () => {
+      const b1 = createNewBottle(
+        { name: '空欄日付テスト 1', category: '日本酒', status: 'unopened' },
+        { id: '00000000-0000-4000-8000-000000000911', nowIso: '2026-11-01T10:00:00.000Z' }
+      );
+      const b2 = createNewBottle(
+        { name: '空欄日付テスト 2', category: '焼酎', status: 'unopened' },
+        { id: '00000000-0000-4000-8000-000000000912', nowIso: '2026-11-02T10:00:00.000Z' }
+      );
+      await saveBottles([b1, b2]);
+
+      await bulkOpenBottlesInDb([b1.id, b2.id], {
+        openedDate: null,
+        nowIso: '2026-11-29T11:00:00.000Z',
+      });
+
+      const backup = await exportBackupData('2026-11-29T11:05:00.000Z');
+      expect(validateBackupData(backup).success).toBe(true);
+      expect(backup.bottles.every((b) => b.status === 'opened' && b.openedDate === null)).toBe(
+        true
+      );
+    });
+
+    it('不正な日付を指定した場合は例外となり、DB内の既存レコードが一切変更されないこと', async () => {
+      const b1 = createNewBottle(
+        { name: 'ロールバック確認酒', category: '日本酒', status: 'unopened' },
+        { id: '00000000-0000-4000-8000-000000000921', nowIso: '2026-11-01T10:00:00.000Z' }
+      );
+      await saveBottle(b1);
+
+      await expect(
+        bulkOpenBottlesInDb([b1.id], {
+          openedDate: '2026-02-30',
+          nowIso: '2026-11-29T12:00:00.000Z',
+        })
+      ).rejects.toThrow();
+
+      const stored = await getBottle(b1.id);
+      expect(stored).toEqual(b1);
+    });
+
+    it('既存の LWW 同期 (mergeBottleCollections) で一括開封分のみ他端末へ伝播し、未変更ボトルは他端末の新しい更新を尊重すること', async () => {
+      const bOpenedLocally = createNewBottle(
+        { name: 'ローカル一括開封', category: '日本酒', status: 'unopened' },
+        { id: '00000000-0000-4000-8000-000000000931', nowIso: '2026-11-01T10:00:00.000Z' }
+      );
+      const bUntouchedLocally = createNewBottle(
+        { name: '他端末で更新される酒', category: 'ワイン', status: 'unopened' },
+        { id: '00000000-0000-4000-8000-000000000932', nowIso: '2026-11-01T10:00:00.000Z' }
+      );
+      await saveBottles([bOpenedLocally, bUntouchedLocally]);
+
+      // 他端末では bUntouchedLocally のメモが後から更新されていた状態
+      const remoteBottles: BottleRecord[] = [
+        bOpenedLocally,
+        {
+          ...bUntouchedLocally,
+          tastingNote: '他端末で追記したメモ',
+          updatedAt: '2026-11-20T10:00:00.000Z',
+        },
+      ];
+
+      await bulkOpenBottlesInDb([bOpenedLocally.id], {
+        openedDate: '2026-11-29',
+        nowIso: '2026-11-29T12:00:00.000Z',
+      });
+
+      const localAfterBulkOpen = await getAllBottles(true);
+      const merged = mergeBottleCollections({
+        localBottles: localAfterBulkOpen,
+        remoteBottles,
+      });
+      const mergedMap = new Map(merged.map((b) => [b.id, b]));
+
+      expect(mergedMap.get(bOpenedLocally.id)?.status).toBe('opened');
+      expect(mergedMap.get(bOpenedLocally.id)?.openedDate).toBe('2026-11-29');
+      expect(mergedMap.get(bUntouchedLocally.id)?.tastingNote).toBe('他端末で追記したメモ');
     });
   });
 });

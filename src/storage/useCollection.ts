@@ -7,6 +7,7 @@ import {
   saveBottleWithPhotos,
   saveBottlesBatchWithPhotos,
   PhotoCloneInstruction,
+  bulkOpenBottlesInDb,
   deleteBottle as dbDeleteBottle,
   exportBackupData,
   exportBackupBlob as dbExportBackupBlob,
@@ -21,6 +22,7 @@ import {
   CreateBottleInput,
   transitionBottleStatus,
 } from '../domain/bottleUtils';
+import { BulkOpenResult } from '../domain/bulkOpen';
 
 export interface UseCollectionReturn {
   /** 有効なボトル一覧（未削除） */
@@ -59,6 +61,12 @@ export interface UseCollectionReturn {
     newStatus: BottleStatus,
     dateOverride?: string | null
   ) => Promise<BottleRecord | null>;
+
+  /** 複数の未開封ボトルをまとめて開封済みに変更して永続化 */
+  bulkOpenBottles: (
+    bottleIds: string[],
+    openedDate?: string | null
+  ) => Promise<BulkOpenResult>;
 
   /** ボトルを論理削除 */
   deleteBottle: (bottleId: string) => Promise<void>;
@@ -175,6 +183,17 @@ export function useCollection(): UseCollectionReturn {
     [allBottles, refresh]
   );
 
+  const bulkOpenBottles = useCallback(
+    async (bottleIds: string[], openedDate?: string | null): Promise<BulkOpenResult> => {
+      const result = await bulkOpenBottlesInDb(bottleIds, { openedDate });
+      if (result.updatedBottles.length > 0) {
+        await refresh();
+      }
+      return result;
+    },
+    [refresh]
+  );
+
   const deleteBottle = useCallback(
     async (bottleId: string): Promise<void> => {
       await dbDeleteBottle(bottleId);
@@ -227,6 +246,7 @@ export function useCollection(): UseCollectionReturn {
     saveBottleAndPhotos,
     saveBottlesBatch,
     changeBottleStatus,
+    bulkOpenBottles,
     deleteBottle,
     exportBackup,
     exportBackupBlob,
