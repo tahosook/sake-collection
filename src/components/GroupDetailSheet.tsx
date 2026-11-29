@@ -1,22 +1,40 @@
 import React from 'react';
 import { BottleGroup } from '../domain/sortAndGroup';
+import {
+  getGroupSelectionSummary,
+  isBottleBulkOpenEligible,
+} from '../domain/bulkOpen';
 import { BottleRecord } from '../types/sake';
 import { StatusBadge, CategoryBadge } from './Badge';
 import { calculateOpenedDays } from '../domain/bottleUtils';
-import { CloseIcon, ChevronRightIcon } from './Icons';
+import { CloseIcon, ChevronRightIcon, CheckIcon } from './Icons';
+
+const EMPTY_SELECTED_IDS = new Set<string>();
 
 export interface GroupDetailSheetProps {
   group: BottleGroup | null;
   onClose: () => void;
   onSelectBottle: (bottle: BottleRecord) => void;
+  selectionMode?: boolean;
+  selectedBottleIds?: ReadonlySet<string>;
+  onToggleBottle?: (bottle: BottleRecord) => void;
+  onToggleAllUnopened?: (group: BottleGroup) => void;
 }
 
 export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
   group,
   onClose,
   onSelectBottle,
+  selectionMode = false,
+  selectedBottleIds = EMPTY_SELECTED_IDS,
+  onToggleBottle,
+  onToggleAllUnopened,
 }) => {
   if (!group) return null;
+
+  const selectionSummary = selectionMode
+    ? getGroupSelectionSummary(group, selectedBottleIds)
+    : null;
 
   return (
     <div
@@ -49,7 +67,9 @@ export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
               {group.name}
             </h2>
             <p className="text-xs text-stone-500 mt-1">
-              確認したい個体を選択してください（1本ずつ詳細を表示できます）
+              {selectionMode
+                ? '開封済みにする個体を選択してください（未開封のみ選択できます）'
+                : '確認したい個体を選択してください（1本ずつ詳細を表示できます）'}
             </p>
           </div>
           <button
@@ -62,19 +82,74 @@ export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
           </button>
         </div>
 
+        {/* 選択モード時: グループ内未開封の一括選択・解除バー */}
+        {selectionMode && selectionSummary && selectionSummary.unopenedCount >= 2 && onToggleAllUnopened && (
+          <div className="px-4 py-2.5 bg-emerald-50/70 border-b border-emerald-200 flex items-center justify-between gap-2 shrink-0">
+            <span className="text-xs font-semibold text-emerald-900">
+              未開封 {selectionSummary.unopenedCount}本中 {selectionSummary.selectedCount}本を選択中
+            </span>
+            <button
+              type="button"
+              onClick={() => onToggleAllUnopened(group)}
+              className="min-h-touch px-3 py-1.5 bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-bold rounded-lg transition"
+            >
+              {selectionSummary.isAllUnopenedSelected
+                ? 'この銘柄の選択を解除'
+                : '未開封をすべて選択'}
+            </button>
+          </div>
+        )}
+
         {/* 個体リスト */}
         <div className="p-4 pb-8 sm:pb-4 space-y-3 overflow-y-auto flex-1">
           {group.bottles.map((bottle, index) => {
             const openedDays = calculateOpenedDays(bottle);
+            const isEligible = isBottleBulkOpenEligible(bottle);
+            const isSelected = selectionMode && isEligible && selectedBottleIds.has(bottle.id);
+
+            const rowClass = !selectionMode
+              ? 'border-stone-200 hover:border-stone-400 bg-white hover:bg-stone-50/80 active:scale-[0.99]'
+              : !isEligible
+              ? 'border-stone-200 bg-stone-50 opacity-55 cursor-not-allowed'
+              : isSelected
+              ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600 active:scale-[0.99]'
+              : 'border-stone-200 hover:border-stone-400 bg-white hover:bg-stone-50/80 active:scale-[0.99]';
+
             return (
               <button
                 key={bottle.id}
                 type="button"
+                disabled={selectionMode && !isEligible}
+                aria-pressed={selectionMode && isEligible ? isSelected : undefined}
                 onClick={() => {
+                  if (selectionMode) {
+                    if (isEligible) {
+                      onToggleBottle?.(bottle);
+                    }
+                    return;
+                  }
                   onSelectBottle(bottle);
                 }}
-                className="w-full min-h-touch text-left p-3.5 rounded-2xl border border-stone-200 hover:border-stone-400 bg-white hover:bg-stone-50/80 transition active:scale-[0.99] flex items-center justify-between gap-3 shadow-sm"
+                className={`w-full min-h-touch text-left p-3.5 rounded-2xl border transition flex items-center justify-between gap-3 shadow-sm ${rowClass}`}
               >
+                {selectionMode && (
+                  <div className="shrink-0" aria-hidden="true">
+                    {isEligible ? (
+                      <span
+                        className={`w-6 h-6 rounded-full flex items-center justify-center transition ${
+                          isSelected
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-white border-2 border-stone-400 text-transparent'
+                        }`}
+                      >
+                        <CheckIcon className="w-4 h-4" />
+                      </span>
+                    ) : (
+                      <span className="w-6 h-6 rounded-full flex items-center justify-center bg-stone-200 border border-stone-300" />
+                    )}
+                  </div>
+                )}
+
                 <div className="space-y-1.5 flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-bold text-stone-400">
@@ -107,9 +182,19 @@ export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
                   )}
                 </div>
 
-                <div className="text-stone-400 shrink-0">
-                  <ChevronRightIcon className="w-5 h-5" />
-                </div>
+                {!selectionMode ? (
+                  <div className="text-stone-400 shrink-0">
+                    <ChevronRightIcon className="w-5 h-5" />
+                  </div>
+                ) : !isEligible ? (
+                  <span className="text-[11px] font-semibold text-stone-400 shrink-0">
+                    開封済み（対象外）
+                  </span>
+                ) : isSelected ? (
+                  <span className="text-xs font-bold text-emerald-700 shrink-0">
+                    選択中
+                  </span>
+                ) : null}
               </button>
             );
           })}
@@ -122,7 +207,7 @@ export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
             onClick={onClose}
             className="w-full md:w-auto md:min-w-[140px] md:px-6 min-h-touch bg-stone-200 hover:bg-stone-300 text-stone-800 font-semibold text-sm rounded-xl transition"
           >
-            閉じる
+            {selectionMode ? '完了' : '閉じる'}
           </button>
         </div>
       </div>
