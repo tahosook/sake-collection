@@ -2,7 +2,7 @@
 
 作成日: 2026-11-29  
 作成者: Argon (Antigravity)  
-ステータス: 設計案（実装前・レビュー待ち）  
+ステータス: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）  
 前提ブランチ / 設計: `main` および `fix/gemini-prompt-category-hint`（[category-hint-fix-design.md](category-hint-fix-design.md) の中立 4 部ガイド方式を前提とする）  
 参照文書: [AGENTS.md](../AGENTS.md) ／ [step1-design.md](step1-design.md) ／ [step2-design.md](step2-design.md) ／ [step3-4-design.md](step3-4-design.md) ／ [explanation-correction-design.md](explanation-correction-design.md) ／ [category-hint-fix-design.md](category-hint-fix-design.md) ／ [step4-operations.md](step4-operations.md)
 

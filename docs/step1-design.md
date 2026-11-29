@@ -1,6 +1,7 @@
 # sake-collection ステップ1 詳細設計・受入条件
 
 作成: Antigravity の Argon（2026-11-08）。全体設計は docs/architecture.md、要件は docs/requirements.md、開発ルールは AGENTS.md。
+ステータス: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）
 ステップ1の範囲：コレクションの把握（最小版）。一覧・詳細・最小の手入力登録・状態変更・バックアップ・サンプルデータ。
 
 ## 1. 詳細設計

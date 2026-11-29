@@ -1,6 +1,7 @@
 # sake-collection 全体点検修正 設計書（M1〜M5 / S1〜S6 / AI-2 / D1〜D6 / N1 / N3）
 
 作成: Antigravity の Argon（2026-11-19）。
+ステータス: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）
 正本要件: `docs/requirements.md`、全体設計: `docs/architecture.md`、同期設計: `docs/step3-4-design.md`、開発ルール: `AGENTS.md`。
 
 ---

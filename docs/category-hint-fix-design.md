@@ -3,7 +3,7 @@
 作成日: 2026-11-29  
 改訂日: 2026-11-29（記述軸の渡し方に関する4方式比較と軽量中立方式への改訂）  
 作成者: Argon (Antigravity)  
-ステータス: 設計案（改訂版・実装前レビュー待ち）  
+ステータス: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）  
 参照文書: [AGENTS.md](../AGENTS.md) ／ [step2-design.md](step2-design.md) ／ [gemini-batch-import-design.md](gemini-batch-import-design.md) ／ [audit-fixes-design.md](audit-fixes-design.md) ／ [explanation-correction-design.md](explanation-correction-design.md)
 
 ---

@@ -2,7 +2,7 @@
 
 作成日: 2026-11-29  
 作成者: Argon (Antigravity)  
-ステータス: 設計案（実装前・レビュー待ち）  
+ステータス: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）  
 参照文書: [AGENTS.md](../AGENTS.md) ／ [requirements.md](requirements.md) ／ [architecture.md](architecture.md) ／ [step2-design.md](step2-design.md) ／ [wide-layout-design.md](wide-layout-design.md)
 
 ---

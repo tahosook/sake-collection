@@ -1,150 +1,243 @@
-# sake-collection 全体設計書
+# sake-collection 全体設計書（現行システムの正本）
 
-作成: Antigravity の Argon（会話「Sake Collection App Design」、2026-11-08）。Muse の3点レビューを反映した改訂版に基づく。
-要件の正本は docs/requirements.md、開発ルールは AGENTS.md。
-本書はステップ1〜4を通じた全体設計（データ構造・写真管理・同期方式・画面構成）を確定する。ステップ2〜4の詳細設計と受入条件は、各ステップの開始時に別途策定する。
+作成: 2026-11-08（最終現行化: 2026-11-29、PR #53 反映後）  
+開発ルール: [AGENTS.md](../AGENTS.md) ／ 要件定義: [docs/requirements.md](requirements.md) ／ 公開・運用手順: [docs/step4-operations.md](step4-operations.md) ／ 判断・障害ログ: [docs/decisions-and-incidents.md](decisions-and-incidents.md)
+
+本書は **`sake-collection` の現行システム仕様（As-Is）の正本** です。各機能導入時の経緯・詳細検討は機能設計アーカイブ（[README.md](../README.md) 参照）に残しつつ、現在のデータモデル・画面構成・同期方式・検証基盤の正本は本書に集約します。
+
+---
 
 ## 1. 技術構成
 
-- TypeScript 5.x (strict) + React 18 + Vite（ローカルファースト PWA）
-- Tailwind CSS。モバイルファースト、タップ対象 44px 以上
-- ローカル DB：IndexedDB（idb ラッパー）。ボトルレコード・複数枚の写真・同期メタデータを保持
+- TypeScript 5.x (`strict`, `noUncheckedIndexedAccess`) + React 18 + Vite（ローカルファースト PWA）
+- Tailwind CSS。モバイル優先＋段階的ワイド画面レスポンシブ（`max-w-md sm:max-w-2xl md:max-w-4xl lg:max-w-6xl`）、タップ対象 44px 以上
+- ローカル DB：IndexedDB（`idb` ラッパー、`sake-collection-db` `DB_VERSION = 1`）。`bottles` / `photos` / `meta` の 3 ストアを保持
 - スキーマ・データ検証：純粋 TypeScript バリデータ（`src/domain/validation.ts`）
-- 画像処理：Canvas API。リサイズ（長辺最大 1600px 目安）・JPEG/WebP 圧縮・EXIF 完全除去
-- テスト・品質検証：Vitest + ESLint + TypeScript (tsc --noEmit)
-- 同期バックエンド：Google Apps Script (GAS Web App) + Google Sheets + Google Drive
-- ホスティング・認証：Cloudflare Pages + Cloudflare Access（本番・プレビュー両方。認証はメール宛ワンタイムログインコード方式、本人のメールアドレスのみ許可）
+- 画像処理：Canvas API。リサイズ（長辺最大 1600px 目安）・JPEG/WebP 圧縮・EXIF 完全除去・`cropBox` 指定切り出し対応
+- PWA：Service Worker（`public/sw.js` + `src/domain/pwaPolicy.ts`、ビルド時 Vite プラグインで `CACHE_VERSION` と `PRECACHE_URLS` を注入）
+- テスト・品質検証：Vitest + ESLint + TypeScript (`tsc --noEmit`) + `scripts/verify-data.ts`
+- 同期バックエンド：Google Apps Script (`gas/Code.gs`) + Google Sheets + Google Drive
+- ホスティング・認証：Cloudflare Pages + Cloudflare Access（本番・プレビュー両方、メール宛ワンタイムログインコード方式）＋ Pages Functions（`functions/api/sync-config.ts`）
 
-## 2. データモデル（ステップ1〜4共通・確定版）
+---
 
-スキーマの破壊的変更を避けるため、同期・複数写真・解説・相場目安を含む全データ構造を初期時点で確定する。
+## 2. データモデル（現行確定仕様）
 
-### 種類（固定・配列順が並び順）
+### 種類（固定 12 種・配列順が並び順：`src/types/sake.ts` / `src/domain/categories.ts`）
 ```ts
-export const SAKE_CATEGORIES = ['日本酒','ワイン','ウイスキー','ジン','焼酎','ビール','ブランデー','シェリー','ウォッカ','その他'] as const;
+export const SAKE_CATEGORIES = [
+  '日本酒',
+  'ワイン',
+  'スパークリングワイン',
+  'ウイスキー',
+  'ジン',
+  '焼酎',
+  'ビール',
+  'ブランデー',
+  'シェリー',
+  'ウォッカ',
+  '梅酒・果実酒',
+  'その他',
+] as const;
 ```
+※ `gas/Code.gs` の `VALID_CATEGORIES` も同一 12 種・同一順序で同期しており、`npm run verify:data` で一致を強制検査しています。
 
-### 状態
+### 状態（`BOTTLE_STATUSES`）
 ```ts
 export const BOTTLE_STATUSES = ['unopened', 'opened', 'finished', 'disposed'] as const; // 未開封 / 開封済み / 飲み切り / 手放した
 ```
-- 一覧（いま家にある酒）：status が unopened / opened（かつ deleted でない）
-- 飲んだ記録（時系列）：finished（かつ deleted でない）
-- 手放した一覧：disposed（かつ deleted でない。飲んだ記録とは分離）
+- **いま家にある酒**：`status` が `unopened` / `opened`（かつ `!deleted`）
+- **飲んだ記録（時系列）**：`finished`（かつ `!deleted`）
+- **手放した一覧**：`disposed`（かつ `!deleted`。飲んだ記録画面内のサブタブ切り替えで分離表示）
 
-### 種類別追加属性（最小限）
-- 日本酒：brewery（蔵元）、ricePolishingRatio（精米歩合）、specificName（特定名称）
-- ワイン：grapeVarieties（品種）、region（産地）、wineType（タイプ）、vintageYear（年。まとめ表示の別銘柄判定に使用）
-- ウイスキー：distillery（蒸留所）、ageStatement（熟成年数）
-- ジン：distillery（蒸留所）、botanicals（主なボタニカル）
-- 焼酎：ingredients（原材料）、brewery（蔵元）
-- ビール：beerStyle（スタイル）、brewery（醸造所）
-- ブランデー：region（産地）、grade（等級）
-- シェリー：sherryType（タイプ）、bodega（ボデガ）
-- ウォッカ：ingredients（原料）、region（産地）
-- その他：追加属性なし
+### 種類別追加属性（`CATEGORY_ATTRIBUTE_LABELS`）
+- **日本酒**：`brewery`（蔵元）、`ricePolishingRatio`（精米歩合）、`specificName`（特定名称）
+- **ワイン**：`grapeVarieties`（品種）、`region`（産地）、`wineType`（タイプ：赤・白・ロゼ・オレンジ等）、`vintageYear`（年（ヴィンテージ）。まとめ表示の別銘柄判定に使用）
+- **スパークリングワイン**：`grapeVarieties`（品種）、`region`（産地）、`sparklingType`（タイプ・製法：白・ロゼ・ブリュット・瓶内二次発酵等）、`vintageYear`（年（ヴィンテージ）。まとめ表示の別銘柄判定に使用）
+- **ウイスキー**：`distillery`（蒸留所）、`ageStatement`（熟成年数）
+- **ジン**：`distillery`（蒸留所）、`botanicals`（主なボタニカル）
+- **焼酎**：`ingredients`（原材料）、`brewery`（蔵元）
+- **ビール**：`beerStyle`（スタイル）、`brewery`（醸造所）
+- **ブランデー**：`region`（産地）、`grade`（等級）
+- **シェリー**：`sherryType`（タイプ）、`bodega`（ボデガ）
+- **ウォッカ**：`ingredients`（原料）、`region`（産地）
+- **梅酒・果実酒**：`fruit`（主な果実）、`baseLiquor`（ベース酒）、`producer`（生産者・蔵元）
+- **その他**：追加属性なし
+
+※ `hasVintageYearCategory`（`src/domain/categories.ts`）により、**ワイン**と**スパークリングワイン**の 2 種が `vintageYear` 判定対象となります。編集画面でワインからスパークリングワインへ種類変更した際は、`wineType` を `sparklingType` へ自動引き継ぎします（`migrateCategoryAttributesOnChange`）。
 
 ### 解説・出典・購入情報・相場目安
 ```ts
-interface SakeDescription { summary: string; tasteProfile: string; background: string; servingSuggestion: string;} // ①ひとことで ②味わい ③背景 ④飲み方
-interface DescriptionSource { title?: string; url: string;}
-interface PurchaseInfo { purchaseDate: string | null; purchasePlace: string; purchasePriceYen: number | null;}
-interface ReferencePriceInfo { estimatedPriceYen: number | null; fetchedDate: string | null; note?: string;}
+export interface SakeDescription {
+  summary: string;           // ① ひとことで
+  tasteProfile: string;      // ② 味わい
+  background: string;        // ③ 背景
+  servingSuggestion: string; // ④ 飲み方
+}
+export interface DescriptionSource { title?: string; url: string; }
+export interface PurchaseInfo {
+  purchaseDate: string | null;
+  purchasePlace: string;
+  purchasePriceYen: number | null;
+}
+export const REFERENCE_PRICE_BASES = ['market', 'inferred'] as const;
+export type ReferencePriceBasis = (typeof REFERENCE_PRICE_BASES)[number];
+export interface ReferencePriceInfo {
+  estimatedPriceYen: number | null;
+  fetchedDate: string | null;
+  estimationBasis?: ReferencePriceBasis; // 'market'（販売情報ベース）| 'inferred'（根拠ベース推測）| undefined（旧データ・手入力）
+  note?: string;                         // 補足メモ（'inferred' 時は推測根拠を一言で記載）
+}
 ```
-購入価格と相場目安は構造上完全に分離し、混ぜたり上書きしたりしない。
+購入価格（`purchaseInfo.purchasePriceYen`）と相場目安（`referencePrice`）は構造上完全に分離し、混ぜたり上書きしたりしません。相場目安は販売情報ベース（`market`）に加え、根拠に基づく推測（`inferred`）も許容し、専用モーダルでいつでも手動再推定できます。
 
-### ボトルレコード（1本＝1レコード）
+### ボトルレコード・写真レコード・バックアップ形式
 ```ts
-interface BottleRecord {
-id: string; // UUID
-createdAt: string; // ISO 8601 UTC（購入日未入力時の並び代用にも使う）
-updatedAt: string; // ISO 8601 UTC（同期マージの比較基準）
-deleted: boolean; // 論理削除フラグ
-name: string; // 必須
-category: SakeCategory; // 必須
-abv: number | null; // 度数（%）
-volumeMl: number | null; // 容量（ml）
-categoryAttributes: CategoryAttributes;
-status: BottleStatus;
-openedDate: string | null; // 未開封のときは必ず null
-finishedDate: string | null; // 未開封のときは必ず null
-disposedDate: string | null; // 未開封のときは必ず null
-tastingNote: string; // 感想メモ（1本に1つ、上書き形式）
-wantToBuyAgain: boolean; // 「また買いたい」の印
-description: SakeDescription | null;
-sources: DescriptionSource[];
-purchaseInfo: PurchaseInfo;
-referencePrice: ReferencePriceInfo | null;
-photoIds: string[]; // 紐づく PhotoRecord.id の順序付き配列
-primaryPhotoId: string | null; // 代表写真（未指定時は photoIds[0]）
-userEditedFields: string[]; // 再取り込み時に上書きしないフィールド名
+export interface BottleRecordBase<C extends SakeCategory> {
+  id: string; // UUID v4
+  createdAt: string; // ISO 8601 UTC（購入日未入力時の並び代用にも使用）
+  updatedAt: string; // ISO 8601 UTC（同期マージの比較基準）
+  deleted: boolean;  // 論理削除フラグ
+  name: string;
+  category: C;
+  abv: number | null;
+  volumeMl: number | null;
+  categoryAttributes: CategoryAttributesMap[C];
+  status: BottleStatus;
+  openedDate: string | null;   // 未開封のときは必ず null
+  finishedDate: string | null; // 未開封・開封済みのときは null
+  disposedDate: string | null; // 未開封・開封済み・飲み切りのときは null
+  tastingNote: string;
+  wantToBuyAgain: boolean;
+  description: SakeDescription | null;
+  sources: DescriptionSource[];
+  purchaseInfo: PurchaseInfo;
+  referencePrice: ReferencePriceInfo | null;
+  photoIds: string[];
+  primaryPhotoId: string | null;
+  userEditedFields: string[];
+}
+
+export interface PhotoRecord {
+  id: string; // UUID v4
+  bottleId: string;
+  mimeType: 'image/jpeg' | 'image/webp';
+  dataUrl: string;
+  width: number;
+  height: number;
+  byteSize: number;
+  contentHash: string; // SHA-256 hex
+  driveFileId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deleted: boolean;
+}
+
+export interface BackupData {
+  schemaVersion: 1;
+  exportedAt: string;
+  bottles: BottleRecord[];
+  photos: PhotoRecord[];
 }
 ```
 
-### 写真レコード（ステップ1で型確定・ステップ2〜4で運用）
-```ts
-interface PhotoRecord {
-id: string; // UUID
-bottleId: string;
-mimeType: 'image/jpeg' | 'image/webp';
-dataUrl: string; // リサイズ・EXIF 除去済み（IndexedDB 保持・バックアップ・Drive 転送用）
-width: number; height: number; byteSize: number;
-contentHash: string; // SHA-256 hex（重複転送防止・同一性確認）
-driveFileId: string | null; // ステップ4で Drive 保存後に設定
-createdAt: string; updatedAt: string;
-deleted: boolean;
-}
+---
+
+## 3. まとめ表示（グループ化）・並び順・検索
+
+### 1本単位の並び順（`compareBottles`）
+1. 状態：`opened`（開封済み）を先、`unopened`（未開封）を後
+2. 種類の記載順（`SAKE_CATEGORIES` のインデックス昇順）
+3. 有効購入日の新しい順（`purchaseDate ?? createdAt.slice(0, 10)`）
+4. タイブレーク：`createdAt` 降順 → `id` 辞書順
+
+### グループ化（`groupBottlesForDisplay`：表示時の純粋関数で計算）
+- 対象：`!deleted` かつ `status` が `unopened` / `opened` のボトル（絞り込み後に計算）。
+- 同一銘柄キー（`generateGroupKey`）：`${category}::${normalizedName}::${volumeKey}::${vintageKey}`（`vintageKey` はワイン・スパークリングワインのみ `vintageYear ?? 'nv'`、それ以外は `''`）。
+- グループの属性：最優先状態（1本でも `opened` があれば `opened`）、最新有効購入日、代表写真（先頭ボトルまたはグループ内で写真を持つ最初のボトルの代表写真）。
+- 1本のグループはタップで直接詳細へ、2本以上は本数バッジを表示しタップで同一銘柄一覧シート（`GroupDetailSheet`）を開いて 1 本ずつ詳細や本数調整へ進みます。
+
+### 検索（`filterBottles` / `searchAcrossCollections`）
+- 対象は「いま家にある酒」と「飲んだ記録（飲み切り／手放した）」の両方。
+- 検索対象：銘柄名および各種類 `CATEGORY_ATTRIBUTE_LABELS` で定義された文字列属性（スペース区切り AND 検索）。
+
+---
+
+## 4. 写真保存・Drive 連携・同期・PWA
+
+### 写真保存・ローカル整合
+- 選択画像はクライアント側 Canvas で長辺最大 1600px にリサイズ・JPEG/WebP 圧縮し EXIF を除去して IndexedDB `photos` ストアへ保持します。
+- ローカル IndexedDB 上の不要写真は論理削除を残さず物理削除し、Drive 同期済みだった写真のみ `meta` ストアの `pendingDeletedPhotos` に退避して `bottles.photoIds` との双方向整合を常に保ちます。
+
+### 同期プロトコル（4 フェーズ同期：`src/services/syncService.ts` / `src/domain/syncMerge.ts` / `gas/Code.gs`）
+1. **接続設定解決**：Cloudflare Access 認証済みのブラウザでは `GET /api/sync-config`（`functions/api/sync-config.ts`）で JWT 検証後に `gasUrl`・`passphrase` を自動取得し `meta` ストアへ保持（ローカル開発時は手動入力可）。
+2. **Phase 1（`sync_metadata`）**：`bottles`・`photoMetas`・`pendingDeletedPhotos`・`isInitialEmptyClient` を送信。GAS 側でスキーマ検証・未来日時（`+24h`）ガード・大量削除ガード（`MASS_DELETE_BLOCKED`）・LWW マージ・Drive 3 値状態確認（`'active' | 'missing' | 'error'`）・`contentHash` 重複排除を行い、結果と `photosToUpload` を返却。
+3. **Phase 2（`upload_photo`）**：未送信写真を 1 枚ずつアップロードし、成功ごとに `driveFileId` をローカル保存（途中中断からのレジューム対応）。
+4. **Phase 3（`download_photos`）**：不足写真を最大 3 枚チャンクで取得し、`validatePhotoRecord` で検証して `syncDownloadCache` に逐次保存。
+5. **Phase 4（コミット）**：単一トランザクション（`commitSyncResultToDb`）で一括反映。同期中のローカル編集スナップショットを保護し（`hasPendingLocalChanges`）、`pendingDeletedPhotos` を差分クリアします。
+- バックアップ復元時（`importBackupData`）は復元レコードの `updatedAt` を昇格させ、次回同期時に `ping.serverTime` でクロックスキュー補正（`bumpLocalRecordsUpdatedAt`）を行うことでクラウド側への巻き戻りを防ぎます。
+
+### セキュリティ境界と先行アプリ分離
+- **画面側（Cloudflare Access）**：本番・プレビュー双方をワンタイムログインコード認証で保護。
+- **データ側（GAS Web App）**：`SYNC_PASSPHRASE` による fail-closed 認証（定数時間比較）。シートの `SyncMeta.appIdentifier === 'sake-collection'` 検証や Drive フォルダ非公開確認を実施。
+- **PWA**：`public/sw.js` は `/api/*`・`/cdn-cgi/*`・`/sw.js`・外部オリジンを完全に素通しし、`install` 時に Access リダイレクト等を受けた場合は中断して既存キャッシュを保護します。
+- 先行アプリ（Smart Closet）とはリポジトリ・Drive・Sheets・GAS・Cloudflare Pages / Access を完全に分離しています。
+
+---
+
+## 5. 画面構成と現行機能一覧
+
+下部ナビゲーション（4 タブ：**家にある酒** / **飲んだ記録** / **登録** / **データ管理**）＋モーダル／シートで構成します。
+
+- **家にある酒（一覧）**：
+  - レスポンシブ写真グリッド（`BottleGrid` / `BottleCard`）、同一銘柄のまとめ表示（`GroupDetailSheet`）、種類・状態フィルタ、横断検索（`SearchBar`）。
+  - **まとめて開封（選択モード）**（`BulkOpenActionBar` / `BulkOpenConfirmModal`）：一覧から複数の未開封ボトルを選択し、開封日指定つきで一括開封。
+  - **食事に合うお酒の相談**（`FoodPairingConsultModal`）：ヘッダボタンから起動。在庫（未開封・開封済み）を銘柄単位で要約（`purchaseInfo`・`tastingNote` 等は型レベルで除外）し、献立・条件付き Gemini 相談プロンプトをコピー出力する読み取り専用機能。
+- **飲んだ記録**：
+  - 飲み切りの時系列一覧と「手放した酒」の画面内サブタブ切り替え、「また買いたいのみ」絞り込み（`BottleHistoryList`）。
+- **ボトル詳細**（`BottleDetailModal`）：
+  - 写真ギャラリー（代表表示）、基本スペック・種類別属性、開封日欄での開封日数補助表示（`opened` かつ開封日あり時のみ）、状態変更、4 部構成解説＋出典、購入情報と相場目安（根拠区分バッジ・補足メモ）の分離表示、「また買いたい」トグル。
+  - 詳細起点のサブフロー：**本数の直接調整**（`BottleCountAdjustmentModal`：在庫の増減・開封数変更を原子的計画で実行）、**URL 指定による説明の修正**（`ExplanationCorrectionModal`：公開 URL を基にした再生成 JSON の差分確認反映）、**相場目安の専用再推定**（`ReferencePriceEstimateModal`）。
+- **登録・編集**（`BottleFormModal`）：
+  - 最小手入力、複数写真登録・差し替え・代表指定（`PhotoManagerSection`）、単体 Gemini 相談＋JSON 取り込み（`userEditedFields` 保護つき、`GeminiConsultSection`）、Gemini 一括取り込み＋`cropBox` 切り出し（`GeminiBatchImportModal`）、既存銘柄流用（`ReuseBottlePickerModal`）、複数本一括登録、編集時の説明修正／相場再推定連携。
+- **データ管理・設定**（`DataManagementView` / `SyncSection`）：
+  - 「今すぐ同期」ワンタップ実行・進捗表示、自動取得／手動接続設定・接続テスト（`ping`）、省メモリ JSON バックアップ書き出し・2 段階検証＋確認モーダル付き復元、サンプルデータ投入・初期化。
+
+---
+
+## 6. リポジトリ構成と標準検証コマンド
+
+### 主なディレクトリ・ファイル構成
+```text
+sake-collection/
+├── .github/workflows/verify.yml       # CI 検証ワークフロー
+├── AGENTS.md / README.md              # 開発ルール正本・案内
+├── docs/                              # 設計・運用・監査ドキュメント群
+├── functions/api/sync-config.ts       # Cloudflare Pages Functions (Access JWT 検証)
+├── gas/                               # Code.gs, appsscript.json (clasp デプロイ対象)
+├── public/                            # sw.js, manifest.webmanifest, _headers, icons/
+├── scripts/verify-data.ts             # verify:data 検証スクリプト
+├── src/
+│   ├── types/sake.ts                  # 全データモデル・同期型定義
+│   ├── domain/                        # 純粋ドメインロジック (17 モジュール)
+│   ├── storage/                       # IndexedDB (db.ts), useCollection.ts
+│   ├── services/syncService.ts        # 4 フェーズ同期オーケストレーター
+│   ├── data/sampleData.ts             # 受入確認用サンプルデータ (17 本・写真 4 枚)
+│   ├── components/                    # UI コンポーネント (22 ファイル)
+│   ├── App.tsx / main.tsx / index.css
+└── tests/                             # Vitest 恒常テスト (21 ファイル) + GAS vm ハーネス
 ```
 
-## 3. まとめ表示（グループ化）と並び順
-
-### 1本単位の並び順 compareBottles
-1. 状態：opened（開封済み）を先、unopened（未開封）を後
-2. 種類の記載順（SAKE_CATEGORIES のインデックス昇順）
-3. 有効購入日の新しい順。有効購入日 = purchaseDate?? createdAt の日付
-4. タイブレーク：createdAt 降順 → id 辞書順
-
-### グループ化（表示時の純粋関数で計算。データは1本単位のまま）
-- 対象：deleted でなく status が unopened / opened のボトル。種類フィルタ・状態フィルタ・検索を先に1本単位で適用し、表示本数は絞り込み後の数とする（飲み切り・手放したは含めない）
-- 同一銘柄キー：正規化名（前後空白除去＋連続空白を1つに）＋ 種類 ＋ 容量（null は 'unknown'）＋ ヴィンテージ（ワインのみ。null は 'nv'）
-- グループの属性：最優先状態（opened が1本でもあれば opened）、最新購入日（グループ内の有効購入日の最大値）、代表写真（先頭ボトルの代表写真、なければグループ内で写真を持つ最初のボトルの代表写真）
-- グループ間の並び：①最優先状態 ②種類順 ③最新購入日の新しい順 ④先頭ボトルの createdAt 降順 → groupKey 辞書順
-- 1本のグループはタップで直接詳細へ。2本以上は本数バッジを表示し、タップで個体リスト（シート）を開いて1本ずつ詳細へ
-
-### 検索
-- 対象は「いま家にある酒」と「飲んだ記録」の両方（手放した酒は「飲んだ記録」画面内の切り替えで確認可能とする）
-- 対象フィールド：名前、蔵元、蒸留所、醸造所、ボデガ、産地、品種、特定名称、スタイル、タイプ、主なボタニカル、原材料・原料、等級
-
-## 4. 写真保存・Drive 連携・同期方式（ステップ1〜4 実装済）
-
-開発ルールに従い、データモデルはステップ1の設計で同期前提に確定させ、ステップ2で写真ローカル保存、ステップ4で同期マージ（`src/domain/syncMerge.ts`）・GAS 連携（`gas/Code.gs`）・Cloudflare Access 保護（`functions/api/sync-config.ts`）を段階実装した（その後の堅牢化は `docs/audit-fixes-design.md` に記録）。
-
-### 写真保存の仕組み（実装済）
-- 登録・編集時に選択された画像は、端末内の Canvas で長辺最大 1600px にリサイズし JPEG（品質 0.82 目安）に再エンコードすることで EXIF を完全に除去する
-- 端末内では IndexedDB の photos ストアに PhotoRecord として保存する
-- 同期時には、Google Drive の本人専用・非公開フォルダ（共有リンク無効）に写真の実体ファイルを保存し、Sheets の Photos シートにはメタデータ（id, bottleId, driveFileId, contentHash, updatedAt, deleted）のみを記録する
-- 写真の取得も公開 URL ではなく、合言葉認証を通した GAS 経由とする
-
-### 同期・競合解決・初回同期・冪等性（実装済）
-- トリガー：「今すぐ同期」ボタンの手動実行のみ
-- 競合解決：id ごとに updatedAt を比較し、新しい方を採用する（最終更新優先）
-- 論理削除の伝播：削除は deleted = true ＋ updatedAt 更新として記録し、同期で伝播させる
-- 空・初期状態の端末からの初回同期保護：ローカルレコード0件の端末は「ローカル変更0件・lastSyncAt = null」としてリクエストを送り、同期先の既存データを消さず、Sheets と Drive の全データを IndexedDB へ復元する
-- 冪等性と再試行：UUID と contentHash により、同じリクエストの再送で二重登録にならない。写真のアップロード・ダウンロードはチャンク単位で順次処理し、途中失敗時は未完了分から再試行できる
-
-### セキュリティと Smart Closet との完全分離
-- GAS の認可は Cloudflare Access とは別に、合言葉（ユーザーが入力し、端末の設定領域にのみ保持）をリクエストに含め、GAS 側の ScriptProperties と照合して不一致・空欄なら即拒否（fail-closed）
-- リポジトリ・ビルド成果物・フロントエンドコードに、GAS の URL・合言葉・シート ID・Drive フォルダ ID の平文を含めない
-- Smart Closet とは、GitHub リポジトリ・Google Drive フォルダ・Google Sheets・GAS プロジェクト・Cloudflare Pages プロジェクト・Cloudflare Access アプリケーションをすべて別個に作成し、混在しないことをチェックリストで確認する
-
-## 5. 画面構成と遷移（全体）
-
-下部ナビゲーション（4タブ）＋モーダル／詳細ビューで構成する。
-
-- 家にある酒（一覧）：写真グリッド、まとめ表示、種類・状態の絞り込み、横断検索
-- 飲んだ記録：飲み切りの時系列一覧と、画面内切り替えによる手放した酒の一覧
-- 登録：下部ナビゲーションからいつでも起動できる手入力・写真登録モーダル
-- データ管理・設定：JSON バックアップの書き出し・読み込み、サンプルデータ投入、GAS 同期操作
-- 同一銘柄一覧シート：グループ内の個体を確認して詳細へ
-- ボトル詳細：写真全枚、属性、開封日欄での開封日数補助表示（条件付き）、解説と出典、購入情報、相場目安、状態変更
-- 登録・編集（モーダル）：最小手入力、複数写真・Gemini JSON 取り込み・同銘柄流用・複数本登録
+### 標準検証コマンド（`npm run verify`）
+以下の 5 ステップを直列実行し、すべて exit 0 の場合のみ完了とみなします：
+1. `verify:data`（`tsx scripts/verify-data.ts`）：
+   - サンプルデータ整合性・双方向参照整合性（全 12 種・全 4 状態・SHA-256/byteSize）
+   - 禁止コメント検査（`@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` / `eslint-disable`）
+   - 許可外 JSON・画像ファイル混入防止（ホワイトリスト方式＋`local-data/` Git 未追跡検査）
+   - 外部 LLM API 直呼び出し・SDK 参照禁止検査
+   - 秘密情報（実 GAS URL・`VITE_GAS_`）および他アプリ識別子混入防止検査
+   - `gas/Code.gs` の `VALID_CATEGORIES` と `SAKE_CATEGORIES` の 12 種・順序一致検査
+2. `verify:types`（`tsc --noEmit`）
+3. `verify:lint`（`eslint . --max-warnings 0`：`no-explicit-any`・`ban-ts-comment` 強制）
+4. `verify:test`（`vitest run`：ロジック・ストレージ・PWA ポリシー・GAS `node:vm` 結合テスト）
+5. `verify:build`（`vite build`：本番ビルド＋SW プリキャッシュ注入）
