@@ -14,7 +14,6 @@ import {
   getPhotosByBottleId,
   savePhoto,
   savePhotos,
-  deletePhoto,
   getMeta,
   setMeta,
   exportBackupData,
@@ -202,21 +201,16 @@ describe('storage (IndexedDB 永続化レイヤー) テスト', () => {
       expect(emptyBottlePhotos).toHaveLength(0);
     });
 
-    it('写真の一括保存と論理削除ができること', async () => {
+    it('写真の一括保存ができ、closeDb 後の再接続でオープン済みハンドルを取得できること', async () => {
       await savePhotos(SAMPLE_PHOTOS);
 
       const all = await getAllPhotos(false);
       expect(all).toHaveLength(SAMPLE_PHOTOS.length);
 
-      const targetPhoto = SAMPLE_PHOTOS[0]!;
-      await deletePhoto(targetPhoto.id);
-
-      const activePhotos = await getAllPhotos(false);
-      expect(activePhotos).toHaveLength(SAMPLE_PHOTOS.length - 1);
-      expect(activePhotos.some((p) => p.id === targetPhoto.id)).toBe(false);
-
-      const allPhotos = await getAllPhotos(true);
-      expect(allPhotos).toHaveLength(SAMPLE_PHOTOS.length);
+      closeDb();
+      const reopenedDb = await getDb();
+      const fetched = await reopenedDb.getAll('photos');
+      expect(fetched).toHaveLength(SAMPLE_PHOTOS.length);
     });
   });
 

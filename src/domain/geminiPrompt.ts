@@ -10,7 +10,7 @@ import {
   BottleRecord,
 } from '../types/sake';
 import { isAllowedCategoryAttributeKey, isSakeCategory } from './categories';
-import { isValidCalendarDate } from './validation';
+import { isValidCalendarDate, isValidHttpUrl } from './validation';
 import { getTodayDateString, CreateBottleInput } from './bottleUtils';
 import { NormalizedCropBox } from './photoUtils';
 
@@ -619,7 +619,7 @@ export function validateSingleGeminiItem(
         const url = typeof s['url'] === 'string' ? s['url'].trim() : '';
         const title = typeof s['title'] === 'string' ? s['title'].trim() : undefined;
 
-        if (url.startsWith('http://') || url.startsWith('https://')) {
+        if (isValidHttpUrl(url)) {
           sources.push({
             url,
             ...(title ? { title } : {}),

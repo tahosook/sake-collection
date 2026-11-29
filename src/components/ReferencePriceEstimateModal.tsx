@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ReferencePriceEstimateTarget,
   ReferencePriceEstimateProposal,
@@ -73,9 +73,12 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  const latestTargetRef = useRef<ReferencePriceEstimateTarget>(target);
+  latestTargetRef.current = target;
+
   useEffect(() => {
     if (!isOpen) return;
-    const prompt = buildReferencePriceEstimatePrompt(target, {
+    const prompt = buildReferencePriceEstimatePrompt(latestTargetRef.current, {
       todayDate: getTodayDateString(),
     });
     setFlowState(createInitialReferencePriceEstimateFlowState(prompt));
@@ -84,7 +87,7 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
     setShowPromptPreview(false);
     setIsSubmitting(false);
     setSaveError(null);
-  }, [isOpen, target]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

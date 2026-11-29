@@ -268,10 +268,11 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const passphrase = env.SAKE_GAS_PASSPHRASE ? env.SAKE_GAS_PASSPHRASE.trim() : '';
 
   if (!teamDomain || !expectedAud || !gasUrl || !passphrase) {
+    console.error('[sync-config] Missing required environment variables');
     return new Response(
       JSON.stringify({
         ok: false,
-        error: 'Server configuration error: required secrets are missing (SAKE_ACCESS_TEAM_DOMAIN, SAKE_ACCESS_AUD, SAKE_GAS_URL, SAKE_GAS_PASSPHRASE)',
+        error: 'Server configuration error',
       }),
       {
         status: 500,
@@ -305,10 +306,11 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   try {
     const result = await verifyCloudflareAccessJwt(jwt, teamDomain, expectedAud);
     if (!result.ok) {
+      console.warn('[sync-config] JWT verification failed:', result.reason || 'unauthorized');
       return new Response(
         JSON.stringify({
           ok: false,
-          error: `Forbidden: JWT verification failed (${result.reason || 'unauthorized'})`,
+          error: 'Forbidden: JWT verification failed',
         }),
         {
           status: 403,
@@ -320,10 +322,11 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       );
     }
   } catch (err) {
+    console.error('[sync-config] Token verification error:', err);
     return new Response(
       JSON.stringify({
         ok: false,
-        error: `Internal Server Error during token verification: ${err instanceof Error ? err.message : String(err)}`,
+        error: 'Internal Server Error during token verification',
       }),
       {
         status: 500,

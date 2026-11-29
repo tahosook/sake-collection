@@ -540,6 +540,24 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
         expect(nullPriceWithNullBasis.warnings).toHaveLength(0);
       }
     });
+
+    it('sources の URL 検証が isValidHttpUrl（ホスト名必須・不正ホスト拒否）と一致すること', () => {
+      const res = parseAndValidateGeminiJson({
+        name: 'テスト酒URL',
+        category: '日本酒',
+        sources: [
+          { title: '有効', url: 'https://example.com/sake' },
+          { title: 'ホストなし', url: 'https://' },
+          { title: '不正ポートホスト', url: 'http://:8080/path' },
+          { title: 'ホスト空白', url: 'https://exa mple.com/sake' },
+        ],
+      });
+      expect(res.success).toBe(true);
+      if (res.success) {
+        expect(res.data.sources).toEqual([{ title: '有効', url: 'https://example.com/sake' }]);
+        expect(res.warnings).toHaveLength(3);
+      }
+    });
   });
 
   describe('mergeGeminiPayloadIntoBottle (userEditedFields 上書き防止)', () => {

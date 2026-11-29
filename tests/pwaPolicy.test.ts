@@ -196,7 +196,8 @@ describe('pwaPolicy (Service Worker ポリシー純粋関数)', () => {
 
   describe('public/sw.js ランタイム挙動検証', () => {
     function createSwTestHarness(
-      mockFetch: (input: RequestInfo | URL) => Promise<Response>
+      mockFetch: (input: RequestInfo | URL) => Promise<Response>,
+      options: { precacheUrls?: string[] } = {}
     ) {
       const store = new Map<string, Map<string, Response>>();
       store.set('__SAKE_CACHE_VERSION__', new Map());
@@ -239,7 +240,13 @@ describe('pwaPolicy (Service Worker ポリシー純粋関数)', () => {
       };
 
       const swPath = path.resolve(process.cwd(), 'public/sw.js');
-      const swCode = fs.readFileSync(swPath, 'utf8');
+      let swCode = fs.readFileSync(swPath, 'utf8');
+      if (options.precacheUrls) {
+        swCode = swCode.replace(
+          'const PRECACHE_URLS = [];',
+          `const PRECACHE_URLS = ${JSON.stringify(options.precacheUrls)};`
+        );
+      }
       const context = vm.createContext({
         self: selfMock,
         caches: cacheStorage,
@@ -250,7 +257,7 @@ describe('pwaPolicy (Service Worker ポリシー純粋関数)', () => {
       });
       vm.runInContext(swCode, context);
 
-      return { listeners, store, skipWaiting, claim };
+      return { listeners, store, skipWaiting, claim, context };
     }
 
     it('/api/sync-config、GAS、/cdn-cgi/* には respondWith せず素通しすること', () => {
@@ -409,6 +416,130 @@ describe('pwaPolicy (Service Worker ポリシー純粋関数)', () => {
       expect(bucket.has('/assets/bad-mime.js')).toBe(false);
       expect(bucket.has('/assets/data.json')).toBe(false);
       expect(bucket.has('/icons/photo.jpg')).toBe(false);
+    });
+
+    it('install 時に Access リダイレクト等でキャッシュ不能応答を受けた場合は失敗し skipWaiting を呼ばないこと', async () => {
+      const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+        const reqUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const pathname = new URL(reqUrl).pathname;
+        if (pathname === '/') {
+          return {
+            status: 0,
+            redirected: false,
+            type: 'opaqueredirect',
+            headers: new Headers(),
+            clone() {
+              return this;
+            },
+          } as unknown as Response;
+        }
+        return {
+          status: 200,
+          redirected: false,
+          type: 'basic',
+          headers: new Headers({ 'content-type': 'application/javascript; charset=utf-8' }),
+          clone() {
+            return this;
+          },
+        } as unknown as Response;
+      });
+
+      const { listeners, store, skipWaiting } = createSwTestHarness(mockFetch, {
+        precacheUrls: ['/', '/assets/index-abc.js'],
+      });
+
+      let installPromise: Promise<unknown> | undefined;
+      listeners.get('install')!({
+        waitUntil: (p: Promise<unknown>) => {
+          installPromise = p;
+        },
+      });
+
+      await expect(installPromise).rejects.toThrow('Precache aborted');
+      expect(skipWaiting).not.toHaveBeenCalled();
+      expect(store.has('sake-shell-old-version')).toBe(true);
+    });
+
+    it('静的アセットが未キャッシュかつオフラインのときは未処理拒否せず 503 応答を返すこと', async () => {
+      const mockFetch = vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      });
+      const { listeners } = createSwTestHarness(mockFetch);
+      const onFetch = listeners.get('fetch')!;
+
+      let resPromise: Promise<Response> | undefined;
+      onFetch({
+        request: { url: `${ORIGIN}/assets/missing-chunk.js`, method: 'GET', mode: 'cors' },
+        respondWith: (p: Promise<Response>) => {
+          resPromise = p;
+        },
+      });
+
+      const res = await resPromise!;
+      expect(res.status).toBe(503);
+    });
+
+    it('public/sw.js と src/domain/pwaPolicy.ts の4判定関数の挙動が完全に一致すること', () => {
+      const { context } = createSwTestHarness(vi.fn());
+      const swFns = context as unknown as {
+        isStaticAssetPath: typeof isStaticAssetPath;
+        shouldBypassServiceWorker: typeof shouldBypassServiceWorker;
+        isCacheableHtmlResponse: typeof isCacheableHtmlResponse;
+        isCacheableStaticAssetResponse: typeof isCacheableStaticAssetResponse;
+      };
+
+      for (const p of [
+        '/',
+        '/index.html',
+        '/manifest.webmanifest',
+        '/assets/app.js',
+        '/icons/icon-192.png',
+        '/api/sync-config',
+        '/cdn-cgi/access/login',
+      ]) {
+        expect(swFns.isStaticAssetPath(p)).toBe(isStaticAssetPath(p));
+      }
+
+      const bypassCases: Array<[string, string]> = [
+        [`${ORIGIN}/`, 'GET'],
+        [`${ORIGIN}/`, 'POST'],
+        [`${ORIGIN}/api/sync-config`, 'GET'],
+        [`${ORIGIN}/cdn-cgi/access/login`, 'GET'],
+        [`${ORIGIN}/sw.js`, 'GET'],
+        ['https://script.google.com/macros/s/abc/exec', 'GET'],
+        ['invalid-url', 'GET'],
+      ];
+      for (const [url, method] of bypassCases) {
+        expect(swFns.shouldBypassServiceWorker(url, method, ORIGIN)).toBe(
+          shouldBypassServiceWorker(url, method, ORIGIN)
+        );
+      }
+
+      const htmlCases: Array<[number, boolean, string, string | null]> = [
+        [200, false, 'basic', 'text/html; charset=utf-8'],
+        [200, true, 'basic', 'text/html'],
+        [302, false, 'basic', 'text/html'],
+        [0, false, 'opaqueredirect', null],
+        [200, false, 'basic', 'application/json'],
+      ];
+      for (const args of htmlCases) {
+        expect(swFns.isCacheableHtmlResponse(...args)).toBe(isCacheableHtmlResponse(...args));
+      }
+
+      const assetCases: Array<[string, number, boolean, string, string | null]> = [
+        ['/assets/a.js', 200, false, 'basic', 'application/javascript; charset=utf-8'],
+        ['/assets/a.js', 200, false, 'basic', 'text/html'],
+        ['/assets/a.css', 200, false, 'basic', 'text/css'],
+        ['/icons/i.png', 200, false, 'basic', 'image/png'],
+        ['/icons/i.svg', 200, false, 'basic', 'image/svg+xml'],
+        ['/manifest.webmanifest', 200, false, 'basic', 'application/manifest+json'],
+        ['/assets/a.json', 200, false, 'basic', 'application/json'],
+      ];
+      for (const args of assetCases) {
+        expect(swFns.isCacheableStaticAssetResponse(...args)).toBe(
+          isCacheableStaticAssetResponse(...args)
+        );
+      }
     });
   });
 });

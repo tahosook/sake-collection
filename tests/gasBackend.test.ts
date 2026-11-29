@@ -111,11 +111,13 @@ describe('GAS バックエンド (gas/Code.gs) 恒常テスト (M2 / M3 / M5 / D
       expect(res['errorCode']).toBe('CONFIG_ERROR');
     });
 
-    it('合言葉不一致時は UNAUTHORIZED を返しシートを作成・変更しないこと', () => {
+    it('合言葉不一致時は長さ違いも含め UNAUTHORIZED を返しシートを作成・変更しないこと', () => {
       const harness = createGasTestHarness();
-      const res = harness.post({ action: 'ping', passphrase: 'wrong-passphrase' });
-      expect(res['ok']).toBe(false);
-      expect(res['errorCode']).toBe('UNAUTHORIZED');
+      for (const wrong of ['short', TEST_PASSPHRASE + '-longer', 'wrong-passphrase-with-same-length-36']) {
+        const res = harness.post({ action: 'ping', passphrase: wrong });
+        expect(res['ok']).toBe(false);
+        expect(res['errorCode']).toBe('UNAUTHORIZED');
+      }
     });
 
     it('別アプリの appIdentifier が設定されたスプレッドシートは INVALID_APP_IDENTIFIER で拒否すること', () => {
@@ -597,6 +599,26 @@ describe('GAS バックエンド (gas/Code.gs) 恒常テスト (M2 / M3 / M5 / D
           },
         })['errorCode']
       ).toBe('INVALID_PHOTO_PAYLOAD');
+
+      expect(
+        harness.post({
+          action: 'upload_photo',
+          passphrase: TEST_PASSPHRASE,
+          photo: {
+            ...makePhotoRecord(1, makeBottleUuid(1)),
+            width: 0,
+          },
+        })['errorCode']
+      ).toBe('INVALID_PHOTO_PAYLOAD');
+
+      expect(
+        harness.post({
+          action: 'sync_metadata',
+          passphrase: TEST_PASSPHRASE,
+          bottles: [makeBottle(1)],
+          photoMetas: [makePhotoMeta(1, makeBottleUuid(1), { byteSize: 0 })],
+        })['errorCode']
+      ).toBe('INVALID_PAYLOAD');
 
       const tooManyIds = Array.from({ length: 11 }, (_, i) => makePhotoUuid(i + 1));
       expect(
