@@ -5,13 +5,12 @@ import { SAKE_CATEGORIES, BOTTLE_STATUSES, BottleRecord } from '../src/types/sak
 import {
   CATEGORY_ORDER,
   isSakeCategory,
-  CATEGORY_ATTRIBUTE_LABELS,
   hasVintageYearCategory,
   isAllowedCategoryAttributeKey,
   migrateCategoryAttributesOnChange,
 } from '../src/domain/categories';
 import { STATUS_LABELS } from '../src/domain/status';
-import { validateBottleRecord } from '../src/domain/validation';
+import { validateBackupData } from '../src/domain/validation';
 
 describe('PR #1 検証環境セットアップテスト', () => {
   it('固定12種類が定義されており判定ガードが正しく動作すること', () => {
@@ -128,16 +127,11 @@ describe('PR #1 検証環境セットアップテスト', () => {
         expect(bottle.referencePrice).toHaveProperty('estimatedPriceYen');
         // purchasePriceYen と estimatedPriceYen は別オブジェクト・別プロパティである
         expect(Object.is(bottle.purchaseInfo, bottle.referencePrice)).toBe(false);
-        // 推定値が null の場合も許容される型整合性の確認
-        if (bottle.referencePrice.estimatedPriceYen !== null) {
-          expect(typeof bottle.referencePrice.estimatedPriceYen).toBe('number');
-          expect(bottle.referencePrice.estimatedPriceYen).toBeGreaterThanOrEqual(0);
-        }
       }
     }
   });
 
-  it('サンプルデータに market / inferred（非空note付き）/ 区分省略 / null の4パターンが含まれ全件検証を通ること', () => {
+  it('サンプルデータに market / inferred（非空note付き）/ 区分省略 / null の4パターンが含まれ、validateBackupData で全件・双方向参照整合性を通ること', () => {
     const hasMarket = SAMPLE_BOTTLES.some(
       (b) => b.referencePrice !== null && b.referencePrice.estimationBasis === 'market'
     );
@@ -161,54 +155,28 @@ describe('PR #1 検証環境セットアップテスト', () => {
     expect(hasOmittedBasis).toBe(true);
     expect(hasNullRefPrice).toBe(true);
 
-    for (const bottle of SAMPLE_BOTTLES) {
-      expect(validateBottleRecord(bottle).success).toBe(true);
-    }
+    // スキーマ・属性キー・価格分離・双方向参照整合性は正本バリデータへ一本化
+    const backupValidation = validateBackupData({
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      bottles: SAMPLE_BOTTLES,
+      photos: SAMPLE_PHOTOS,
+    });
+    expect(backupValidation.success).toBe(true);
   });
 
-  it('サンプル写真の全枚数が紐付け可能で双方向参照整合性を満たすこと', () => {
+  it('サンプル写真の SHA-256 と実バイト長が一致すること', () => {
     expect(SAMPLE_PHOTOS.length).toBeGreaterThan(0);
-    const photoMap = new Map(SAMPLE_PHOTOS.map((p) => [p.id, p]));
-    const bottleMap = new Map(SAMPLE_BOTTLES.map((b) => [b.id, b]));
-
-    // 写真側から親ボトルへの検証
-    const HASH_REGEX = /^[0-9a-f]{64}$/i;
     for (const photo of SAMPLE_PHOTOS) {
-      expect(photo.dataUrl.startsWith(`data:${photo.mimeType};base64,`)).toBe(true);
-      expect(HASH_REGEX.test(photo.contentHash)).toBe(true);
-
-      // JPEG バイト列から計算した実際の SHA-256 と contentHash が一致すること
       const base64Part = photo.dataUrl.slice(`data:${photo.mimeType};base64,`.length);
       const buf = Buffer.from(base64Part, 'base64');
       const hash = crypto.createHash('sha256').update(buf).digest('hex');
       expect(photo.contentHash.toLowerCase()).toBe(hash.toLowerCase());
       expect(photo.byteSize).toBe(buf.length);
-
-      const parentBottle = bottleMap.get(photo.bottleId);
-      expect(parentBottle).toBeDefined();
-      expect(parentBottle?.photoIds).toContain(photo.id);
-    }
-
-    // ボトル側から写真への検証
-    for (const bottle of SAMPLE_BOTTLES) {
-      for (const id of bottle.photoIds) {
-        expect(photoMap.has(id)).toBe(true);
-      }
-      if (bottle.primaryPhotoId !== null) {
-        expect(bottle.photoIds).toContain(bottle.primaryPhotoId);
-      }
     }
   });
 
-  it('BottleRecord が種類別属性と正しく連動すること', () => {
-    for (const bottle of SAMPLE_BOTTLES) {
-      const allowedAttrs = CATEGORY_ATTRIBUTE_LABELS[bottle.category];
-      for (const key of Object.keys(bottle.categoryAttributes)) {
-        expect(Object.hasOwn(allowedAttrs, key)).toBe(true);
-      }
-    }
-
-    // Discriminated Union 型の動作確認
+  it('BottleRecord の Discriminated Union 型が種類別属性と正しく連動すること', () => {
     const nihonshu: BottleRecord<'日本酒'> = SAMPLE_BOTTLES[0] as BottleRecord<'日本酒'>;
     expect(nihonshu.category).toBe('日本酒');
     expect(nihonshu.categoryAttributes.brewery).toBe('鳳凰酒造');
