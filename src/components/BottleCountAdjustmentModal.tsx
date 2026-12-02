@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { BottleRecord } from '../types/sake';
 import {
   CountAdjustmentRemovalMode,
@@ -61,6 +61,16 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
     [inStockBottles]
   );
 
+  const latestCountsRef = useRef<{ total: number; opened: number }>({
+    total: initialTotal,
+    opened: initialOpened,
+  });
+  latestCountsRef.current = { total: initialTotal, opened: initialOpened };
+
+  const [baselineCounts, setBaselineCounts] = useState<{ total: number; opened: number }>({
+    total: initialTotal,
+    opened: initialOpened,
+  });
   const [targetTotal, setTargetTotal] = useState<number>(initialTotal);
   const [targetOpened, setTargetOpened] = useState<number>(initialOpened);
   const [removalMode, setRemovalMode] =
@@ -74,19 +84,37 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const resetFormToCurrentCounts = useCallback((total: number, opened: number) => {
+    setBaselineCounts({ total, opened });
+    setTargetTotal(total);
+    setTargetOpened(opened);
+    setRemovalMode(DEFAULT_REMOVAL_MODE);
+    setOpenedDateInput(getTodayDateString());
+    setRemovalDateInput(getTodayDateString());
+    setCustomOverrides({});
+    setExpandedOverrides({});
+    setIsSubmitting(false);
+    setErrorMessage(null);
+  }, []);
+
+  const activeInitKey = isOpen && groupKey ? groupKey : null;
+  const prevInitKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (isOpen) {
-      setTargetTotal(initialTotal);
-      setTargetOpened(initialOpened);
-      setRemovalMode(DEFAULT_REMOVAL_MODE);
-      setOpenedDateInput(getTodayDateString());
-      setRemovalDateInput(getTodayDateString());
-      setCustomOverrides({});
-      setExpandedOverrides({});
-      setIsSubmitting(false);
-      setErrorMessage(null);
+    if (activeInitKey === null) {
+      prevInitKeyRef.current = null;
+      return;
     }
-  }, [isOpen, groupKey, initialTotal, initialOpened]);
+    if (prevInitKeyRef.current !== activeInitKey) {
+      prevInitKeyRef.current = activeInitKey;
+      resetFormToCurrentCounts(latestCountsRef.current.total, latestCountsRef.current.opened);
+    }
+  }, [activeInitKey, resetFormToCurrentCounts]);
+
+  const hasInventoryChangedWhileOpen =
+    isOpen &&
+    !isSubmitting &&
+    (initialTotal !== baselineCounts.total || initialOpened !== baselineCounts.opened);
 
   const maxAllowedTotal = getMaxAllowedTotalCount(initialTotal);
   const safeTargetTotal = Math.max(MIN_TOTAL_COUNT, Math.min(maxAllowedTotal, targetTotal));
@@ -111,6 +139,7 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
   }, [isOpen, inStockBottles, safeTargetTotal, safeTargetOpened, removalMode, customOverrides]);
 
   const canRenderContent = Boolean(isOpen && groupKey && inStockBottles.length > 0 && selectionPreview);
+  const isEmptyWhileOpen = Boolean(isOpen && groupKey && inStockBottles.length === 0);
 
   const representative = inStockBottles[0];
   const vintageYear =
@@ -158,6 +187,7 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
 
   const canSubmit =
     !isSubmitting &&
+    !hasInventoryChangedWhileOpen &&
     hasChanges &&
     openedDateValidation.valid &&
     removalDateValidation.valid &&
@@ -252,8 +282,8 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
             ? removalDateValidation.normalizedDate
             : undefined,
         targetOverrides,
-        expectedCurrentTotal: initialTotal,
-        expectedCurrentOpened: initialOpened,
+        expectedCurrentTotal: baselineCounts.total,
+        expectedCurrentOpened: baselineCounts.opened,
       });
     } catch (err) {
       setErrorMessage(
@@ -373,7 +403,7 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
 
   return (
     <ModalShell
-      isOpen={canRenderContent}
+      isOpen={canRenderContent || isEmptyWhileOpen}
       onClose={onClose}
       ariaLabel="本数の調整"
       zLayer="nested"
@@ -381,7 +411,7 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
       closeDisabled={isSubmitting}
       panelClassName="bg-white w-full max-w-md sm:max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[88vh] max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden"
     >
-      {canRenderContent && representative && selectionPreview && (
+      {canRenderContent && representative && selectionPreview ? (
         <>
         {/* ヘッダー */}
         <div className="p-4 sm:p-5 border-b border-stone-200 flex items-start justify-between gap-3 bg-stone-50 shrink-0">
@@ -429,6 +459,26 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
 
         {/* スクロールコンテンツ */}
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
+          {hasInventoryChangedWhileOpen && (
+            <div
+              role="alert"
+              className="p-3.5 bg-amber-50 border border-amber-300 rounded-2xl space-y-2.5 text-xs text-amber-950"
+            >
+              <p className="font-medium leading-relaxed">
+                同期などにより、この銘柄の現在の在庫数が変更されました（開いた時点: 全
+                {baselineCounts.total}本・開封{baselineCounts.opened}本 → 最新: 全{initialTotal}
+                本・開封{initialOpened}本）。最新の在庫数でやり直してください。
+              </p>
+              <button
+                type="button"
+                onClick={() => resetFormToCurrentCounts(initialTotal, initialOpened)}
+                className="min-h-touch px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition"
+              >
+                最新の在庫数でやり直す
+              </button>
+            </div>
+          )}
+
           {/* 数値ステッパー領域 */}
           <div className="bg-stone-50 p-4 rounded-2xl border border-stone-200 space-y-3">
             {/* 行1: 持っている本数 */}
@@ -839,7 +889,33 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
           </button>
         </div>
         </>
-      )}
+      ) : isEmptyWhileOpen ? (
+        <>
+          <div className="p-4 sm:p-5 border-b border-stone-200 flex items-center justify-between gap-3 bg-stone-50 shrink-0">
+            <h2 className="text-lg font-bold text-stone-900 leading-tight">本数の調整</h2>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="閉じる"
+              className="min-h-touch min-w-touch p-2 -mr-2 text-stone-400 hover:text-stone-700 transition flex items-center justify-center rounded-full hover:bg-stone-200 shrink-0"
+            >
+              <CloseIcon className="w-5 h-5" />
+            </button>
+          </div>
+          <div className="p-5 text-sm text-stone-700 leading-relaxed">
+            同期などにより、この銘柄の在庫がなくなったため本数を調整できません。
+          </div>
+          <div className="p-3 sm:p-4 bg-stone-50 border-t border-stone-200 flex justify-end shrink-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-touch px-5 bg-stone-900 hover:bg-stone-800 text-white font-bold text-sm rounded-xl transition"
+            >
+              閉じる
+            </button>
+          </div>
+        </>
+      ) : null}
     </ModalShell>
   );
 };

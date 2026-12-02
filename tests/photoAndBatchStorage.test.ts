@@ -4,6 +4,7 @@ import {
   calculateResizedDimensions,
   computeDataUrlHashAndSize,
   resolveEffectivePrimaryPhotoId,
+  resolveDisplayedPhotoId,
   collectListPrimaryPhotoIds,
   addPhotoToDraft,
   removePhotoFromDraft,
@@ -88,6 +89,35 @@ describe('写真処理と保存トランザクション (PR #7)', () => {
 
       it('指定された代表写真が配列外（削除等）なら先頭を返すこと', () => {
         expect(resolveEffectivePrimaryPhotoId([p1, p2], 'deleted-photo')).toBe(p1);
+      });
+    });
+
+    describe('resolveDisplayedPhotoId', () => {
+      it('非先頭代表写真の場合、ロード前 [p2] でもロード後 [p1, p2] でも代表写真 p2 を維持すること', () => {
+        expect(resolveDisplayedPhotoId([p2], null, p2)).toBe(p2);
+        expect(resolveDisplayedPhotoId([p1, p2], null, p2)).toBe(p2);
+      });
+
+      it('ユーザーが別の写真 p1 を明示選択している場合は代表写真より選択を優先すること', () => {
+        expect(resolveDisplayedPhotoId([p1, p2], p1, p2)).toBe(p1);
+      });
+
+      it('選択中だった写真 p1 が利用可能一覧から外れた場合は代表写真 p2 へフォールバックすること', () => {
+        expect(resolveDisplayedPhotoId([p2, p3], p1, p2)).toBe(p2);
+      });
+
+      it('代表写真が未指定 (null) の場合は先頭写真 p1 へフォールバックすること', () => {
+        expect(resolveDisplayedPhotoId([p1], null, null)).toBe(p1);
+        expect(resolveDisplayedPhotoId([p1, p2], null, null)).toBe(p1);
+      });
+
+      it('利用可能写真一覧が空の場合は null を返すこと', () => {
+        expect(resolveDisplayedPhotoId([], null, p2)).toBeNull();
+        expect(resolveDisplayedPhotoId([], p1, p2)).toBeNull();
+      });
+
+      it('選択中写真も代表写真も利用可能一覧に存在しない場合は先頭写真へフォールバックすること', () => {
+        expect(resolveDisplayedPhotoId([p3], p1, p2)).toBe(p3);
       });
     });
 

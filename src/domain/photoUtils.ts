@@ -145,6 +145,32 @@ export function resolveEffectivePrimaryPhotoId(
 }
 
 /**
+ * 詳細画面などで現在表示すべき写真 ID を決定する純粋関数
+ * 1. selectedPhotoId が利用可能写真一覧に存在すればそれを維持（ユーザー選択を保持）
+ * 2. そうでなければ effectivePrimaryPhotoId が利用可能写真一覧にあればそれを優先
+ * 3. それもなければ利用可能写真の先頭 ID、空配列なら null
+ */
+export function resolveDisplayedPhotoId(
+  availablePhotoIds: readonly string[],
+  selectedPhotoId: string | null,
+  effectivePrimaryPhotoId: string | null
+): string | null {
+  if (availablePhotoIds.length === 0) {
+    return null;
+  }
+  if (selectedPhotoId !== null && availablePhotoIds.includes(selectedPhotoId)) {
+    return selectedPhotoId;
+  }
+  if (
+    effectivePrimaryPhotoId !== null &&
+    availablePhotoIds.includes(effectivePrimaryPhotoId)
+  ) {
+    return effectivePrimaryPhotoId;
+  }
+  return availablePhotoIds[0] ?? null;
+}
+
+/**
  * 一覧画面（「家にある酒」グループカード＋「飲んだ記録」／「手放した酒」履歴カード）で
  * 必要な代表写真 ID 集合を重複なく算出する純粋関数
  * - 論理削除ボトルは除外する
