@@ -12,8 +12,13 @@ import {
   getAllPhotos,
   getPhoto,
   getPhotosByBottleId,
+  getPhotosByIds,
+  countPhotos,
   savePhoto,
   savePhotos,
+  abortTransactionSafely,
+  appendPendingDeletedPhotosInTx,
+  buildClonedPhotoRecord,
   getMeta,
   setMeta,
   exportBackupData,
@@ -30,7 +35,7 @@ import {
 import { SAMPLE_BOTTLES, SAMPLE_PHOTOS } from '../src/data/sampleData';
 import { createNewBottle } from '../src/domain/bottleUtils';
 import { generateGroupKey } from '../src/domain/sortAndGroup';
-import { mergeBottleCollections } from '../src/domain/syncMerge';
+import { mergeBottleCollections, toPhotoSyncMeta } from '../src/domain/syncMerge';
 import { validateBackupData } from '../src/domain/validation';
 import { BottleRecord, BackupData, PhotoRecord } from '../src/types/sake';
 
@@ -940,6 +945,186 @@ describe('storage (IndexedDB 永続化レイヤー) テスト', () => {
       const fetchedAdded = await getBottle(res.plan.addedBottles[0]!.id);
       expect(fetchedAdded?.photoIds).toEqual([]);
       expect(fetchedAdded?.primaryPhotoId).toBeNull();
+    });
+  });
+
+  describe('B-4a 追加 API・共通ヘルパー (getPhotosByIds, countPhotos, TX helpers)', () => {
+    const samplePhotoBase = SAMPLE_PHOTOS[0]!;
+    const createTestPhoto = (
+      id: string,
+      bottleId: string,
+      overrides: Partial<PhotoRecord> = {}
+    ): PhotoRecord => ({
+      ...samplePhotoBase,
+      id,
+      bottleId,
+      driveFileId: null,
+      deleted: false,
+      ...overrides,
+    });
+
+    it('getPhotosByIds は空配列・欠損ID・重複排除・指定順維持・論理削除フィルタを正しく処理すること', async () => {
+      expect(await getPhotosByIds([])).toEqual([]);
+
+      const bottleId = '00000000-0000-4000-8000-000000002001';
+      const p1 = createTestPhoto('20000000-0000-4000-8000-000000002001', bottleId);
+      const p2 = createTestPhoto('20000000-0000-4000-8000-000000002002', bottleId);
+      const pDeleted = createTestPhoto('20000000-0000-4000-8000-000000002003', bottleId, {
+        deleted: true,
+      });
+      await savePhotos([p1, p2, pDeleted]);
+
+      const fetched = await getPhotosByIds([
+        p2.id,
+        '20000000-0000-4000-8000-000000009999', // 欠損 ID
+        p1.id,
+        p2.id, // 重複 ID
+        pDeleted.id,
+      ]);
+      expect(fetched.map((p) => p.id)).toEqual([p2.id, p1.id]);
+
+      const withDeleted = await getPhotosByIds([pDeleted.id, p1.id], true);
+      expect(withDeleted.map((p) => p.id)).toEqual([pDeleted.id, p1.id]);
+    });
+
+    it('countPhotos は 0件・追加・削除による物理削除・バックアップ復元・クリア後の件数を正確に返すこと', async () => {
+      expect(await countPhotos()).toBe(0);
+
+      const bottleA = createNewBottle(
+        {
+          name: '枚数計測A',
+          category: '日本酒',
+          photoIds: ['20000000-0000-4000-8000-000000002101'],
+          primaryPhotoId: '20000000-0000-4000-8000-000000002101',
+        },
+        { id: '00000000-0000-4000-8000-000000002101', nowIso: '2026-11-01T00:00:00.000Z' }
+      );
+      const bottleB = createNewBottle(
+        {
+          name: '枚数計測B',
+          category: 'ワイン',
+          photoIds: ['20000000-0000-4000-8000-000000002102'],
+          primaryPhotoId: '20000000-0000-4000-8000-000000002102',
+        },
+        { id: '00000000-0000-4000-8000-000000002102', nowIso: '2026-11-01T00:00:00.000Z' }
+      );
+      const photoA = createTestPhoto('20000000-0000-4000-8000-000000002101', bottleA.id);
+      const photoB = createTestPhoto('20000000-0000-4000-8000-000000002102', bottleB.id);
+
+      await saveBottleWithPhotos(bottleA, [photoA]);
+      await saveBottleWithPhotos(bottleB, [photoB]);
+      expect(await countPhotos()).toBe(2);
+
+      const backup = await exportBackupData('2026-11-02T00:00:00.000Z');
+
+      await deleteBottle(bottleA.id, '2026-11-03T00:00:00.000Z');
+      expect(await countPhotos()).toBe(1);
+
+      const restoreRes = await importBackupData(backup, '2026-11-04T00:00:00.000Z');
+      expect(restoreRes.success).toBe(true);
+      expect(await countPhotos()).toBe(2);
+
+      await clearDatabase();
+      expect(await countPhotos()).toBe(0);
+    });
+
+    it('appendPendingDeletedPhotosInTx は空配列を無視し、重複 ID を最新メタで上書き追記すること', async () => {
+      const db = await getDb();
+      const txEmpty = db.transaction(['bottles', 'photos', 'meta'], 'readwrite');
+      await appendPendingDeletedPhotosInTx(
+        txEmpty.objectStore('meta'),
+        [],
+        '2026-11-01T00:00:00.000Z'
+      );
+      await txEmpty.done;
+      expect(await getPendingDeletedPhotos()).toEqual([]);
+
+      const metaBase1 = toPhotoSyncMeta(
+        createTestPhoto(
+          '20000000-0000-4000-8000-000000002201',
+          '00000000-0000-4000-8000-000000002201'
+        )
+      );
+      const metaBase2 = toPhotoSyncMeta(
+        createTestPhoto(
+          '20000000-0000-4000-8000-000000002202',
+          '00000000-0000-4000-8000-000000002202'
+        )
+      );
+
+      await setMeta(
+        'pendingDeletedPhotos',
+        [
+          {
+            ...metaBase1,
+            driveFileId: 'drive-old',
+            updatedAt: '2026-11-01T00:00:00.000Z',
+            deleted: true,
+          },
+        ],
+        '2026-11-01T00:00:00.000Z'
+      );
+
+      const txUpdate = db.transaction(['bottles', 'photos', 'meta'], 'readwrite');
+      await appendPendingDeletedPhotosInTx(
+        txUpdate.objectStore('meta'),
+        [
+          {
+            ...metaBase1,
+            driveFileId: 'drive-new',
+            updatedAt: '2026-11-02T00:00:00.000Z',
+            deleted: true,
+          },
+          {
+            ...metaBase2,
+            driveFileId: 'drive-2',
+            updatedAt: '2026-11-02T00:00:00.000Z',
+            deleted: true,
+          },
+        ],
+        '2026-11-02T00:00:00.000Z'
+      );
+      await txUpdate.done;
+
+      const pending = await getPendingDeletedPhotos();
+      expect(pending).toHaveLength(2);
+      expect(
+        pending.find((m) => m.id === '20000000-0000-4000-8000-000000002201')?.driveFileId
+      ).toBe('drive-new');
+    });
+
+    it('buildClonedPhotoRecord は driveFileId を null 化し、abortTransactionSafely は完了・中断どちらの tx でも安全に終了すること', async () => {
+      const source = createTestPhoto(
+        '20000000-0000-4000-8000-000000002301',
+        '00000000-0000-4000-8000-000000002301',
+        { driveFileId: 'drive-src', deleted: true }
+      );
+      const cloned = buildClonedPhotoRecord({
+        sourcePhoto: source,
+        newPhotoId: '20000000-0000-4000-8000-000000002302',
+        bottleId: '00000000-0000-4000-8000-000000002302',
+        nowIso: '2026-11-10T12:00:00.000Z',
+      });
+
+      expect(cloned.id).toBe('20000000-0000-4000-8000-000000002302');
+      expect(cloned.bottleId).toBe('00000000-0000-4000-8000-000000002302');
+      expect(cloned.dataUrl).toBe(source.dataUrl);
+      expect(cloned.contentHash).toBe(source.contentHash);
+      expect(cloned.driveFileId).toBeNull();
+      expect(cloned.deleted).toBe(false);
+      expect(cloned.createdAt).toBe('2026-11-10T12:00:00.000Z');
+      expect(cloned.updatedAt).toBe('2026-11-10T12:00:00.000Z');
+
+      const db = await getDb();
+      const txAbort = db.transaction('bottles', 'readwrite');
+      await txAbort.store.put(
+        createNewBottle({ name: 'ロールバック確認酒', category: '日本酒' })
+      );
+      await abortTransactionSafely(txAbort);
+      expect(await getAllBottles(true)).toEqual([]);
+
+      // 既に完了済みの tx に対しても例外を投げないこと
+      await expect(abortTransactionSafely(txAbort)).resolves.toBeUndefined();
     });
   });
 });
