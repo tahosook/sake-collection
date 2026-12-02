@@ -21,6 +21,7 @@ export type { MetaRecord, SakeCollectionDBSchema } from './dbConnection';
 
 export {
   getAllPhotos,
+  getAllPhotoSyncEntries,
   getPhoto,
   getPhotosByBottleId,
   getPhotosByIds,

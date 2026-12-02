@@ -58,8 +58,8 @@ export async function commitSyncResultToDb(
 
   const existingBottles = await bottleStore.getAll();
   const existingBottleMap = new Map<string, BottleRecord>(existingBottles.map((b) => [b.id, b]));
-  const existingPhotos = await photoStore.getAll();
-  const effectivePhotoIds = new Set<string>(existingPhotos.map((p) => p.id));
+  const existingPhotoKeys = await photoStore.getAllKeys();
+  const effectivePhotoIds = new Set<string>(existingPhotoKeys);
 
   let hasPendingLocalChanges = false;
   const finalBottleMap = new Map<string, BottleRecord>();

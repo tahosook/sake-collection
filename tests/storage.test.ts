@@ -10,6 +10,7 @@ import {
   saveBottles,
   deleteBottle,
   getAllPhotos,
+  getAllPhotoSyncEntries,
   getPhoto,
   getPhotosByBottleId,
   getPhotosByIds,
@@ -220,6 +221,45 @@ describe('storage (IndexedDB 永続化レイヤー) テスト', () => {
       const reopenedDb = await getDb();
       const fetched = await reopenedDb.getAll('photos');
       expect(fetched).toHaveLength(SAMPLE_PHOTOS.length);
+    });
+
+    it('getAllPhotoSyncEntries が dataUrl を含めず hasLocalData と削除フィルタを正しく扱うこと', async () => {
+      const b1 = createNewBottle({ name: '写真エントリ酒', category: '日本酒' });
+      const activeWithData = {
+        ...SAMPLE_PHOTOS[0]!,
+        id: '20000000-0000-4000-8000-000000004001',
+        bottleId: b1.id,
+        deleted: false,
+      };
+      const activeWithoutData: PhotoRecord = {
+        ...SAMPLE_PHOTOS[0]!,
+        id: '20000000-0000-4000-8000-000000004002',
+        bottleId: b1.id,
+        dataUrl: '',
+        deleted: false,
+      };
+      const deletedPhoto: PhotoRecord = {
+        ...SAMPLE_PHOTOS[0]!,
+        id: '20000000-0000-4000-8000-000000004003',
+        bottleId: b1.id,
+        deleted: true,
+      };
+
+      await savePhotos([activeWithData, activeWithoutData, deletedPhoto]);
+
+      const activeEntries = await getAllPhotoSyncEntries();
+      expect(activeEntries).toHaveLength(2);
+      const entryWithData = activeEntries.find((e) => e.id === activeWithData.id);
+      const entryWithoutData = activeEntries.find((e) => e.id === activeWithoutData.id);
+      expect(entryWithData?.hasLocalData).toBe(true);
+      expect(entryWithoutData?.hasLocalData).toBe(false);
+      for (const entry of activeEntries) {
+        expect('dataUrl' in entry).toBe(false);
+      }
+
+      const allEntries = await getAllPhotoSyncEntries(true);
+      expect(allEntries).toHaveLength(3);
+      expect(allEntries.some((e) => e.id === deletedPhoto.id && e.deleted)).toBe(true);
     });
   });
 
@@ -1424,6 +1464,40 @@ describe('storage (IndexedDB 永続化レイヤー) テスト', () => {
       await clearDatabase();
       await setMeta('pendingBackupRestoreAt', '2026-12-01T03:00:00.000Z', '2026-12-01T03:00:00.000Z');
       expect(await getSyncDirtyFlag()).toBe(false);
+      expect(await hasUnsyncedLocalChanges()).toBe(true);
+    });
+
+    it('R-S9: サンプルデータ入りバックアップを importBackupData した場合は pendingBackupRestoreAt が削除され hasUnsyncedLocalChanges が false になること', async () => {
+      await loadSampleData();
+      const sampleBackup = await exportBackupData('2026-12-02T00:00:00.000Z');
+      await clearDatabase();
+
+      // 事前に pendingBackupRestoreAt が存在していた状態でもクリアされることを確認
+      await setMeta('pendingBackupRestoreAt', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z');
+
+      const sampleImportRes = await importBackupData(sampleBackup, '2026-12-02T01:00:00.000Z');
+      expect(sampleImportRes.success).toBe(true);
+      expect(await getMeta('isSampleDataLoaded')).toBe(true);
+      expect(await getSyncDirtyFlag()).toBe(false);
+      expect(await getMeta('pendingBackupRestoreAt')).toBeUndefined();
+      expect(await hasUnsyncedLocalChanges()).toBe(false);
+
+      // 非サンプルの通常バックアップ復元では従来どおり pendingBackupRestoreAt が設定されること
+      const userBottle = createNewBottle(
+        { name: '通常復元ボトル', category: '日本酒' },
+        { id: '00000000-0000-4000-8000-000000003301', nowIso: '2026-12-01T00:00:00.000Z' }
+      );
+      const userBackup: BackupData = {
+        schemaVersion: 1,
+        exportedAt: '2026-12-02T02:00:00.000Z',
+        bottles: [userBottle],
+        photos: [],
+      };
+      const userImportRes = await importBackupData(userBackup, '2026-12-02T03:00:00.000Z');
+      expect(userImportRes.success).toBe(true);
+      expect(await getMeta('isSampleDataLoaded')).toBe(false);
+      expect(await getSyncDirtyFlag()).toBe(true);
+      expect(await getMeta<string>('pendingBackupRestoreAt')).toBeDefined();
       expect(await hasUnsyncedLocalChanges()).toBe(true);
     });
   });

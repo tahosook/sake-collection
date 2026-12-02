@@ -129,9 +129,16 @@ export function mergePhotoSyncMetas(local: PhotoSyncMeta, remote: PhotoSyncMeta)
 }
 
 /**
+ * dataUrl 本体を保持せずローカル存在フラグのみ持つ同期用写真メタエントリ
+ */
+export interface LocalPhotoSyncEntry extends PhotoSyncMeta {
+  hasLocalData: boolean;
+}
+
+/**
  * PhotoRecord から画像本体 (dataUrl) を除いた PhotoSyncMeta を生成するヘルパー関数
  */
-export function toPhotoSyncMeta(photo: PhotoRecord): PhotoSyncMeta {
+export function toPhotoSyncMeta(photo: PhotoRecord | PhotoSyncMeta): PhotoSyncMeta {
   return {
     id: photo.id,
     bottleId: photo.bottleId,
@@ -147,11 +154,21 @@ export function toPhotoSyncMeta(photo: PhotoRecord): PhotoSyncMeta {
   };
 }
 
+function hasLocalPhotoData(photo: PhotoRecord | LocalPhotoSyncEntry | undefined): boolean {
+  if (!photo) {
+    return false;
+  }
+  if ('hasLocalData' in photo) {
+    return photo.hasLocalData;
+  }
+  return Boolean(photo.dataUrl && photo.dataUrl.length > 0);
+}
+
 export interface ReconcilePhotosOptions {
   /** マージ済みの全ボトルレコード */
   mergedBottles: BottleRecord[];
-  /** ローカルに現在保持されている写真（dataUrl を含む） */
-  localPhotos: PhotoRecord[];
+  /** ローカルに現在保持されている写真（dataUrl を含む PhotoRecord または軽量エントリ） */
+  localPhotos: Array<PhotoRecord | LocalPhotoSyncEntry>;
   /** リモート（サーバー）から受信した写真メタデータ */
   remotePhotoMetas: PhotoSyncMeta[];
   /** ローカルでボトルの photoIds から外され、未同期で削除予定の写真メタデータ */
@@ -204,7 +221,9 @@ export function reconcilePhotosWithBottles(options: ReconcilePhotosOptions): Rec
   } = options;
 
   const bottleMap = new Map<string, BottleRecord>(mergedBottles.map((b) => [b.id, b]));
-  const localPhotoMap = new Map<string, PhotoRecord>(localPhotos.map((p) => [p.id, p]));
+  const localPhotoMap = new Map<string, PhotoRecord | LocalPhotoSyncEntry>(
+    localPhotos.map((p) => [p.id, p])
+  );
 
   // 1. ローカル側メタデータ候補の作成（localPhotos + pendingDeletedPhotos）
   const localMetaMap = new Map<string, PhotoSyncMeta>();
@@ -330,7 +349,7 @@ export function reconcilePhotosWithBottles(options: ReconcilePhotosOptions): Rec
 
   for (const meta of reconciledPhotoMetas) {
     const localPhoto = localPhotoMap.get(meta.id);
-    const hasLocalData = Boolean(localPhoto && localPhoto.dataUrl && localPhoto.dataUrl.length > 0);
+    const hasLocalData = hasLocalPhotoData(localPhoto);
 
     if (!meta.deleted) {
       // 有効な写真

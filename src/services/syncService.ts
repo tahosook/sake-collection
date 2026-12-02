@@ -27,7 +27,7 @@ import {
 } from '../types/sake';
 import {
   getAllBottles,
-  getAllPhotos,
+  getAllPhotoSyncEntries,
   getPhoto,
   getPendingDeletedPhotos,
   updatePhotoDriveFileId,
@@ -435,7 +435,7 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
   // 2. ガード検証 (サンプルデータガード・空端末判定・復元クロックスキュー補正・開始時スナップショット)
   notify('checking_guards', 'ローカルデータの状態を確認中...');
   let allBottles = await getAllBottles(true); // 論理削除含む全件
-  let allPhotos = await getAllPhotos();
+  let allPhotoEntries = await getAllPhotoSyncEntries();
   const isSampleLoaded = Boolean(await getMeta<boolean>('isSampleDataLoaded'));
 
   if (hasSampleDataRecords(allBottles) || isSampleLoaded) {
@@ -471,7 +471,7 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
         await bumpLocalRecordsUpdatedAt(bumpedIso);
         consumedBackupRestoreAt = bumpedIso;
         allBottles = await getAllBottles(true);
-        allPhotos = await getAllPhotos();
+        allPhotoEntries = await getAllPhotoSyncEntries();
         pendingDeletedPhotos = await getPendingDeletedPhotos();
       }
     }
@@ -492,7 +492,7 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
   // Phase 1: メタデータ同期 (sync_metadata)
   // ----------------------------------------------------
   notify('phase1_metadata', 'ボトル情報を同期中...');
-  const localPhotoMetas: PhotoSyncMeta[] = allPhotos.map(toPhotoSyncMeta);
+  const localPhotoMetas: PhotoSyncMeta[] = allPhotoEntries.map(toPhotoSyncMeta);
 
   const metaResponse = await runGasWithAutoReauth<SyncMetadataRequest, SyncMetadataResponse>(
     (passphrase) => ({
@@ -514,7 +514,7 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
   // クライアント側ドメイン計算で双方向整合性を正規化
   const reconciled = reconcilePhotosWithBottles({
     mergedBottles: metaResponse.bottles,
-    localPhotos: allPhotos,
+    localPhotos: allPhotoEntries,
     remotePhotoMetas: metaResponse.photoMetas,
     pendingDeletedPhotos,
   });
@@ -529,7 +529,7 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
   // ----------------------------------------------------
   const serverRequestedUploadIds = new Set<string>(metaResponse.photosToUpload ?? []);
   const localDataUrlPhotoIds = new Set<string>(
-    allPhotos.filter((p) => Boolean(p.dataUrl && p.dataUrl.length > 0)).map((p) => p.id)
+    allPhotoEntries.filter((p) => p.hasLocalData).map((p) => p.id)
   );
   const photosToUpload = Array.from(
     new Set([

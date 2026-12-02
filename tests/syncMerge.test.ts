@@ -7,6 +7,8 @@ import {
   reconcilePhotosWithBottles,
   hasSampleDataRecords,
   sanitizeDeletedBottle,
+  toPhotoSyncMeta,
+  LocalPhotoSyncEntry,
 } from '../src/domain/syncMerge';
 import {
   closeDb,
@@ -728,6 +730,112 @@ describe('同期マージ純粋ドメインロジック (PR #11)', () => {
       expect(res.photosToUpload).toEqual([pUploadId]);
       expect(res.photosToDownload).toEqual([pDownloadId]);
       expect(res.localPhotoIdsToKeep).toContain(pUploadId);
+    });
+
+    it('LocalPhotoSyncEntry[] を渡しても PhotoRecord[] を渡した場合と完全に同一の結果になり、toPhotoSyncMeta で hasLocalData が除外されること', () => {
+      const b1Id = '00000000-0000-4000-8000-000000000001';
+      const b2Id = '00000000-0000-4000-8000-000000000002';
+      const pUploadId = '11111111-0000-4000-8000-000000000001';
+      const pSyncedHashId = '11111111-0000-4000-8000-000000000002';
+      const pDedupId = '11111111-0000-4000-8000-000000000003';
+      const pEmptyLocalId = '11111111-0000-4000-8000-000000000004';
+      const pPurgeId = '11111111-0000-4000-8000-000000000005';
+      const pMissingRemoteId = '11111111-0000-4000-8000-000000000006';
+
+      const sharedHash = 'abababababababababababababababababababababababababababababababab';
+
+      const b1 = createTestBottle({
+        id: b1Id,
+        photoIds: [pUploadId, pSyncedHashId, pDedupId, pEmptyLocalId, pMissingRemoteId],
+      });
+      const b2 = createTestBottle({ id: b2Id, photoIds: [] });
+
+      const fullPhotos: PhotoRecord[] = [
+        createTestPhotoRecord({
+          id: pUploadId,
+          bottleId: b1Id,
+          driveFileId: null,
+          contentHash: 'hash-upload-1',
+        }),
+        createTestPhotoRecord({
+          id: pSyncedHashId,
+          bottleId: b1Id,
+          driveFileId: 'drive-synced-2',
+          contentHash: sharedHash,
+        }),
+        createTestPhotoRecord({
+          id: pDedupId,
+          bottleId: b1Id,
+          driveFileId: null,
+          contentHash: sharedHash,
+        }),
+        createTestPhotoRecord({
+          id: pEmptyLocalId,
+          bottleId: b1Id,
+          driveFileId: 'drive-remote-4',
+          dataUrl: '',
+          contentHash: 'hash-empty-local-4',
+        }),
+        createTestPhotoRecord({
+          id: pPurgeId,
+          bottleId: b2Id,
+          driveFileId: 'drive-purge-5',
+          contentHash: 'hash-purge-5',
+        }),
+      ];
+
+      const lightEntries: LocalPhotoSyncEntry[] = fullPhotos.map((p) => ({
+        ...toPhotoSyncMeta(p),
+        hasLocalData: p.dataUrl.length > 0,
+      }));
+
+      for (const entry of lightEntries) {
+        const stripped = toPhotoSyncMeta(entry);
+        expect('hasLocalData' in stripped).toBe(false);
+        expect('dataUrl' in stripped).toBe(false);
+      }
+
+      const remoteMetas: PhotoSyncMeta[] = [
+        createTestPhotoMeta({
+          id: pSyncedHashId,
+          bottleId: b1Id,
+          driveFileId: 'drive-synced-2',
+          contentHash: sharedHash,
+        }),
+        createTestPhotoMeta({
+          id: pEmptyLocalId,
+          bottleId: b1Id,
+          driveFileId: 'drive-remote-4',
+          contentHash: 'hash-empty-local-4',
+        }),
+        createTestPhotoMeta({
+          id: pMissingRemoteId,
+          bottleId: b1Id,
+          driveFileId: null,
+          contentHash: 'hash-missing-6',
+        }),
+      ];
+
+      const resFromFull = reconcilePhotosWithBottles({
+        mergedBottles: [b1, b2],
+        localPhotos: fullPhotos,
+        remotePhotoMetas: remoteMetas,
+      });
+
+      const resFromEntries = reconcilePhotosWithBottles({
+        mergedBottles: [b1, b2],
+        localPhotos: lightEntries,
+        remotePhotoMetas: remoteMetas,
+      });
+
+      expect(resFromEntries).toEqual(resFromFull);
+      expect(resFromEntries.photosToUpload).toEqual([pUploadId]);
+      expect(resFromEntries.photosToDownload).toEqual([pEmptyLocalId]);
+      expect(resFromEntries.missingRemotePhotoIds).toEqual([pMissingRemoteId]);
+      expect(resFromEntries.photosToPurgeFromLocal).toEqual([pPurgeId]);
+      expect(resFromEntries.deduplicatedDriveFileIds).toEqual({
+        [pDedupId]: 'drive-synced-2',
+      });
     });
   });
 
