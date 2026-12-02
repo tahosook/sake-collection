@@ -35,6 +35,7 @@ https://sake-collection-cs2.pages.dev/ （Cloudflare Pages で公開中。利用
 - [種類の改定（10種 → 12種）設計書](docs/category-revision-design.md)
 - [相場目安の推測許可 機能設計書](docs/reference-price-inference-design.md)
 - [食事に合うお酒の相談プロンプト出力 機能設計書](docs/food-pairing-consult-design.md)
+- [一覧カード（BottleCard）相場目安表示 設計書](docs/list-reference-price-design.md)
 
 ## 検証
 

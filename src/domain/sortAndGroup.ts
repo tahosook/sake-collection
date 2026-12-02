@@ -239,3 +239,52 @@ export function groupBottlesForDisplay(bottles: BottleRecord[]): BottleGroup[] {
 
   return groups;
 }
+
+/**
+ * グループ内の相場目安集計結果（表示用構造化サマリー）
+ */
+export type GroupReferencePriceSummary =
+  | { kind: 'single'; priceYen: number }
+  | { kind: 'range'; minPriceYen: number; maxPriceYen: number };
+
+/**
+ * ボトル群から相場目安（referencePrice.estimatedPriceYen）の集計サマリーを算出する純粋関数
+ *
+ * 仕様:
+ * - 購入価格（purchaseInfo.purchasePriceYen）は一切参照しない。
+ * - deleted === true のボトル、referencePrice が null、または estimatedPriceYen が
+ *   0 以上の有限数値でないボトルは未設定として除外する。
+ * - 有効な価格が 0 件なら null を返す。
+ * - すべて同値なら { kind: 'single', priceYen } を返す。
+ * - 異なる値が含まれるなら { kind: 'range', minPriceYen, maxPriceYen } を返す。
+ */
+export function summarizeGroupReferencePrice(
+  bottles: readonly BottleRecord[]
+): GroupReferencePriceSummary | null {
+  let minPrice: number | null = null;
+  let maxPrice: number | null = null;
+
+  for (const bottle of bottles) {
+    if (bottle.deleted) continue;
+    const price = bottle.referencePrice?.estimatedPriceYen;
+    if (typeof price !== 'number' || !Number.isFinite(price) || price < 0) {
+      continue;
+    }
+    if (minPrice === null || price < minPrice) {
+      minPrice = price;
+    }
+    if (maxPrice === null || price > maxPrice) {
+      maxPrice = price;
+    }
+  }
+
+  if (minPrice === null || maxPrice === null) {
+    return null;
+  }
+
+  if (minPrice === maxPrice) {
+    return { kind: 'single', priceYen: minPrice };
+  }
+
+  return { kind: 'range', minPriceYen: minPrice, maxPriceYen: maxPrice };
+}

@@ -6,6 +6,7 @@ import {
   getEffectivePurchaseDate,
   groupBottlesForDisplay,
   normalizeSakeName,
+  summarizeGroupReferencePrice,
 } from '../src/domain/sortAndGroup';
 import { SAMPLE_BOTTLES } from '../src/data/sampleData';
 import { WineAttributes, SparklingWineAttributes } from '../src/types/sake';
@@ -245,6 +246,277 @@ describe('sortAndGroup ドメインロジックテスト', () => {
       expect(groups).toHaveLength(1);
       expect(groups[0]?.count).toBe(1);
       expect(groups[0]?.priorityStatus).toBe('unopened');
+    });
+  });
+
+  describe('summarizeGroupReferencePrice (一覧カード相場目安集計)', () => {
+    it('単一ボトルに価格が設定されている場合は single を返すこと', () => {
+      const bottle = createNewBottle({
+        name: '銘柄A',
+        category: '日本酒',
+        referencePrice: {
+          estimatedPriceYen: 4000,
+          fetchedDate: '2026-10-01',
+          estimationBasis: 'market',
+        },
+      });
+
+      expect(summarizeGroupReferencePrice([bottle])).toEqual({
+        kind: 'single',
+        priceYen: 4000,
+      });
+    });
+
+    it('複数ボトルがすべて同じ価格の場合は single を返すこと', () => {
+      const b1 = createNewBottle({
+        name: '銘柄A',
+        category: '日本酒',
+        referencePrice: { estimatedPriceYen: 4000, fetchedDate: '2026-10-01' },
+      });
+      const b2 = createNewBottle({
+        name: '銘柄A',
+        category: '日本酒',
+        referencePrice: { estimatedPriceYen: 4000, fetchedDate: '2026-10-15' },
+      });
+
+      expect(summarizeGroupReferencePrice([b1, b2])).toEqual({
+        kind: 'single',
+        priceYen: 4000,
+      });
+    });
+
+    it('複数ボトルで価格が異なる場合は入力順によらず最小〜最大の range を返すこと', () => {
+      const b1 = createNewBottle({
+        name: '銘柄A',
+        category: 'ウイスキー',
+        referencePrice: { estimatedPriceYen: 5000, fetchedDate: '2026-10-01' },
+      });
+      const b2 = createNewBottle({
+        name: '銘柄A',
+        category: 'ウイスキー',
+        referencePrice: { estimatedPriceYen: 3200, fetchedDate: '2026-10-02' },
+      });
+      const b3 = createNewBottle({
+        name: '銘柄A',
+        category: 'ウイスキー',
+        referencePrice: { estimatedPriceYen: 4000, fetchedDate: '2026-10-03' },
+      });
+
+      expect(summarizeGroupReferencePrice([b1, b2, b3])).toEqual({
+        kind: 'range',
+        minPriceYen: 3200,
+        maxPriceYen: 5000,
+      });
+    });
+
+    it('複数ボトルのうち一部のみ価格設定済みで同値の場合は single を返すこと', () => {
+      const withPrice = createNewBottle({
+        name: '銘柄A',
+        category: 'ワイン',
+        referencePrice: { estimatedPriceYen: 4000, fetchedDate: '2026-10-01' },
+      });
+      const withoutPrice = createNewBottle({
+        name: '銘柄A',
+        category: 'ワイン',
+        referencePrice: null,
+      });
+
+      expect(summarizeGroupReferencePrice([withPrice, withoutPrice])).toEqual({
+        kind: 'single',
+        priceYen: 4000,
+      });
+    });
+
+    it('複数ボトルのうち一部のみ価格設定済みで異値の場合は価格設定済みの範囲を返すこと', () => {
+      const b1 = createNewBottle({
+        name: '銘柄A',
+        category: 'ワイン',
+        referencePrice: { estimatedPriceYen: 4500, fetchedDate: '2026-10-01' },
+      });
+      const b2 = createNewBottle({
+        name: '銘柄A',
+        category: 'ワイン',
+        referencePrice: null,
+      });
+      const b3 = createNewBottle({
+        name: '銘柄A',
+        category: 'ワイン',
+        referencePrice: { estimatedPriceYen: 3800, fetchedDate: '2026-10-02' },
+      });
+      const b4 = createNewBottle({
+        name: '銘柄A',
+        category: 'ワイン',
+        referencePrice: { estimatedPriceYen: null, fetchedDate: '2026-10-03' },
+      });
+
+      expect(summarizeGroupReferencePrice([b1, b2, b3, b4])).toEqual({
+        kind: 'range',
+        minPriceYen: 3800,
+        maxPriceYen: 4500,
+      });
+    });
+
+    it('価格が付いたボトルが1本もない場合は null を返すこと', () => {
+      const noRef = createNewBottle({
+        name: '銘柄A',
+        category: '焼酎',
+        referencePrice: null,
+      });
+      const nullPrice = createNewBottle({
+        name: '銘柄A',
+        category: '焼酎',
+        referencePrice: { estimatedPriceYen: null, fetchedDate: '2026-10-01' },
+      });
+
+      expect(summarizeGroupReferencePrice([])).toBeNull();
+      expect(summarizeGroupReferencePrice([noRef])).toBeNull();
+      expect(summarizeGroupReferencePrice([noRef, nullPrice])).toBeNull();
+    });
+
+    it('購入価格のみ設定されている場合は参照せず null を返し、混在時も購入価格を混ぜないこと', () => {
+      const purchaseOnly = createNewBottle({
+        name: '銘柄A',
+        category: '日本酒',
+        purchaseInfo: { purchasePriceYen: 3850 },
+        referencePrice: null,
+      });
+      const both = createNewBottle({
+        name: '銘柄A',
+        category: '日本酒',
+        purchaseInfo: { purchasePriceYen: 3850 },
+        referencePrice: { estimatedPriceYen: 4000, fetchedDate: '2026-10-01' },
+      });
+
+      expect(summarizeGroupReferencePrice([purchaseOnly])).toBeNull();
+      expect(summarizeGroupReferencePrice([purchaseOnly, both])).toEqual({
+        kind: 'single',
+        priceYen: 4000,
+      });
+    });
+
+    it('0円・estimationBasis混在・deleted除外・非有限値/負数除外の境界条件を満たすこと', () => {
+      const zeroYen = createNewBottle({
+        name: '銘柄0',
+        category: 'ビール',
+        referencePrice: { estimatedPriceYen: 0, fetchedDate: '2026-10-01' },
+      });
+      expect(summarizeGroupReferencePrice([zeroYen])).toEqual({
+        kind: 'single',
+        priceYen: 0,
+      });
+
+      const marketBottle = createNewBottle({
+        name: '銘柄B',
+        category: '日本酒',
+        referencePrice: {
+          estimatedPriceYen: 3000,
+          fetchedDate: '2026-10-01',
+          estimationBasis: 'market',
+        },
+      });
+      const inferredBottle = createNewBottle({
+        name: '銘柄B',
+        category: '日本酒',
+        referencePrice: {
+          estimatedPriceYen: 3500,
+          fetchedDate: '2026-10-02',
+          estimationBasis: 'inferred',
+          note: '類似銘柄から推測',
+        },
+      });
+      const legacyBottle = createNewBottle({
+        name: '銘柄B',
+        category: '日本酒',
+        referencePrice: {
+          estimatedPriceYen: 3000,
+          fetchedDate: '2026-10-03',
+        },
+      });
+      expect(summarizeGroupReferencePrice([marketBottle, inferredBottle, legacyBottle])).toEqual({
+        kind: 'range',
+        minPriceYen: 3000,
+        maxPriceYen: 3500,
+      });
+
+      const deletedBottle = {
+        ...createNewBottle({
+          name: '銘柄B',
+          category: '日本酒',
+          referencePrice: { estimatedPriceYen: 99999, fetchedDate: '2026-10-04' },
+        }),
+        deleted: true,
+      };
+      const nanBottle = createNewBottle({
+        name: '銘柄B',
+        category: '日本酒',
+        referencePrice: { estimatedPriceYen: Number.NaN, fetchedDate: '2026-10-05' },
+      });
+      const infBottle = createNewBottle({
+        name: '銘柄B',
+        category: '日本酒',
+        referencePrice: { estimatedPriceYen: Number.POSITIVE_INFINITY, fetchedDate: '2026-10-06' },
+      });
+      const negativeBottle = createNewBottle({
+        name: '銘柄B',
+        category: '日本酒',
+        referencePrice: { estimatedPriceYen: -100, fetchedDate: '2026-10-07' },
+      });
+
+      expect(
+        summarizeGroupReferencePrice([
+          marketBottle,
+          deletedBottle,
+          nanBottle,
+          infBottle,
+          negativeBottle,
+        ])
+      ).toEqual({
+        kind: 'single',
+        priceYen: 3000,
+      });
+    });
+
+    it('groupBottlesForDisplayの結果および状態絞り込み後のグループと連動すること', () => {
+      const groups = groupBottlesForDisplay(SAMPLE_BOTTLES);
+      const hououGroup = groups.find((g) => g.name === '純米大吟醸 鳳凰')!;
+      expect(summarizeGroupReferencePrice(hououGroup.bottles)).toEqual({
+        kind: 'single',
+        priceYen: 4000,
+      });
+
+      const unpricedGroup = groups.find((g) => g.name === 'クラフト ジン 翠緑');
+      expect(unpricedGroup).toBeDefined();
+      expect(summarizeGroupReferencePrice(unpricedGroup!.bottles)).toBeNull();
+
+      // 絞り込み後は絞り込み後の個体群のみで集計されること
+      const bOpened = createNewBottle({
+        name: '銘柄C',
+        category: '日本酒',
+        status: 'opened',
+        openedDate: '2026-10-10',
+        referencePrice: { estimatedPriceYen: 3000, fetchedDate: '2026-10-01' },
+      });
+      const bUnopened = createNewBottle({
+        name: '銘柄C',
+        category: '日本酒',
+        status: 'unopened',
+        referencePrice: { estimatedPriceYen: 4200, fetchedDate: '2026-10-02' },
+      });
+
+      const allGroups = groupBottlesForDisplay([bOpened, bUnopened]);
+      expect(summarizeGroupReferencePrice(allGroups[0]!.bottles)).toEqual({
+        kind: 'range',
+        minPriceYen: 3000,
+        maxPriceYen: 4200,
+      });
+
+      const unopenedOnlyGroups = groupBottlesForDisplay(
+        [bOpened, bUnopened].filter((b) => b.status === 'unopened')
+      );
+      expect(summarizeGroupReferencePrice(unopenedOnlyGroups[0]!.bottles)).toEqual({
+        kind: 'single',
+        priceYen: 4200,
+      });
     });
   });
 });
