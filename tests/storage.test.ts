@@ -566,6 +566,98 @@ describe('storage (IndexedDB 永続化レイヤー) テスト', () => {
       expect(await getSyncDownloadCache()).toHaveLength(0);
       expect(await getMeta('pendingBackupRestoreAt')).toBe(restoredBottle?.updatedAt);
     });
+
+    it('deleted: true の写真を含むバックアップを取り込んでも保存されず、取り込み直後からボトルの photoIds / primaryPhotoId と件数が整合すること', async () => {
+      const bottleId = '00000000-0000-4000-8000-000000000891';
+      const bottleOnlyDeletedPhotoId = '00000000-0000-4000-8000-000000000892';
+      const activePhotoId = '11111111-0000-4000-8000-000000000891';
+      const deletedPhotoId = '11111111-0000-4000-8000-000000000892';
+      const deletedOnlyPhotoId = '11111111-0000-4000-8000-000000000893';
+
+      const backupWithDeletedPhoto: BackupData = {
+        schemaVersion: 1,
+        exportedAt: '2026-11-12T10:00:00.000Z',
+        bottles: [
+          createNewBottle(
+            {
+              name: '削除済み写真混在バックアップ酒',
+              category: '日本酒',
+              photoIds: [activePhotoId, deletedPhotoId],
+              primaryPhotoId: deletedPhotoId,
+            },
+            { id: bottleId, nowIso: '2026-11-12T10:00:00.000Z' }
+          ),
+          createNewBottle(
+            {
+              name: '削除済み写真のみのバックアップ酒',
+              category: 'ワイン',
+              photoIds: [deletedOnlyPhotoId],
+              primaryPhotoId: deletedOnlyPhotoId,
+            },
+            { id: bottleOnlyDeletedPhotoId, nowIso: '2026-11-12T10:00:00.000Z' }
+          ),
+        ],
+        photos: [
+          {
+            ...SAMPLE_PHOTOS[0]!,
+            id: activePhotoId,
+            bottleId,
+            driveFileId: null,
+            createdAt: '2026-11-12T10:00:00.000Z',
+            updatedAt: '2026-11-12T10:00:00.000Z',
+            deleted: false,
+          },
+          {
+            ...SAMPLE_PHOTOS[1]!,
+            id: deletedPhotoId,
+            bottleId,
+            driveFileId: null,
+            createdAt: '2026-11-12T10:00:00.000Z',
+            updatedAt: '2026-11-12T10:00:00.000Z',
+            deleted: true,
+          },
+          {
+            ...SAMPLE_PHOTOS[2]!,
+            id: deletedOnlyPhotoId,
+            bottleId: bottleOnlyDeletedPhotoId,
+            driveFileId: null,
+            createdAt: '2026-11-12T10:00:00.000Z',
+            updatedAt: '2026-11-12T10:00:00.000Z',
+            deleted: true,
+          },
+        ],
+      };
+
+      const importRes = await importBackupData(
+        backupWithDeletedPhoto,
+        '2026-11-13T10:00:00.000Z'
+      );
+      expect(importRes.success).toBe(true);
+      if (importRes.success) {
+        expect(importRes.count).toEqual({ bottles: 2, photos: 1 });
+      }
+
+      // deleted: true の写真は保存されず、countPhotos()・有効写真件数と一致すること
+      expect(await getPhoto(deletedPhotoId)).toBeUndefined();
+      expect(await getPhoto(deletedOnlyPhotoId)).toBeUndefined();
+      expect(await getPhoto(activePhotoId)).toBeDefined();
+      expect(await getAllPhotos(true)).toHaveLength(1);
+      expect(await countPhotos()).toBe(1);
+
+      // 取り込み直後から、ボトルの photoIds / primaryPhotoId が保存済み写真のみを指していること
+      const restoredBottle = await getBottle(bottleId);
+      expect(restoredBottle?.photoIds).toEqual([activePhotoId]);
+      expect(restoredBottle?.primaryPhotoId).toBe(activePhotoId);
+
+      const restoredNoPhotoBottle = await getBottle(bottleOnlyDeletedPhotoId);
+      expect(restoredNoPhotoBottle?.photoIds).toEqual([]);
+      expect(restoredNoPhotoBottle?.primaryPhotoId).toBeNull();
+
+      // 直後のバックアップ書き出し・自己検証とも整合すること
+      const exported = await exportBackupData('2026-11-13T11:00:00.000Z');
+      expect(exported.photos.map((p) => p.id)).toEqual([activePhotoId]);
+      expect(validateBackupData(exported).success).toBe(true);
+    });
   });
 
   describe('bulkOpenBottlesInDb (まとめて開封の原子的永続化)', () => {
