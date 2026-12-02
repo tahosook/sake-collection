@@ -5,7 +5,7 @@ import { StatusBadge, CategoryBadge } from './Badge';
 import { STATUS_LABELS } from '../domain/status';
 import { CATEGORY_ATTRIBUTE_LABELS, hasVintageYearCategory } from '../domain/categories';
 import { calculateOpenedDays, getTodayDateString } from '../domain/bottleUtils';
-import { resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
+import { resolveDisplayedPhotoId, resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
 import { useBottlePhotos } from '../storage/useBottlePhotos';
 import { DESCRIPTION_SECTION_DEFS, formatYen } from '../utils/format';
 import {
@@ -67,7 +67,7 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
   referencePriceNotice,
   onDismissReferencePriceNotice,
 }) => {
-  const [activePhotoIndex, setActivePhotoIndex] = useState<number>(0);
+  const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
   const [isChangingStatus, setIsChangingStatus] = useState<boolean>(false);
   const [selectedNewStatus, setSelectedNewStatus] = useState<BottleStatus | null>(null);
   const [statusDateInput, setStatusDateInput] = useState<string>(getTodayDateString());
@@ -75,7 +75,7 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
 
   // ボトルが切り替わった場合（別ボトル表示時）に内部状態をリセット
   useEffect(() => {
-    setActivePhotoIndex(0);
+    setSelectedPhotoId(null);
     setIsChangingStatus(false);
     setSelectedNewStatus(null);
     setStatusDateInput(getTodayDateString());
@@ -90,7 +90,15 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
   const primaryPhotoId = bottle
     ? resolveEffectivePrimaryPhotoId(bottle.photoIds, bottle.primaryPhotoId)
     : null;
-  const activePhoto = bottlePhotos[activePhotoIndex] ?? bottlePhotos[0];
+  const activePhotoId = resolveDisplayedPhotoId(
+    bottlePhotos.map((p) => p.id),
+    selectedPhotoId,
+    primaryPhotoId
+  );
+  const activePhoto =
+    (activePhotoId !== null
+      ? bottlePhotos.find((p) => p.id === activePhotoId)
+      : undefined) ?? bottlePhotos[0];
 
   // 開封日数の計算
   const openedDays = bottle ? calculateOpenedDays(bottle) : null;
@@ -234,9 +242,9 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
                   <button
                     key={p.id}
                     type="button"
-                    onClick={() => setActivePhotoIndex(idx)}
+                    onClick={() => setSelectedPhotoId(p.id)}
                     className={`relative w-16 h-16 min-h-touch min-w-touch rounded-xl overflow-hidden border-2 transition shrink-0 ${
-                      activePhotoIndex === idx
+                      activePhoto?.id === p.id
                         ? 'border-stone-900 shadow'
                         : 'border-transparent opacity-60 hover:opacity-100'
                     }`}
