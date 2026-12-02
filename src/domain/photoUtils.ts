@@ -1,4 +1,5 @@
-import { PhotoRecord } from '../types/sake';
+import { BottleRecord, PhotoRecord } from '../types/sake';
+import { groupBottlesForDisplay } from './sortAndGroup';
 import { generateUuid } from './uuid';
 import { computeSha256 } from './sha256';
 
@@ -141,6 +142,42 @@ export function resolveEffectivePrimaryPhotoId(
     return currentPrimaryId;
   }
   return photoIds[0] ?? null;
+}
+
+/**
+ * 一覧画面（「家にある酒」グループカード＋「飲んだ記録」／「手放した酒」履歴カード）で
+ * 必要な代表写真 ID 集合を重複なく算出する純粋関数
+ * - 論理削除ボトルは除外する
+ * - 在庫ボトルは groupBottlesForDisplay による各グループ代表写真 1 枚のみ収集する
+ * - 履歴ボトルは各ボトルの resolveEffectivePrimaryPhotoId を収集する
+ */
+export function collectListPrimaryPhotoIds(bottles: readonly BottleRecord[]): string[] {
+  const inventoryBottles: BottleRecord[] = [];
+  const historyBottles: BottleRecord[] = [];
+
+  for (const bottle of bottles) {
+    if (bottle.deleted) continue;
+    if (bottle.status === 'unopened' || bottle.status === 'opened') {
+      inventoryBottles.push(bottle);
+    } else if (bottle.status === 'finished' || bottle.status === 'disposed') {
+      historyBottles.push(bottle);
+    }
+  }
+
+  const collected = new Set<string>();
+  for (const group of groupBottlesForDisplay(inventoryBottles)) {
+    if (group.primaryPhotoId) {
+      collected.add(group.primaryPhotoId);
+    }
+  }
+  for (const bottle of historyBottles) {
+    const primaryId = resolveEffectivePrimaryPhotoId(bottle.photoIds, bottle.primaryPhotoId);
+    if (primaryId) {
+      collected.add(primaryId);
+    }
+  }
+
+  return Array.from(collected);
 }
 
 /**

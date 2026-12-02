@@ -4,11 +4,13 @@ import {
   calculateResizedDimensions,
   computeDataUrlHashAndSize,
   resolveEffectivePrimaryPhotoId,
+  collectListPrimaryPhotoIds,
   addPhotoToDraft,
   removePhotoFromDraft,
   replacePhotoInDraft,
   MAX_PHOTO_COUNT,
 } from '../src/domain/photoUtils';
+import { clonePhotosForBottle } from '../src/domain/bottleForm';
 import {
   closeDb,
   clearDatabase,
@@ -18,6 +20,7 @@ import {
   getBottle,
   getPhoto,
   getPhotosByBottleId,
+  getPhotosByIds,
   getAllBottles,
   getAllPhotos,
   exportBackupData,
@@ -456,6 +459,139 @@ describe('写真処理と保存トランザクション (PR #7)', () => {
       const backup = await exportBackupData();
       const backupVal = validateBackupData(backup);
       expect(backupVal.success).toBe(true);
+    });
+
+    it('collectListPrimaryPhotoIds: グループ代表1枚のみ抽出し、履歴・欠落フォールバック・削除除外を満たすこと', () => {
+      const b1Opened = createNewBottle(
+        {
+          name: '同一銘柄代表テスト',
+          category: '日本酒',
+          volumeMl: 720,
+          status: 'opened',
+          openedDate: '2026-11-01',
+          photoIds: ['p-g1-a', 'p-g1-b'],
+          primaryPhotoId: 'p-g1-b',
+        },
+        { id: '00000000-0000-4000-8000-000000003001', nowIso: '2026-11-01T00:00:00Z' }
+      );
+      const b2UnopenedSameGroup = createNewBottle(
+        {
+          name: '同一銘柄代表テスト',
+          category: '日本酒',
+          volumeMl: 720,
+          status: 'unopened',
+          photoIds: ['p-g2-a', 'p-g2-b'],
+          primaryPhotoId: 'p-g2-a',
+        },
+        { id: '00000000-0000-4000-8000-000000003002', nowIso: '2026-11-02T00:00:00Z' }
+      );
+      const bFinishedNoPrimary = createNewBottle(
+        {
+          name: '履歴フォールバック',
+          category: 'ワイン',
+          status: 'finished',
+          finishedDate: '2026-11-05',
+          photoIds: ['p-fin-1', 'p-fin-2'],
+          primaryPhotoId: null,
+        },
+        { id: '00000000-0000-4000-8000-000000003003', nowIso: '2026-11-05T00:00:00Z' }
+      );
+      const bDisposed = createNewBottle(
+        {
+          name: '手放した記録',
+          category: 'ジン',
+          status: 'disposed',
+          disposedDate: '2026-11-06',
+          photoIds: ['p-disp-1'],
+          primaryPhotoId: 'p-disp-1',
+        },
+        { id: '00000000-0000-4000-8000-000000003004', nowIso: '2026-11-06T00:00:00Z' }
+      );
+      const bDeleted: BottleRecord = {
+        ...createNewBottle(
+          {
+            name: '論理削除ボトル',
+            category: '日本酒',
+            status: 'unopened',
+            photoIds: ['p-del-1'],
+            primaryPhotoId: 'p-del-1',
+          },
+          { id: '00000000-0000-4000-8000-000000003005' }
+        ),
+        deleted: true,
+      };
+
+      const collected = collectListPrimaryPhotoIds([
+        b1Opened,
+        b2UnopenedSameGroup,
+        bFinishedNoPrimary,
+        bDisposed,
+        bDeleted,
+      ]);
+
+      expect(new Set(collected)).toEqual(new Set(['p-g1-b', 'p-fin-1', 'p-disp-1']));
+      expect(collected).not.toContain('p-g1-a');
+      expect(collected).not.toContain('p-g2-a');
+      expect(collected).not.toContain('p-fin-2');
+      expect(collected).not.toContain('p-del-1');
+    });
+
+    it('複数枚写真ボトルの編集・流用シナリオで getPhotosByIds 経由で2枚目以降も複製保存できバックアップ整合すること', async () => {
+      const sourceBottleId = crypto.randomUUID();
+      const srcPhoto1Id = crypto.randomUUID();
+      const srcPhoto2Id = crypto.randomUUID();
+
+      const sourceBottle = createNewBottle(
+        {
+          name: '複数枚流用元酒',
+          category: '日本酒',
+          volumeMl: 720,
+          photoIds: [srcPhoto1Id, srcPhoto2Id],
+          primaryPhotoId: srcPhoto2Id,
+        },
+        { id: sourceBottleId }
+      );
+      await saveBottleWithPhotos(sourceBottle, [
+        createDummyPhoto(srcPhoto1Id, sourceBottleId),
+        createDummyPhoto(srcPhoto2Id, sourceBottleId),
+      ]);
+
+      // 一覧キャッシュに代表写真1枚しかなくても、getPhotosByIds で全枚取得して複製保存できる
+      const fetchedSourcePhotos = await getPhotosByIds(sourceBottle.photoIds, false);
+      expect(fetchedSourcePhotos.map((p) => p.id)).toEqual([srcPhoto1Id, srcPhoto2Id]);
+
+      const { draft, photosToClone } = createReuseDraftFromBottle(sourceBottle, {
+        copyPhotos: true,
+      });
+      const newBottleId = crypto.randomUUID();
+      const clonedPhotos = clonePhotosForBottle(
+        fetchedSourcePhotos,
+        photosToClone,
+        newBottleId,
+        '2026-11-12T10:00:00.000Z'
+      );
+      expect(clonedPhotos).toHaveLength(2);
+
+      const newBottle = createNewBottle(
+        {
+          ...draft,
+          name: sourceBottle.name,
+          category: sourceBottle.category,
+          photoIds: clonedPhotos.map((p) => p.id),
+          primaryPhotoId: draft.primaryPhotoId,
+        },
+        { id: newBottleId, nowIso: '2026-11-12T10:00:00.000Z' }
+      );
+      await saveBottleWithPhotos(newBottle, clonedPhotos);
+
+      const savedNewPhotos = await getPhotosByBottleId(newBottleId, false);
+      expect(savedNewPhotos).toHaveLength(2);
+      expect(new Set(savedNewPhotos.map((p) => p.id))).not.toContain(srcPhoto1Id);
+      expect(new Set(savedNewPhotos.map((p) => p.id))).not.toContain(srcPhoto2Id);
+
+      const backup = await exportBackupData('2026-11-12T10:05:00.000Z');
+      expect(validateBackupData(backup).success).toBe(true);
+      expect(backup.photos).toHaveLength(4);
     });
   });
 });

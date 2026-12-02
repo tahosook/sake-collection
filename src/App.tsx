@@ -48,7 +48,8 @@ export const App: React.FC = () => {
   const {
     bottles,
     allBottles,
-    photos,
+    primaryPhotoMap,
+    photoCount,
     isLoading,
     error,
     refresh,
@@ -644,7 +645,7 @@ export const App: React.FC = () => {
 
                 <BottleGrid
                   groups={inventoryGroups}
-                  photos={photos}
+                  primaryPhotoMap={primaryPhotoMap}
                   onSelectGroup={handleSelectGroup}
                   selectionMode={isSelectionMode}
                   selectedBottleIds={effectiveSelectedBottleIds}
@@ -689,7 +690,7 @@ export const App: React.FC = () => {
                 {historySubTab === 'finished' ? (
                   <BottleHistoryList
                     bottles={filteredFinishedBottles}
-                    photos={photos}
+                    primaryPhotoMap={primaryPhotoMap}
                     onSelectBottle={(bottle) => setSelectedBottleIdForDetail(bottle.id)}
                     emptyMessage={
                       finishedBottles.length === 0
@@ -705,7 +706,7 @@ export const App: React.FC = () => {
                 ) : (
                   <BottleHistoryList
                     bottles={filteredDisposedBottles}
-                    photos={photos}
+                    primaryPhotoMap={primaryPhotoMap}
                     onSelectBottle={(bottle) => setSelectedBottleIdForDetail(bottle.id)}
                     emptyMessage="手放したお酒の記録はありません"
                     type="disposed"
@@ -719,7 +720,7 @@ export const App: React.FC = () => {
               <DataManagementView
                 bottles={bottles}
                 allBottles={allBottles}
-                photos={photos}
+                photoCount={photoCount}
                 onExportBackup={exportBackup}
                 onExportBackupBlob={exportBackupBlob}
                 onImportBackup={importBackup}
@@ -773,7 +774,7 @@ export const App: React.FC = () => {
         <BottleDetailModal
           key={selectedBottleForDetail.id}
           bottle={selectedBottleForDetail}
-          photos={photos}
+          primaryPhotoMap={primaryPhotoMap}
           onClose={() => {
             setSelectedBottleIdForDetail(null);
             setDetailExplanationNotice(null);
@@ -866,7 +867,7 @@ export const App: React.FC = () => {
           key={editingBottle ? `edit-${editingBottle.id}` : 'create'}
           initialBottle={editingBottle}
           allBottles={allBottles}
-          photos={photos}
+          primaryPhotoMap={primaryPhotoMap}
           isOpen={isFormModalOpen}
           onClose={() => {
             setIsFormModalOpen(false);

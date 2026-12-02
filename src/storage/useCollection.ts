@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { BottleRecord, PhotoRecord, BottleStatus, BackupData } from '../types/sake';
 import {
   getAllBottles,
-  getAllPhotos,
+  getPhotosByIds,
+  countPhotos,
   saveBottle,
   saveBottleWithPhotos,
   saveBottlesBatchWithPhotos,
@@ -19,19 +20,25 @@ import {
   clearDatabase,
   ImportBackupResult,
 } from './db';
-import {
-  transitionBottleStatus,
-} from '../domain/bottleUtils';
+import { collectListPrimaryPhotoIds } from '../domain/photoUtils';
+import { transitionBottleStatus } from '../domain/bottleUtils';
 import { BulkOpenResult } from '../domain/bulkOpen';
 import { CountAdjustmentRequest } from '../domain/bottleCountAdjustment';
+
+export interface RefreshCollectionOptions {
+  /** 一覧代表写真をキャッシュ無視で再取得するか（写真変更操作時は true、属性・状態変更のみ時は false） */
+  reloadPhotos?: boolean;
+}
 
 export interface UseCollectionReturn {
   /** 有効なボトル一覧（未削除） */
   bottles: BottleRecord[];
   /** 全ボトル（論理削除済みを含む） */
   allBottles: BottleRecord[];
-  /** 有効な写真一覧 */
-  photos: PhotoRecord[];
+  /** 一覧表示用の代表写真マップ（ID -> PhotoRecord） */
+  primaryPhotoMap: ReadonlyMap<string, PhotoRecord>;
+  /** 端末内に保存されている総写真枚数 */
+  photoCount: number;
   /** 初回読み込み中フラグ（再取得時は true に戻さず画面をアンマウントしない） */
   isLoading: boolean;
   /** バックグラウンド再取得中フラグ */
@@ -40,7 +47,7 @@ export interface UseCollectionReturn {
   error: string | null;
 
   /** データを再取得してローカル状態を更新 */
-  refresh: () => Promise<void>;
+  refresh: (options?: RefreshCollectionOptions) => Promise<void>;
 
   /** ボトルを更新して永続化 */
   updateBottle: (bottle: BottleRecord) => Promise<void>;
@@ -94,34 +101,84 @@ export interface UseCollectionReturn {
 
 /**
  * コレクションの状態管理・操作用カスタムフック
+ * 一覧用の代表写真のみを差分キャッシュで保持し、全写真の一括読み込みを行わない
  */
 export function useCollection(): UseCollectionReturn {
   const [allBottles, setAllBottles] = useState<BottleRecord[]>([]);
-  const [photos, setPhotos] = useState<PhotoRecord[]>([]);
+  const [primaryPhotoMap, setPrimaryPhotoMap] = useState<ReadonlyMap<string, PhotoRecord>>(
+    () => new Map()
+  );
+  const [photoCount, setPhotoCount] = useState<number>(0);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const hasLoadedOnceRef = useRef<boolean>(false);
   const refreshSeqRef = useRef<number>(0);
+  const photoCacheRef = useRef<Map<string, PhotoRecord>>(new Map());
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (options: RefreshCollectionOptions = {}) => {
     const seq = ++refreshSeqRef.current;
+    const reloadPhotos = options.reloadPhotos ?? true;
+
     if (!hasLoadedOnceRef.current) {
       setIsLoading(true);
     } else {
       setIsRefreshing(true);
     }
     setError(null);
+
     try {
-      const [loadedBottles, loadedPhotos] = await Promise.all([
+      const [loadedBottles, totalPhotos] = await Promise.all([
         getAllBottles(true), // 全件取得
-        getAllPhotos(false),
+        countPhotos(),
       ]);
       if (seq !== refreshSeqRef.current) {
         return;
       }
+
+      const activeBottles = loadedBottles.filter((b) => !b.deleted);
+      const requiredIds = collectListPrimaryPhotoIds(activeBottles);
+      const cache = photoCacheRef.current;
+
+      let nextMap: Map<string, PhotoRecord>;
+      if (reloadPhotos) {
+        const loadedPhotos =
+          requiredIds.length > 0 ? await getPhotosByIds(requiredIds, false) : [];
+        if (seq !== refreshSeqRef.current) {
+          return;
+        }
+        nextMap = new Map(loadedPhotos.map((p) => [p.id, p]));
+      } else {
+        const requiredSet = new Set(requiredIds);
+        nextMap = new Map<string, PhotoRecord>();
+        const missingIds: string[] = [];
+
+        for (const id of requiredIds) {
+          const cached = cache.get(id);
+          if (cached) {
+            nextMap.set(id, cached);
+          } else {
+            missingIds.push(id);
+          }
+        }
+
+        if (missingIds.length > 0) {
+          const fetchedMissing = await getPhotosByIds(missingIds, false);
+          if (seq !== refreshSeqRef.current) {
+            return;
+          }
+          for (const photo of fetchedMissing) {
+            if (requiredSet.has(photo.id)) {
+              nextMap.set(photo.id, photo);
+            }
+          }
+        }
+      }
+
+      photoCacheRef.current = nextMap;
       setAllBottles(loadedBottles);
-      setPhotos(loadedPhotos);
+      setPrimaryPhotoMap(nextMap);
+      setPhotoCount(totalPhotos);
       hasLoadedOnceRef.current = true;
     } catch (err) {
       if (seq !== refreshSeqRef.current) {
@@ -137,7 +194,7 @@ export function useCollection(): UseCollectionReturn {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    void refresh({ reloadPhotos: true });
   }, [refresh]);
 
   const updateBottle = useCallback(
@@ -147,7 +204,7 @@ export function useCollection(): UseCollectionReturn {
         updatedAt: new Date().toISOString(),
       };
       await saveBottle(updated);
-      await refresh();
+      await refresh({ reloadPhotos: false });
     },
     [refresh]
   );
@@ -159,7 +216,7 @@ export function useCollection(): UseCollectionReturn {
         updatedAt: new Date().toISOString(),
       };
       await saveBottleWithPhotos(updated, newPhotos);
-      await refresh();
+      await refresh({ reloadPhotos: true });
     },
     [refresh]
   );
@@ -171,7 +228,7 @@ export function useCollection(): UseCollectionReturn {
       photosToClone: PhotoCloneInstruction[] = []
     ): Promise<void> => {
       await saveBottlesBatchWithPhotos(bottlesToSave, newPhotos, photosToClone);
-      await refresh();
+      await refresh({ reloadPhotos: true });
     },
     [refresh]
   );
@@ -190,7 +247,7 @@ export function useCollection(): UseCollectionReturn {
         dateOverride,
       });
       await saveBottle(updated);
-      await refresh();
+      await refresh({ reloadPhotos: false });
       return updated;
     },
     [allBottles, refresh]
@@ -200,7 +257,7 @@ export function useCollection(): UseCollectionReturn {
     async (bottleIds: string[], openedDate?: string | null): Promise<BulkOpenResult> => {
       const result = await bulkOpenBottlesInDb(bottleIds, { openedDate });
       if (result.updatedBottles.length > 0) {
-        await refresh();
+        await refresh({ reloadPhotos: false });
       }
       return result;
     },
@@ -215,7 +272,7 @@ export function useCollection(): UseCollectionReturn {
         result.plan.updatedBottles.length > 0 ||
         result.plan.deletedBottles.length > 0
       ) {
-        await refresh();
+        await refresh({ reloadPhotos: true });
       }
       return result;
     },
@@ -225,7 +282,7 @@ export function useCollection(): UseCollectionReturn {
   const deleteBottle = useCallback(
     async (bottleId: string): Promise<void> => {
       await dbDeleteBottle(bottleId);
-      await refresh();
+      await refresh({ reloadPhotos: false });
     },
     [refresh]
   );
@@ -242,7 +299,7 @@ export function useCollection(): UseCollectionReturn {
     async (raw: unknown): Promise<ImportBackupResult> => {
       const res = await importBackupData(raw);
       if (res.success) {
-        await refresh();
+        await refresh({ reloadPhotos: true });
       }
       return res;
     },
@@ -251,13 +308,13 @@ export function useCollection(): UseCollectionReturn {
 
   const resetWithSampleData = useCallback(async () => {
     const res = await loadSampleData();
-    await refresh();
+    await refresh({ reloadPhotos: true });
     return res;
   }, [refresh]);
 
   const clearAll = useCallback(async () => {
     await clearDatabase();
-    await refresh();
+    await refresh({ reloadPhotos: true });
   }, [refresh]);
 
   const bottles = useMemo(
@@ -268,7 +325,8 @@ export function useCollection(): UseCollectionReturn {
   return {
     bottles,
     allBottles,
-    photos,
+    primaryPhotoMap,
+    photoCount,
     isLoading,
     isRefreshing,
     error,

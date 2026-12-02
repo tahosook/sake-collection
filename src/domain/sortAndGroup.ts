@@ -1,5 +1,6 @@
 import { BottleRecord, SakeCategory, BottleStatus } from '../types/sake';
 import { CATEGORY_ORDER, hasVintageYearCategory } from './categories';
+import { resolveEffectivePrimaryPhotoId } from './photoUtils';
 
 /**
  * 表示用のグループ化されたボトル群
@@ -196,18 +197,15 @@ export function groupBottlesForDisplay(bottles: BottleRecord[]): BottleGroup[] {
     }
 
     // 代表写真ID (先頭ボトルの代表写真、なければグループ内で写真を持つ最初の写真)
-    let primaryPhotoId: string | null = primaryBottle.primaryPhotoId;
-    if (!primaryPhotoId && primaryBottle.photoIds.length > 0) {
-      primaryPhotoId = primaryBottle.photoIds[0] ?? null;
-    }
+    let primaryPhotoId = resolveEffectivePrimaryPhotoId(
+      primaryBottle.photoIds,
+      primaryBottle.primaryPhotoId
+    );
     if (!primaryPhotoId) {
       for (const b of groupBottles) {
-        if (b.primaryPhotoId) {
-          primaryPhotoId = b.primaryPhotoId;
-          break;
-        }
-        if (b.photoIds.length > 0 && b.photoIds[0]) {
-          primaryPhotoId = b.photoIds[0];
+        const candidate = resolveEffectivePrimaryPhotoId(b.photoIds, b.primaryPhotoId);
+        if (candidate) {
+          primaryPhotoId = candidate;
           break;
         }
       }

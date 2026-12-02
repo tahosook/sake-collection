@@ -219,13 +219,15 @@ sake-collection/
 ├── scripts/verify-data.ts             # verify:data 検証スクリプト
 ├── src/
 │   ├── types/sake.ts                  # 全データモデル・同期型定義
-│   ├── domain/                        # 純粋ドメインロジック (17 モジュール)
-│   ├── storage/                       # IndexedDB (db.ts), useCollection.ts
+│   ├── utils/                         # 汎用ブラウザ・表示整形 (clipboard.ts, format.ts)
+│   ├── hooks/                         # 画面状態フック (useBulkOpenSelection.ts)
+│   ├── domain/                        # 純粋ドメインロジック (19 モジュール)
+│   ├── storage/                       # IndexedDB 分割層 (dbConnection / photoStore / bottleStore / syncStorage / backupStorage + db.ts 互換バレル), useCollection.ts, useBottlePhotos.ts
 │   ├── services/syncService.ts        # 4 フェーズ同期オーケストレーター
 │   ├── data/sampleData.ts             # 受入確認用サンプルデータ (17 本・写真 4 枚)
-│   ├── components/                    # UI コンポーネント (22 ファイル)
+│   ├── components/                    # UI コンポーネント (27 ファイル + bottle-form/ 4 セクション)
 │   ├── App.tsx / main.tsx / index.css
-└── tests/                             # Vitest 恒常テスト (21 ファイル) + GAS vm ハーネス
+└── tests/                             # Vitest 恒常テスト (26 ファイル) + GAS vm ハーネス
 ```
 
 ### 標準検証コマンド（`npm run verify`）
