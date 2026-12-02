@@ -7,7 +7,9 @@ import {
   SyncProgress,
 } from '../services/syncService';
 import { getSyncConfig, saveSyncConfig, getLastSyncAt } from '../storage/db';
-import { CloudIcon, ArrowPathIcon, CheckIcon, SettingsIcon, ChevronDownIcon } from './Icons';
+import { formatDateTime } from '../utils/format';
+import { DismissibleBanner } from './DismissibleBanner';
+import { CloudIcon, ArrowPathIcon, SettingsIcon, ChevronDownIcon } from './Icons';
 
 export interface SyncSectionProps {
   onSyncComplete?: () => Promise<void> | void;
@@ -78,13 +80,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
   // 日時フォーマット (YYYY-MM-DD HH:mm)
   const formatSyncTime = (isoString: string | null): string => {
     if (!isoString) return '未同期';
-    try {
-      const d = new Date(isoString);
-      const pad = (n: number) => String(n).padStart(2, '0');
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    } catch {
-      return isoString;
-    }
+    return formatDateTime(isoString);
   };
 
   // 1. 今すぐ同期
@@ -254,31 +250,15 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
     <div className={`space-y-4 ${className}`}>
       {/* 通知バナー */}
       {bannerMessage && (
-        <div
-          className={`p-4 rounded-2xl border text-sm whitespace-pre-line leading-relaxed flex items-start gap-3 shadow-sm ${
-            bannerMessage.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : bannerMessage.type === 'error'
-              ? 'bg-rose-50 border-rose-200 text-rose-900'
-              : 'bg-stone-50 border-stone-200 text-stone-900'
-          }`}
+        <DismissibleBanner
+          message={bannerMessage.text}
+          tone={bannerMessage.type}
+          size="default"
           role="alert"
-        >
-          {bannerMessage.type === 'success' && (
-            <span className="text-emerald-600 mt-0.5 shrink-0">
-              <CheckIcon className="w-5 h-5" />
-            </span>
-          )}
-          <div className="flex-1 font-medium">{bannerMessage.text}</div>
-          <button
-            type="button"
-            onClick={() => setBannerMessage(null)}
-            className="text-stone-400 hover:text-stone-700 min-h-touch min-w-touch flex items-center justify-center p-1 -mr-2 -mt-2"
-            aria-label="バナーを閉じる"
-          >
-            ×
-          </button>
-        </div>
+          className="shadow-sm"
+          onDismiss={() => setBannerMessage(null)}
+          dismissAriaLabel="バナーを閉じる"
+        />
       )}
 
       {/* 常時表示: クラウド同期カード */}

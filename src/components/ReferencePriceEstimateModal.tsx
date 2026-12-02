@@ -14,8 +14,11 @@ import {
 } from '../domain/referencePriceEstimate';
 import { CATEGORY_ATTRIBUTE_LABELS } from '../domain/categories';
 import { getTodayDateString } from '../domain/bottleUtils';
-import { CategoryBadge, ReferencePriceBasisBadge } from './Badge';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { CategoryBadge } from './Badge';
 import { CloseIcon, CopyIcon, CheckIcon, SparklesIcon } from './Icons';
+import { ModalShell } from './ModalShell';
+import { ReferencePriceDisplay } from './ReferencePriceDisplay';
 
 export interface ReferencePriceEstimateModalProps {
   isOpen: boolean;
@@ -30,32 +33,6 @@ const STEP_LABELS: Array<{ key: ReferencePriceEstimateStep; label: string }> = [
   { key: 'paste_json', label: '2. 結果を貼り付け' },
   { key: 'compare', label: '3. 比較して確定' },
 ];
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // フォールバックへ進む
-  }
-
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.focus();
-    ta.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    return ok;
-  } catch {
-    return false;
-  }
-}
 
 export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalProps> = ({
   isOpen,
@@ -88,8 +65,6 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
     setIsSubmitting(false);
     setSaveError(null);
   }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const { step, generatedPrompt, jsonText, parseFailure, proposal } = flowState;
   const currentStepIndex = STEP_LABELS.findIndex((s) => s.key === step);
@@ -160,23 +135,17 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
   };
 
   const currentRef = target.currentReferencePrice;
-  const currentHasPrice =
-    currentRef !== null && currentRef.estimatedPriceYen !== null;
-  const currentIsInferred =
-    currentHasPrice && currentRef.estimationBasis === 'inferred';
-
   const proposedRef = proposal?.referencePrice ?? null;
-  const proposedIsInferred =
-    proposedRef !== null && proposedRef.estimationBasis === 'inferred';
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 overflow-hidden sm:overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-label="相場目安を再推定"
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="相場目安を再推定"
+      zLayer="nested"
+      closeDisabled={isSubmitting}
+      panelClassName="bg-white w-full max-w-lg md:max-w-2xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[90vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden"
     >
-      <div className="bg-white w-full max-w-lg md:max-w-2xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[90vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden animate-in fade-in duration-200">
         {/* ヘッダー */}
         <div className="sticky top-0 z-20 bg-stone-50 border-b border-stone-200 px-4 py-3 shrink-0 space-y-2.5">
           <div className="flex items-start justify-between gap-3">
@@ -434,45 +403,11 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
                   <div className="text-xs font-bold text-stone-500 uppercase tracking-wider">
                     現在の相場目安
                   </div>
-                  {currentRef ? (
-                    <div className="space-y-1.5 text-xs text-stone-700">
-                      <div>
-                        <span className="text-stone-500 block">
-                          {currentIsInferred ? '推測相場:' : '推定相場:'}
-                        </span>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                          <span className="text-sm font-bold text-stone-900">
-                            {currentRef.estimatedPriceYen !== null
-                              ? `¥${currentRef.estimatedPriceYen.toLocaleString()}`
-                              : '未取得'}
-                          </span>
-                          {currentHasPrice && (
-                            <ReferencePriceBasisBadge basis={currentRef.estimationBasis} />
-                          )}
-                        </div>
-                      </div>
-                      <div>
-                        <span className="text-stone-500 block">取得日:</span>
-                        <span className="font-medium">
-                          {currentRef.fetchedDate ?? '未記録'}
-                        </span>
-                      </div>
-                      {currentIsInferred ? (
-                        <div className="text-xs text-stone-800 bg-white border border-stone-200 rounded-lg px-2.5 py-1.5 leading-relaxed">
-                          <span className="font-semibold">推測根拠: </span>
-                          <span>{currentRef.note || '未記載'}</span>
-                        </div>
-                      ) : (
-                        currentRef.note && (
-                          <div className="text-[11px] text-stone-500 italic">
-                            補足: {currentRef.note}
-                          </div>
-                        )
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-stone-400 py-1 italic">未取得</p>
-                  )}
+                  <ReferencePriceDisplay
+                    referencePrice={currentRef}
+                    tone="stone"
+                    emptyText="未取得"
+                  />
                 </div>
 
                 {/* 新しい相場目安 */}
@@ -480,37 +415,10 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
                   <div className="text-xs font-bold text-amber-900 uppercase tracking-wider">
                     新しい相場目安
                   </div>
-                  <div className="space-y-1.5 text-xs text-amber-950">
-                    <div>
-                      <span className="text-amber-800 block">
-                        {proposedIsInferred ? '推測相場:' : '推定相場:'}
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                        <span className="text-base font-bold text-amber-950">
-                          ¥{proposedRef.estimatedPriceYen?.toLocaleString() ?? '未取得'}
-                        </span>
-                        <ReferencePriceBasisBadge basis={proposedRef.estimationBasis} />
-                      </div>
-                    </div>
-                    <div>
-                      <span className="text-amber-800 block">取得日:</span>
-                      <span className="font-medium">
-                        {proposedRef.fetchedDate ?? '未記録'}
-                      </span>
-                    </div>
-                    {proposedIsInferred ? (
-                      <div className="text-xs text-amber-950 bg-orange-50/90 border border-orange-200 rounded-lg px-2.5 py-1.5 leading-relaxed">
-                        <span className="font-semibold text-orange-900">推測根拠: </span>
-                        <span>{proposedRef.note || '未記載'}</span>
-                      </div>
-                    ) : (
-                      proposedRef.note && (
-                        <div className="text-[11px] text-amber-800 italic">
-                          補足: {proposedRef.note}
-                        </div>
-                      )
-                    )}
-                  </div>
+                  <ReferencePriceDisplay
+                    referencePrice={proposedRef}
+                    tone="amber"
+                  />
                 </div>
               </div>
 
@@ -616,7 +524,6 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
             </>
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

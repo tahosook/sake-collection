@@ -41,7 +41,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="銘柄名、蔵元、産地、品種などで検索..."
-            className="w-full min-h-touch pl-10 pr-10 py-2 bg-stone-100 hover:bg-stone-150 focus:bg-white border border-transparent focus:border-stone-400 rounded-xl text-sm text-stone-900 placeholder-stone-500 transition outline-none"
+            className="w-full min-h-touch pl-10 pr-10 py-2 bg-stone-100 hover:bg-stone-200/70 focus:bg-white border border-transparent focus:border-stone-400 rounded-xl text-sm text-stone-900 placeholder-stone-500 transition outline-none"
           />
           {searchQuery && (
             <button

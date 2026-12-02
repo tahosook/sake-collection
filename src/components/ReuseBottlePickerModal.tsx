@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { BottleRecord, PhotoRecord, SakeCategory, SAKE_CATEGORIES } from '../types/sake';
 import { CategoryBadge, StatusBadge } from './Badge';
 import { CloseIcon, SearchIcon, BottlePlaceholderIcon, ArrowPathIcon } from './Icons';
+import { ModalShell } from './ModalShell';
 
 export interface ReuseBottlePickerModalProps {
   isOpen: boolean;
@@ -46,16 +47,14 @@ export const ReuseBottlePickerModal: React.FC<ReuseBottlePickerModalProps> = ({
     });
   }, [activeBottles, searchQuery, selectedCategory]);
 
-  if (!isOpen) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 overflow-hidden sm:overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-label="流用元の銘柄を選択"
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="流用元の銘柄を選択"
+      zLayer="nested"
+      panelClassName="bg-white w-full max-w-lg md:max-w-2xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[90vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden"
     >
-      <div className="bg-white w-full max-w-lg md:max-w-2xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[90vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden animate-in fade-in duration-200">
         {/* ヘッダー */}
         <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-200 px-4 py-3 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
@@ -116,7 +115,7 @@ export const ReuseBottlePickerModal: React.FC<ReuseBottlePickerModalProps> = ({
           </div>
 
           {/* 種類ピルボタン */}
-          <div className="flex gap-1.5 overflow-x-auto md:overflow-visible md:flex-wrap pb-1 scrollbar-none">
+          <div className="flex gap-1.5 overflow-x-auto md:overflow-visible md:flex-wrap pb-1 no-scrollbar">
             <button
               type="button"
               onClick={() => setSelectedCategory('all')}
@@ -224,7 +223,6 @@ export const ReuseBottlePickerModal: React.FC<ReuseBottlePickerModalProps> = ({
             キャンセル
           </button>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

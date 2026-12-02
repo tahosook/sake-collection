@@ -8,7 +8,6 @@ import {
   ExplanationCorrectionProposal,
   ExplanationCorrectionStep,
   ExplanationCorrectionFlowState,
-  DescriptionFieldKey,
   validateCorrectionUrls,
   buildExplanationCorrectionPrompt,
   diffSakeDescriptions,
@@ -19,6 +18,8 @@ import {
   transitionCorrectionOnValidateJson,
   transitionCorrectionOnBackToPasteJson,
 } from '../domain/explanationCorrection';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { DESCRIPTION_SECTION_DEFS } from '../utils/format';
 import { CategoryBadge } from './Badge';
 import {
   CloseIcon,
@@ -28,6 +29,7 @@ import {
   PlusIcon,
   TrashIcon,
 } from './Icons';
+import { ModalShell } from './ModalShell';
 
 export interface ExplanationCorrectionModalProps {
   isOpen: boolean;
@@ -43,44 +45,11 @@ const STEP_LABELS: Array<{ key: ExplanationCorrectionStep; label: string }> = [
   { key: 'compare', label: '3. 比較して確定' },
 ];
 
-const DESCRIPTION_SECTIONS: Array<{ key: DescriptionFieldKey; title: string }> = [
-  { key: 'summary', title: '① ひとことで' },
-  { key: 'tasteProfile', title: '② 味わい' },
-  { key: 'background', title: '③ 背景・歴史' },
-  { key: 'servingSuggestion', title: '④ おすすめの飲み方' },
-];
-
 function canonicalizeUrlForMatch(rawUrl: string): string {
   try {
     return new URL(rawUrl.trim()).href;
   } catch {
     return rawUrl.trim();
-  }
-}
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // フォールバックへ進む
-  }
-
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.focus();
-    ta.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    return ok;
-  } catch {
-    return false;
   }
 }
 
@@ -119,8 +88,6 @@ export const ExplanationCorrectionModal: React.FC<ExplanationCorrectionModalProp
     setIsSubmitting(false);
     setSaveError(null);
   }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const allRawUrls = [primaryUrl, ...extraUrls];
   const canAddExtraUrl = 1 + extraUrls.length < MAX_CORRECTION_SOURCE_URLS;
@@ -242,13 +209,14 @@ export const ExplanationCorrectionModal: React.FC<ExplanationCorrectionModalProp
   const currentStepIndex = STEP_LABELS.findIndex((s) => s.key === step);
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 overflow-hidden sm:overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-label="お酒の説明を修正"
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="お酒の説明を修正"
+      zLayer="nested"
+      closeDisabled={isSubmitting}
+      panelClassName="bg-white w-full max-w-lg md:max-w-3xl lg:max-w-4xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[92vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden"
     >
-      <div className="bg-white w-full max-w-lg md:max-w-3xl lg:max-w-4xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[92vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden animate-in fade-in duration-200">
         {/* ヘッダー */}
         <div className="sticky top-0 z-20 bg-stone-50 border-b border-stone-200 px-4 py-3 shrink-0 space-y-2.5">
           <div className="flex items-start justify-between gap-3">
@@ -590,7 +558,7 @@ export const ExplanationCorrectionModal: React.FC<ExplanationCorrectionModalProp
 
               {/* 4部構成の比較行（モバイルは項目別縦並び、md以上は左右並列） */}
               <div className="space-y-3">
-                {DESCRIPTION_SECTIONS.map(({ key, title }) => {
+                {DESCRIPTION_SECTION_DEFS.map(({ key, title }) => {
                   const currentText = target.description?.[key]?.trim() ?? '';
                   const proposedText = proposal.description[key].trim();
                   const isChanged = diff.changedFields.includes(key);
@@ -834,7 +802,6 @@ export const ExplanationCorrectionModal: React.FC<ExplanationCorrectionModalProp
             </>
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

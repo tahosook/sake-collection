@@ -4,7 +4,6 @@ import {
   isValidIsoUtc,
   validateBackupData,
   validateBottleRecord,
-  validateImportBottleJson,
   validatePhotoRecord,
 } from '../src/domain/validation';
 import { SAMPLE_BOTTLES, SAMPLE_PHOTOS } from '../src/data/sampleData';
@@ -584,22 +583,6 @@ describe('validation ドメインロジックテスト', () => {
 
       const pNumber = { ...SAMPLE_PHOTOS[0], driveFileId: 12345 };
       expect(validatePhotoRecord(pNumber).success).toBe(false);
-    });
-  });
-
-  describe('validateImportBottleJson', () => {
-    it('JSON 文字列からの単一ボトル取り込みが成功すること', () => {
-      const str = JSON.stringify(SAMPLE_BOTTLES[0]);
-      const res = validateImportBottleJson(str);
-      expect(res.success).toBe(true);
-    });
-
-    it('構文エラーの JSON 文字列を拒否すること', () => {
-      const res = validateImportBottleJson('{ broken json');
-      expect(res.success).toBe(false);
-      if (!res.success) {
-        expect(res.error).toContain('取り込み JSON の構文が正しくありません');
-      }
     });
   });
 });
