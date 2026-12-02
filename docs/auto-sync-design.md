@@ -1,9 +1,12 @@
 # sake-collection 自動同期 設計書
 
 作成日: 2026-12-02  
-ステータス: 設計確定待ち（未実装）  
+ステータス: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）  
 開発ゲート区分: **重**（`AGENTS.md` §4：同期に関わる新機能。要件確認→設計確定→PR 実装→`npm run verify` exit 0→2 者レビュー→マージ）  
 参照正本: [AGENTS.md](../AGENTS.md) ／ [全体設計書](architecture.md) ／ [要件定義書](requirements.md) ／ [ステップ3・4設計書](step3-4-design.md) ／ [公開・運用手順](step4-operations.md)
+
+> [!NOTE]
+> 本設計は PR #66（`9673c23`）・PR #67（`afbd899`）で実装・マージ済みです。以下は導入時の履歴記録であり、現行仕様の正本は [docs/architecture.md](architecture.md) を参照してください。
 
 ---
 
@@ -11,7 +14,7 @@
 
 ### 1.1 目的
 
-現在の `sake-collection` は手動同期（「今すぐ同期」ボタンおよび空端末復元バナー）のみを提供しており、ユーザーが変更のたびに同期操作を覚えている必要がある。  
+本機能導入前の `sake-collection` は手動同期（「今すぐ同期」ボタンおよび空端末復元バナー）のみを提供しており、ユーザーが変更のたびに同期操作を覚えている必要があった。  
 ローカルファーストの原則と既存の同期基盤を維持したまま、ユーザーが意識せずに端末間で最新状態が保たれる**低頻度の自動同期**を導入する。
 
 ### 1.2 決定済みの同期頻度とトリガー（確定・再検討しないこと）
@@ -92,10 +95,10 @@ IndexedDB の既存 `meta` ストア（`DB_VERSION = 1` のまま）に、端末
 | `applyBottleCountAdjustmentInDb`（`bottleStore.ts`） | 追加・更新・削除ボトルのいずれかが 1 件以上のときのみ `true` |
 | `deleteBottle`（`bottleStore.ts`） | 対象ボトルが存在し論理削除したときのみ `true` |
 | `saveBottleWithPhotos`（`bottleStore.ts`） | 常に `true` |
-| `saveBottlesBatchWithPhotos`（`bottleStore.ts`） | ボトル・新規写真・クローン写真のいずれかが 1 件以上のとき `true` |
+| `saveBottlesBatchWithPhotos`（`bottleStore.ts`） | ボトル・新規写真・クローン写真のいずれかが 1 件以上のとき `true`（実装では参照済み実保存写真枚数 `savedNewPhotoCount > 0` を含め判定） |
 | `savePhoto` / `savePhotos`（`photoStore.ts`） | 1 件以上保存したとき `true`（将来の呼び出し漏れ防止） |
 | `importBackupData`（`backupStorage.ts`） | 復元データにサンプルデータが含まれない場合 `true`（含む場合は `false`） |
-| `loadSampleData`（`backupStorage.ts`） | `false` に明示設定（サンプルデータは同期禁止対象） |
+| `loadSampleData`（`backupStorage.ts`） | `false` に明示設定（実装では `pendingBackupRestoreAt` も併せて削除。サンプルデータは同期禁止対象） |
 | `clearDatabase`（`backupStorage.ts`） | `meta` ストア全クリアにより未設定（`false` 扱い） |
 
 #### `syncDirty` をクリアする箇所（同期中ローカル編集の保護を含む）
@@ -149,7 +152,7 @@ export async function hasUnsyncedLocalChanges(): Promise<boolean>
 
 - `syncService.ts` に以下を最小追加する：
   - `isSyncInProgress(): boolean`（現在の `isSyncInFlight` を返す）
-  - `subscribeSyncState(listener: (state: SyncRuntimeState) => void): () => void`（`executeFullSync` の開始・終了時に `{ inFlight: boolean }` を通知）
+  - `subscribeSyncState(listener: (state: SyncRuntimeState) => void): () => void`（`executeFullSync` の開始・終了時に `{ inFlight: boolean, lastOutcome?: 'succeeded' | 'failed' }` を通知）
 
 | 競合パターン | 挙動 | 安全性 |
 | :--- | :--- | :--- |

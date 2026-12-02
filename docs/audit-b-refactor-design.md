@@ -1,11 +1,14 @@
 # 全体監査 優先度 B パッケージ（B-1〜B-4）リファクタリング設計書
 
 - **作成日**: 2026-12-02（統合改訂版）
-- **ステータス**: 設計案（実装前）
+- **ステータス**: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）
 - **対象ベースライン**: `main`（`2a37823`、A-1〜A-4 および PR #56 反映済み）
   - 標準検証ベースライン: `npm run verify` exit 0（6 ステップ: `verify:data` → `verify:types` → `verify:lint` → `verify:test` → `verify:build` → `verify:dist`）
 - **参照元監査レポート**: [docs/codebase-audit-2026-11-29.md](codebase-audit-2026-11-29.md)（第 4 部・優先度 B）
 - **現行仕様の正本**: [docs/architecture.md](architecture.md) / [AGENTS.md](../AGENTS.md)
+
+> [!NOTE]
+> 本設計の全 6 PR（PR #57〜#62）は実装・マージ済みです。各節のチェックリストは導入設計当時の計画記録であり、現行仕様の正本は [docs/architecture.md](architecture.md) を参照してください。
 
 ---
 
@@ -375,7 +378,7 @@ src/
    - `syncStorage.ts`: 同期コミット・クロックスキュー補正・`pendingDeletedPhotos`・同期設定・DL キャッシュ。
    - `backupStorage.ts`: バックアップ書出/省メモリ Blob 書出・復元・サンプル投入・全クリア。
    - `db.ts`: 既存呼び出し元・全 5 テストファイルの互換を保つ re-export バレル（約 60 行）。
-   - **依存方向を一方向（非循環）に固定**: `dbConnection.ts` ← `photoStore.ts` ← `{ bottleStore.ts, syncStorage.ts, backupStorage.ts }` ← `db.ts`。
+   - **依存方向を一方向（非循環）に固定**: `dbConnection.ts` ← `photoStore.ts` ← `{ bottleStore.ts, syncStorage.ts, backupStorage.ts }` ← `db.ts`（注：後続の PR #66 自動同期導入に伴い、`photoStore.ts` が `syncStorage.ts` の `markSyncDirtyInTx` のみを参照する一方向・非循環構造へ更新）。
 2. **内部重複の解消（アルゴリズム・トランザクション意味論は一切変更しない）**:
    - `pendingDeletedPhotos` 追記ロジック（`purgeBottlePhotosInTx` / `saveBottleWithPhotos`）を `appendPendingDeletedPhotosInTx` に一本化。
    - クローン用 `PhotoRecord` 生成（`applyBottleCountAdjustmentInDb` / `saveBottlesBatchWithPhotos`）を `buildClonedPhotoRecord` に一本化。

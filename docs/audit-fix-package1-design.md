@@ -1,7 +1,7 @@
 # 全体監査（2026-12-02）修正パッケージ 1 設計書（同期・UI の Must 修正＋関連 Should 3 件）
 
 - **作成日**: 2026-12-02
-- **ステータス**: 設計案（実装前）
+- **ステータス**: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）
 - **対象ベースライン**: `main`（`afbd899`、PR #67 マージ時点）
 - **参照元監査レポート**: [docs/codebase-audit-2026-12-02.md](codebase-audit-2026-12-02.md)（§1、PR #68）
 - **参照正本**: [AGENTS.md](../AGENTS.md) ／ [全体設計書](architecture.md) ／ [要件定義書](requirements.md) ／ [自動同期設計書](auto-sync-design.md)

@@ -1,6 +1,6 @@
 # sake-collection 全体設計書（現行システムの正本）
 
-作成: 2026-11-08（最終現行化: 2026-12-02、自動同期導入反映）  
+作成: 2026-11-08（最終現行化: 2026-12-03、監査・修正パッケージ反映）  
 開発ルール: [AGENTS.md](../AGENTS.md) ／ 要件定義: [docs/requirements.md](requirements.md) ／ 公開・運用手順: [docs/step4-operations.md](step4-operations.md) ／ 判断・障害ログ: [docs/decisions-and-incidents.md](decisions-and-incidents.md)
 
 本書は **`sake-collection` の現行システム仕様（As-Is）の正本** です。各機能導入時の経緯・詳細検討は機能設計アーカイブ（[README.md](../README.md) 参照）に残しつつ、現在のデータモデル・画面構成・同期方式・検証基盤の正本は本書に集約します。
@@ -13,7 +13,7 @@
 - Tailwind CSS。モバイル優先＋段階的ワイド画面レスポンシブ（`max-w-md sm:max-w-2xl md:max-w-4xl lg:max-w-6xl`）、タップ対象 44px 以上
 - ローカル DB：IndexedDB（`idb` ラッパー、`sake-collection-db` `DB_VERSION = 1`）。`bottles` / `photos` / `meta` の 3 ストアを保持
 - スキーマ・データ検証：純粋 TypeScript バリデータ（`src/domain/validation.ts`）
-- 画像処理：Canvas API。リサイズ（長辺最大 1600px 目安）・JPEG/WebP 圧縮・EXIF 完全除去・`cropBox` 指定切り出し対応
+- 画像処理：Canvas API。リサイズ（長辺最大 1600px 目安）・JPEG 圧縮（品質 0.82 固定、`mimeType: 'image/jpeg'` 出力、データ型・取り込み検証上は `image/jpeg` / `image/webp` を許容）・EXIF 完全除去・`cropBox` 指定切り出し対応
 - PWA：Service Worker（`public/sw.js` + `src/domain/pwaPolicy.ts`、ビルド時 Vite プラグインで `CACHE_VERSION` と `PRECACHE_URLS` を注入）
 - テスト・品質検証：Vitest + ESLint + TypeScript (`tsc --noEmit`) + `scripts/verify-data.ts`
 - 同期バックエンド：Google Apps Script (`gas/Code.gs`) + Google Sheets + Google Drive
@@ -50,7 +50,7 @@ export const BOTTLE_STATUSES = ['unopened', 'opened', 'finished', 'disposed'] as
 - **飲んだ記録（時系列）**：`finished`（かつ `!deleted`）
 - **手放した一覧**：`disposed`（かつ `!deleted`。飲んだ記録画面内のサブタブ切り替えで分離表示）
 
-### 種類別追加属性（`CATEGORY_ATTRIBUTE_LABELS`）
+### 種類別追加属性（単一正本：`CATEGORY_ATTRIBUTE_DEFS` / 導出ラベル：`CATEGORY_ATTRIBUTE_LABELS`）
 - **日本酒**：`brewery`（蔵元）、`ricePolishingRatio`（精米歩合）、`specificName`（特定名称）
 - **ワイン**：`grapeVarieties`（品種）、`region`（産地）、`wineType`（タイプ：赤・白・ロゼ・オレンジ等）、`vintageYear`（年（ヴィンテージ）。まとめ表示の別銘柄判定に使用）
 - **スパークリングワイン**：`grapeVarieties`（品種）、`region`（産地）、`sparklingType`（タイプ・製法：白・ロゼ・ブリュット・瓶内二次発酵等）、`vintageYear`（年（ヴィンテージ）。まとめ表示の別銘柄判定に使用）
@@ -105,7 +105,7 @@ export interface BottleRecordBase<C extends SakeCategory> {
   categoryAttributes: CategoryAttributesMap[C];
   status: BottleStatus;
   openedDate: string | null;   // 未開封のときは必ず null
-  finishedDate: string | null; // 未開封・開封済みのときは null
+  finishedDate: string | null; // 未開封・開封済み・手放したのときは null
   disposedDate: string | null; // 未開封・開封済み・飲み切りのときは null
   tastingNote: string;
   wantToBuyAgain: boolean;
@@ -165,9 +165,10 @@ export interface BackupData {
 
 ## 4. 写真保存・Drive 連携・同期・PWA
 
-### 写真保存・ローカル整合
-- 選択画像はクライアント側 Canvas で長辺最大 1600px にリサイズ・JPEG/WebP 圧縮し EXIF を除去して IndexedDB `photos` ストアへ保持します。
+### 写真保存・ローカル整合・読み込み最適化
+- 選択画像はクライアント側 Canvas で長辺最大 1600px にリサイズ・JPEG 圧縮（品質 0.82 固定、`mimeType: 'image/jpeg'` 出力、データ型・取り込み検証上は `image/jpeg` / `image/webp` を許容）し、EXIF を除去して IndexedDB `photos` ストアへ保持します。
 - ローカル IndexedDB 上の不要写真は論理削除を残さず物理削除し、Drive 同期済みだった写真のみ `meta` ストアの `pendingDeletedPhotos` に退避して `bottles.photoIds` との双方向整合を常に保ちます。
+- **一覧時の代表写真限定ロードとオンデマンド取得（`useCollection` / `useBottlePhotos`）**：一覧表示時は全件の `PhotoRecord` を一括読み込みせず、`collectListPrimaryPhotoIds`（`photoUtils.ts`）で抽出した代表写真 ID のみを `getPhotosByIds`（`photoStore.ts`）で差分読み込み・`primaryPhotoMap` に保持し、総写真枚数は `countPhotos()` で `dataUrl` を読まずに取得します。単一ボトルの 2 枚目以降の写真表示・全枚数編集は、詳細・編集モーダル表示時に `useBottlePhotos` でオンデマンド取得します。
 
 ### 同期プロトコル（4 フェーズ同期：`src/services/syncService.ts` / `src/domain/syncMerge.ts` / `gas/Code.gs`）
 1. **接続設定解決**：Cloudflare Access 認証済みのブラウザでは `GET /api/sync-config`（`functions/api/sync-config.ts`）で JWT 検証後に `gasUrl`・`passphrase` を自動取得し `meta` ストアへ保持（ローカル開発時は手動入力可）。
@@ -175,7 +176,7 @@ export interface BackupData {
 3. **Phase 2（`upload_photo`）**：未送信写真を 1 枚ずつアップロードし、成功ごとに `driveFileId` をローカル保存（途中中断からのレジューム対応）。
 4. **Phase 3（`download_photos`）**：不足写真を最大 3 枚チャンクで取得し、`validatePhotoRecord` で検証して `syncDownloadCache` に逐次保存。
 5. **Phase 4（コミット）**：単一トランザクション（`commitSyncResultToDb`）で一括反映。同期中のローカル編集スナップショットを保護し（`hasPendingLocalChanges`）、`pendingDeletedPhotos` を差分クリアします。
-- バックアップ復元時（`importBackupData`）は復元レコードの `updatedAt` を昇格させ、次回同期時に `ping.serverTime` でクロックスキュー補正（`bumpLocalRecordsUpdatedAt`）を行うことでクラウド側への巻き戻りを防ぎます。
+- バックアップ復元時（`importBackupData`）は復元時に `deleted: true` 写真を除外して `photoIds` / `primaryPhotoId` の参照整合を清掃し、復元レコードの `updatedAt` を昇格させ、次回同期時に `ping.serverTime` でクロックスキュー補正（`bumpLocalRecordsUpdatedAt`）を行うことでクラウド側への巻き戻りを防ぎます。
 
 ### 低頻度自動同期（`src/domain/autoSyncPolicy.ts` / `src/services/autoSyncService.ts` / `src/hooks/useAutoSync.ts`）
 - 既存の `executeFullSync()` をそのまま再利用し、新規の同期経路・データ形式・GAS 変更は行わず、手動同期 UI もすべて維持します（詳細設計：[docs/auto-sync-design.md](auto-sync-design.md)）。
@@ -206,7 +207,7 @@ export interface BackupData {
 - **飲んだ記録**：
   - 飲み切りの時系列一覧と「手放した酒」の画面内サブタブ切り替え、「また買いたいのみ」絞り込み（`BottleHistoryList`）。
 - **ボトル詳細**（`BottleDetailModal`）：
-  - 写真ギャラリー（代表表示）、基本スペック・種類別属性、開封日欄での開封日数補助表示（`opened` かつ開封日あり時のみ）、状態変更、4 部構成解説＋出典、購入情報と相場目安（根拠区分バッジ・補足メモ）の分離表示、「また買いたい」トグル。
+  - 写真ギャラリー（代表表示）、基本スペック・種類別属性、開封日欄での開封日数補助表示（`opened` かつ開封日あり時のみ；同一銘柄シート `GroupDetailSheet` 内の各ボトル行でも同様に補助表示し、一覧カードでは非表示）、状態変更、4 部構成解説＋出典、購入情報と相場目安（根拠区分バッジ・補足メモ）の分離表示、「また買いたい」トグル。
   - 詳細起点のサブフロー：**本数の直接調整**（`BottleCountAdjustmentModal`：在庫の増減・開封数変更を原子的計画で実行）、**URL 指定による説明の修正**（`ExplanationCorrectionModal`：公開 URL を基にした再生成 JSON の差分確認反映）、**相場目安の専用再推定**（`ReferencePriceEstimateModal`）。
 - **登録・編集**（`BottleFormModal`）：
   - 最小手入力、複数写真登録・差し替え・代表指定（`PhotoManagerSection`）、単体 Gemini 相談＋JSON 取り込み（`userEditedFields` 保護つき、`GeminiConsultSection`）、Gemini 一括取り込み＋`cropBox` 切り出し（`GeminiBatchImportModal`）、既存銘柄流用（`ReuseBottlePickerModal`）、複数本一括登録、編集時の説明修正／相場再推定連携。
@@ -230,7 +231,7 @@ sake-collection/
 ├── src/
 │   ├── types/sake.ts                  # 全データモデル・同期型定義
 │   ├── utils/                         # 汎用ブラウザ・表示整形 (clipboard.ts, format.ts)
-│   ├── hooks/                         # 画面・ライフサイクルフック (useBulkOpenSelection.ts, useAutoSync.ts)
+│   ├── hooks/                         # 画面・ライフサイクルフック (useBulkOpenSelection.ts, useAutoSync.ts, useSyncInProgress.ts)
 │   ├── domain/                        # 純粋ドメインロジック (20 モジュール)
 │   ├── storage/                       # IndexedDB 分割層 (dbConnection / photoStore / bottleStore / syncStorage / backupStorage + db.ts 互換バレル), useCollection.ts, useBottlePhotos.ts
 │   ├── services/                      # 同期オーケストレーター (syncService.ts / autoSyncService.ts)
