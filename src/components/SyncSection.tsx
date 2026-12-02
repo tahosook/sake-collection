@@ -1,8 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { SyncConnectionConfig } from '../types/sake';
 import {
   executeFullSync,
   fetchAutoSyncConfig,
+  isSyncInProgress,
+  subscribeSyncState,
   testSyncConnection,
   SyncProgress,
 } from '../services/syncService';
@@ -29,6 +31,8 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
   const [config, setConfig] = useState<SyncConnectionConfig | null>(null);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [isSyncInFlight, setIsSyncInFlight] = useState<boolean>(() => isSyncInProgress());
+  const isAnySyncRunning = isSyncing || isSyncInFlight;
   const [progress, setProgress] = useState<SyncProgress | null>(null);
   const [bannerMessage, setBannerMessage] = useState<{
     type: 'success' | 'error' | 'info';
@@ -47,6 +51,8 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
   const [isTesting, setIsTesting] = useState<boolean>(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [isFetchingAuto, setIsFetchingAuto] = useState<boolean>(false);
+  const configUpdatedAtRef = useRef<string | undefined>(undefined);
+  configUpdatedAtRef.current = config?.updatedAt;
 
   // 初期化: 設定と最終同期日時を読み込み
   const loadInitialState = useCallback(async () => {
@@ -77,6 +83,46 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
     void loadInitialState();
   }, [loadInitialState]);
 
+  useEffect(() => {
+    let active = true;
+    setIsSyncInFlight(isSyncInProgress());
+
+    const unsubscribe = subscribeSyncState((state) => {
+      if (!active) return;
+      setIsSyncInFlight(state.inFlight);
+
+      if (!state.inFlight && state.lastOutcome === 'succeeded') {
+        void getLastSyncAt()
+          .then((latestLastSyncAt) => {
+            if (active) {
+              setLastSyncAt(latestLastSyncAt);
+            }
+          })
+          .catch(() => {
+            // 再読込失敗時は既存表示を維持
+          });
+
+        void getSyncConfig()
+          .then((latestConfig) => {
+            if (!active || !latestConfig) return;
+            if (latestConfig.updatedAt !== configUpdatedAtRef.current) {
+              setConfig(latestConfig);
+              setGasUrlInput(latestConfig.gasUrl);
+              setPassphraseInput(latestConfig.passphrase);
+            }
+          })
+          .catch(() => {
+            // 設定再読込失敗時は既存表示を維持
+          });
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
   // 日時フォーマット (YYYY-MM-DD HH:mm)
   const formatSyncTime = (isoString: string | null): string => {
     if (!isoString) return '未同期';
@@ -85,7 +131,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
 
   // 1. 今すぐ同期
   const handleSyncNow = async () => {
-    if (isSyncing) return;
+    if (isAnySyncRunning) return;
     setIsSyncing(true);
     setProgress({ step: 'resolving_config', message: '同期を開始中...' });
     setBannerMessage(null);
@@ -316,10 +362,10 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
         <button
           type="button"
           onClick={handleSyncNow}
-          disabled={isSyncing}
+          disabled={isAnySyncRunning}
           className="w-full min-h-[48px] bg-stone-900 hover:bg-stone-800 active:bg-black disabled:bg-stone-400 text-white font-bold text-sm px-4 py-3 rounded-xl transition flex items-center justify-center gap-2.5 shadow-sm"
         >
-          {isSyncing ? (
+          {isAnySyncRunning ? (
             <>
               <ArrowPathIcon className="w-5 h-5 animate-spin" />
               <span>同期中...</span>
@@ -381,7 +427,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
               <button
                 type="button"
                 onClick={handleFetchAuto}
-                disabled={isFetchingAuto || isSyncing}
+                disabled={isFetchingAuto || isAnySyncRunning}
                 className="shrink-0 min-h-touch px-3 py-1.5 bg-white hover:bg-stone-100 text-stone-800 border border-stone-300 font-bold text-xs rounded-lg transition disabled:opacity-50"
               >
                 {isFetchingAuto ? '取得中...' : 'サーバーから再取得'}

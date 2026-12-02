@@ -26,6 +26,7 @@ import {
   toReferencePriceEstimateTarget,
 } from './domain/referencePriceEstimate';
 import { useBulkOpenSelection } from './hooks/useBulkOpenSelection';
+import { useAutoSync } from './hooks/useAutoSync';
 import { Navigation, TabKey } from './components/Navigation';
 import { SearchBar } from './components/SearchBar';
 import { BottleGrid } from './components/BottleGrid';
@@ -66,6 +67,15 @@ export const App: React.FC = () => {
     resetWithSampleData,
     clearAll,
   } = useCollection();
+
+  const handleAutoSyncComplete = useCallback(async () => {
+    await refresh({ reloadPhotos: true });
+  }, [refresh]);
+
+  useAutoSync({
+    enabled: !isLoading,
+    onSyncComplete: handleAutoSyncComplete,
+  });
 
   // ナビゲーションタブ
   const [activeTab, setActiveTab] = useState<TabKey>('inventory');
