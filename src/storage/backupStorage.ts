@@ -387,9 +387,15 @@ export async function importBackupData(
       value: Array.from(pendingMap.values()),
       updatedAt: restoredAt,
     });
+    const isSample = hasSampleDataRecords(bottles);
     await metaStore.put({
       key: 'isSampleDataLoaded',
-      value: hasSampleDataRecords(bottles),
+      value: isSample,
+      updatedAt: restoredAt,
+    });
+    await metaStore.put({
+      key: 'syncDirty',
+      value: !isSample,
       updatedAt: restoredAt,
     });
     await metaStore.put({
@@ -449,6 +455,12 @@ export async function loadSampleData(): Promise<{ bottles: number; photos: numbe
     value: true,
     updatedAt: nowIso,
   });
+  await tx.objectStore('meta').put({
+    key: 'syncDirty',
+    value: false,
+    updatedAt: nowIso,
+  });
+  await tx.objectStore('meta').delete('pendingBackupRestoreAt');
 
   await tx.done;
 

@@ -2,6 +2,7 @@ import { IDBPObjectStore } from 'idb';
 import { PhotoRecord, PhotoSyncMeta } from '../types/sake';
 import { toPhotoSyncMeta } from '../domain/syncMerge';
 import { getDb, SakeCollectionDBSchema } from './dbConnection';
+import { markSyncDirtyInTx } from './syncStorage';
 
 export type TxStoreNames = ('bottles' | 'photos' | 'meta')[];
 export type PhotoStoreReadWrite = IDBPObjectStore<
@@ -96,18 +97,26 @@ export async function countPhotos(): Promise<number> {
  */
 export async function savePhoto(photo: PhotoRecord): Promise<void> {
   const db = await getDb();
-  await db.put('photos', photo);
+  const tx = db.transaction(['photos', 'meta'], 'readwrite');
+  await tx.objectStore('photos').put(photo);
+  await markSyncDirtyInTx(tx.objectStore('meta'), photo.updatedAt);
+  await tx.done;
 }
 
 /**
  * 複数写真を一括保存する
  */
 export async function savePhotos(photos: PhotoRecord[]): Promise<void> {
-  const db = await getDb();
-  const tx = db.transaction('photos', 'readwrite');
-  for (const photo of photos) {
-    await tx.store.put(photo);
+  if (photos.length === 0) {
+    return;
   }
+  const db = await getDb();
+  const tx = db.transaction(['photos', 'meta'], 'readwrite');
+  const photoStore = tx.objectStore('photos');
+  for (const photo of photos) {
+    await photoStore.put(photo);
+  }
+  await markSyncDirtyInTx(tx.objectStore('meta'));
   await tx.done;
 }
 
