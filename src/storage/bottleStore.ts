@@ -13,6 +13,7 @@ import {
   deletePhotosAndQueueSyncInTx,
   purgeBottlePhotosInTx,
 } from './photoStore';
+import { markSyncDirtyInTx } from './syncStorage';
 
 // ==========================================
 // ボトル操作 (Bottles CRUD)
@@ -43,18 +44,26 @@ export async function getBottle(id: string): Promise<BottleRecord | undefined> {
  */
 export async function saveBottle(bottle: BottleRecord): Promise<void> {
   const db = await getDb();
-  await db.put('bottles', bottle);
+  const tx = db.transaction(['bottles', 'meta'], 'readwrite');
+  await tx.objectStore('bottles').put(bottle);
+  await markSyncDirtyInTx(tx.objectStore('meta'), bottle.updatedAt);
+  await tx.done;
 }
 
 /**
  * 複数ボトルを一括保存する
  */
 export async function saveBottles(bottles: BottleRecord[]): Promise<void> {
-  const db = await getDb();
-  const tx = db.transaction('bottles', 'readwrite');
-  for (const bottle of bottles) {
-    await tx.store.put(bottle);
+  if (bottles.length === 0) {
+    return;
   }
+  const db = await getDb();
+  const tx = db.transaction(['bottles', 'meta'], 'readwrite');
+  const bottleStore = tx.objectStore('bottles');
+  for (const bottle of bottles) {
+    await bottleStore.put(bottle);
+  }
+  await markSyncDirtyInTx(tx.objectStore('meta'));
   await tx.done;
 }
 
@@ -81,8 +90,9 @@ export async function bulkOpenBottlesInDb(
   }
 
   const db = await getDb();
-  const tx = db.transaction('bottles', 'readwrite');
+  const tx = db.transaction(['bottles', 'meta'], 'readwrite');
   const bottleStore = tx.objectStore('bottles');
+  const metaStore = tx.objectStore('meta');
 
   try {
     const fetchedBottles: BottleRecord[] = [];
@@ -96,6 +106,9 @@ export async function bulkOpenBottlesInDb(
     const result = prepareBulkOpenBottles(fetchedBottles, uniqueIds, options);
     for (const bottle of result.updatedBottles) {
       await bottleStore.put(bottle);
+    }
+    if (result.updatedBottles.length > 0) {
+      await markSyncDirtyInTx(metaStore, options.nowIso ?? new Date().toISOString());
     }
 
     await tx.done;
@@ -220,6 +233,14 @@ export async function applyBottleCountAdjustmentInDb(
       await purgeBottlePhotosInTx(photoStore, metaStore, plan.deletedBottleIds, nowIso);
     }
 
+    if (
+      plan.addedBottles.length > 0 ||
+      plan.updatedBottles.length > 0 ||
+      plan.deletedBottles.length > 0
+    ) {
+      await markSyncDirtyInTx(metaStore, nowIso);
+    }
+
     await tx.done;
 
     const updatedBottleMap: Record<string, BottleRecord> = {};
@@ -267,6 +288,7 @@ export async function deleteBottle(
     await bottleStore.put(bottle);
 
     await purgeBottlePhotosInTx(photoStore, metaStore, [id], nowIso);
+    await markSyncDirtyInTx(metaStore, nowIso);
   }
 
   await tx.done;
@@ -309,6 +331,7 @@ export async function saveBottleWithPhotos(
   const removedPhotos = existingPhotos.filter((p) => !activePhotoIdSet.has(p.id));
 
   await deletePhotosAndQueueSyncInTx(photoStore, metaStore, removedPhotos, bottle.updatedAt);
+  await markSyncDirtyInTx(metaStore, bottle.updatedAt);
 
   await tx.done;
 }
@@ -336,10 +359,14 @@ export async function saveBottlesBatchWithPhotos(
   photosToClone: PhotoCloneInstruction[] = [],
   nowIso: string = new Date().toISOString()
 ): Promise<void> {
+  if (bottles.length === 0 && newPhotos.length === 0 && photosToClone.length === 0) {
+    return;
+  }
   const db = await getDb();
-  const tx = db.transaction(['bottles', 'photos'], 'readwrite');
+  const tx = db.transaction(['bottles', 'photos', 'meta'], 'readwrite');
   const bottleStore = tx.objectStore('bottles');
   const photoStore = tx.objectStore('photos');
+  const metaStore = tx.objectStore('meta');
 
   try {
     // 1. クローン対象の写真の検証とオブジェクト生成
@@ -387,15 +414,21 @@ export async function saveBottlesBatchWithPhotos(
 
     // 3. 新規写真保存（いずれかのボトルから直接参照されている写真のみ保存）
     const allReferencedPhotoIds = new Set(bottles.flatMap((b) => b.photoIds));
+    let savedNewPhotoCount = 0;
     for (const photo of newPhotos) {
       if (allReferencedPhotoIds.has(photo.id)) {
         await photoStore.put(photo);
+        savedNewPhotoCount++;
       }
     }
 
     // 4. クローン写真保存
     for (const photo of clonedPhotos) {
       await photoStore.put(photo);
+    }
+
+    if (bottles.length > 0 || savedNewPhotoCount > 0 || clonedPhotos.length > 0) {
+      await markSyncDirtyInTx(metaStore, nowIso);
     }
 
     await tx.done;

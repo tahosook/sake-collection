@@ -108,6 +108,41 @@ export const SYNC_IN_PROGRESS_ERROR_MESSAGE =
 
 let isSyncInFlight = false;
 
+export interface SyncRuntimeState {
+  inFlight: boolean;
+  lastOutcome?: 'succeeded' | 'failed';
+}
+
+type SyncStateListener = (state: SyncRuntimeState) => void;
+const syncStateListeners = new Set<SyncStateListener>();
+
+function notifySyncState(state: SyncRuntimeState): void {
+  for (const listener of syncStateListeners) {
+    try {
+      listener(state);
+    } catch {
+      // リスナー側の例外は同期本体へ波及させない
+    }
+  }
+}
+
+/**
+ * 同期処理が現在実行中であるかを返す
+ */
+export function isSyncInProgress(): boolean {
+  return isSyncInFlight;
+}
+
+/**
+ * 同期実行状態の開始・終了イベントを購読する
+ */
+export function subscribeSyncState(listener: SyncStateListener): () => void {
+  syncStateListeners.add(listener);
+  return () => {
+    syncStateListeners.delete(listener);
+  };
+}
+
 /**
  * GAS レスポンスのエラーメッセージ抽出 (message 欄優先、error 欄フォールバック)
  */
@@ -303,10 +338,15 @@ export async function executeFullSync(options: ExecuteFullSyncOptions = {}): Pro
     throw new Error(SYNC_IN_PROGRESS_ERROR_MESSAGE);
   }
   isSyncInFlight = true;
+  notifySyncState({ inFlight: true });
+  let outcome: 'succeeded' | 'failed' = 'failed';
   try {
-    return await executeFullSyncInternal(options);
+    const result = await executeFullSyncInternal(options);
+    outcome = 'succeeded';
+    return result;
   } finally {
     isSyncInFlight = false;
+    notifySyncState({ inFlight: false, lastOutcome: outcome });
   }
 }
 

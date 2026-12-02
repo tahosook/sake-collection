@@ -1,3 +1,4 @@
+import { IDBPObjectStore, StoreNames } from 'idb';
 import {
   BottleRecord,
   PhotoRecord,
@@ -6,7 +7,7 @@ import {
 } from '../types/sake';
 import { resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
 import { sanitizeDeletedBottle } from '../domain/syncMerge';
-import { getDb, getMeta, setMeta } from './dbConnection';
+import { getDb, getMeta, setMeta, SakeCollectionDBSchema } from './dbConnection';
 
 // ==========================================
 // 同期コミット・メタデータ操作 (Sync Commit)
@@ -195,6 +196,17 @@ export async function commitSyncResultToDb(
       await metaStore.delete('pendingBackupRestoreAt');
     }
   }
+  const remainingRestoreRec = await metaStore.get('pendingBackupRestoreAt');
+  if (typeof remainingRestoreRec?.value === 'string' && remainingRestoreRec.value.length > 0) {
+    hasPendingLocalChanges = true;
+  }
+
+  // 9. syncDirty の更新 (同期中ローカル編集・別復元を保護した場合は true を維持)
+  await metaStore.put({
+    key: 'syncDirty',
+    value: hasPendingLocalChanges,
+    updatedAt: syncedAtIso,
+  });
 
   await tx.done;
 
@@ -272,6 +284,56 @@ export async function getSyncConfig(): Promise<SyncConnectionConfig | null> {
  */
 export async function saveSyncConfig(config: SyncConnectionConfig): Promise<void> {
   await setMeta<SyncConnectionConfig>('syncConfig', config, config.updatedAt);
+}
+
+/**
+ * 同一トランザクション内で未送信変更フラグ (syncDirty) を true に記録する
+ */
+export async function markSyncDirtyInTx<
+  TxStores extends ArrayLike<StoreNames<SakeCollectionDBSchema>>,
+>(
+  metaStore: IDBPObjectStore<SakeCollectionDBSchema, TxStores, 'meta', 'readwrite'>,
+  nowIso: string = new Date().toISOString()
+): Promise<void> {
+  await metaStore.put({
+    key: 'syncDirty',
+    value: true,
+    updatedAt: nowIso,
+  });
+}
+
+/**
+ * 端末ローカルの syncDirty フラグ値を取得する
+ */
+export async function getSyncDirtyFlag(): Promise<boolean> {
+  const value = await getMeta<boolean>('syncDirty');
+  return value === true;
+}
+
+/**
+ * 未同期のローカル変更が存在するかを判定する (後方互換フォールバック付き)
+ */
+export async function hasUnsyncedLocalChanges(): Promise<boolean> {
+  const db = await getDb();
+  const tx = db.transaction('meta', 'readonly');
+  const metaStore = tx.objectStore('meta');
+  const [syncDirtyRec, pendingDeletedRec, pendingRestoreRec] = await Promise.all([
+    metaStore.get('syncDirty'),
+    metaStore.get('pendingDeletedPhotos'),
+    metaStore.get('pendingBackupRestoreAt'),
+  ]);
+  await tx.done;
+
+  if (syncDirtyRec?.value === true) {
+    return true;
+  }
+  if (Array.isArray(pendingDeletedRec?.value) && pendingDeletedRec.value.length > 0) {
+    return true;
+  }
+  if (typeof pendingRestoreRec?.value === 'string' && pendingRestoreRec.value.length > 0) {
+    return true;
+  }
+  return false;
 }
 
 /**
