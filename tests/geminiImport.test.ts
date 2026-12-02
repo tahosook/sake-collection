@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   CATEGORY_DESCRIPTION_AXES,
   REFERENCE_PRICE_PROMPT_RULES,
+  buildCategoryAttributesPromptGuide,
   buildGeminiConsultationPrompt,
   extractJsonFromText,
   parseAndValidateGeminiJson,
@@ -16,7 +17,10 @@ import {
   CreateBottleInput,
 } from '../src/domain/bottleUtils';
 import { SAKE_CATEGORIES } from '../src/types/sake';
-import { CATEGORY_ATTRIBUTE_LABELS } from '../src/domain/categories';
+import {
+  CATEGORY_ATTRIBUTE_DEFS,
+  CATEGORY_ATTRIBUTE_LABELS,
+} from '../src/domain/categories';
 import { SAMPLE_BOTTLES } from '../src/data/sampleData';
 
 describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #6)', () => {
@@ -66,6 +70,28 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
           expect(prompt).toContain(attrKey);
         }
       }
+    });
+
+    it('buildCategoryAttributesPromptGuide が固定12種の順序と CATEGORY_ATTRIBUTE_DEFS の全属性キーを過不足なく含み相談プロンプトへ組み込まれること', () => {
+      const guide = buildCategoryAttributesPromptGuide();
+      const lines = guide.split('\n');
+      expect(lines).toHaveLength(SAKE_CATEGORIES.length);
+
+      SAKE_CATEGORIES.forEach((cat, idx) => {
+        const line = lines[idx]!;
+        expect(line.startsWith(`- ${cat}: `)).toBe(true);
+        const defs = CATEGORY_ATTRIBUTE_DEFS[cat];
+        if (defs.length === 0) {
+          expect(line).toContain('{}');
+        } else {
+          for (const def of defs) {
+            expect(line).toContain(`${def.key}（${def.promptHint ?? def.label}）`);
+          }
+        }
+      });
+
+      const prompt = buildGeminiConsultationPrompt({ todayDate: '2026-11-09' });
+      expect(prompt).toContain(guide);
     });
 
     it('特定種類ヒントおよび他種類の詳細記述軸がプロンプトに含まれないこと', () => {
