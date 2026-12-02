@@ -307,8 +307,9 @@ export async function importBackupData(
 
     const restoredAt = new Date(maxExistingMs).toISOString();
 
+    const activePhotos = photos.filter((p) => !p.deleted);
     const importedBottleIdSet = new Set(bottles.map((b) => b.id));
-    const importedPhotoIdSet = new Set(photos.map((p) => p.id));
+    const importedPhotoIdSet = new Set(activePhotos.map((p) => p.id));
 
     const bottlesToPut: BottleRecord[] = bottles.map((b) =>
       sanitizeDeletedBottle({
@@ -330,7 +331,8 @@ export async function importBackupData(
       }
     }
 
-    const photosToPut: PhotoRecord[] = photos.map((p) => ({
+    // deleted: true の写真は保存対象から除外（書き出し・同期側の物理削除方針と整合）
+    const photosToPut: PhotoRecord[] = activePhotos.map((p) => ({
       ...p,
       driveFileId: null,
       updatedAt: restoredAt,
@@ -394,7 +396,7 @@ export async function importBackupData(
       success: true,
       count: {
         bottles: bottles.length,
-        photos: photos.length,
+        photos: photosToPut.length,
       },
     };
   } catch (err) {
