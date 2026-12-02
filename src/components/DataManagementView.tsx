@@ -3,6 +3,8 @@ import { BackupData, BottleRecord } from '../types/sake';
 import { ExportBackupBlobResult, ImportBackupResult } from '../storage/db';
 import { validateBackupData } from '../domain/validation';
 import { getTodayDateString } from '../domain/bottleUtils';
+import { isSyncInProgress } from '../services/syncService';
+import { useSyncInProgress } from '../hooks/useSyncInProgress';
 import { formatDateTime } from '../utils/format';
 import { DownloadIcon, UploadIcon } from './Icons';
 import { DismissibleBanner } from './DismissibleBanner';
@@ -45,10 +47,25 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
   );
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [pendingImport, setPendingImport] = useState<PendingBackupImport | null>(null);
+  const [syncResetSignal, setSyncResetSignal] = useState<number>(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const isSyncInFlight = useSyncInProgress();
+  const isActionDisabled = isProcessing || isSyncInFlight;
+
+  const abortIfSyncInProgress = (): boolean => {
+    if (!isSyncInProgress()) {
+      return false;
+    }
+    setStatusMessage({
+      type: 'error',
+      text: '現在クラウド同期が実行中のため操作できません。同期完了後に再度お試しください。',
+    });
+    return true;
+  };
 
   // 1. バックアップの書き出し (省メモリ Blob JSON ダウンロード + 自己検証)
   const handleExport = async () => {
+    if (abortIfSyncInProgress()) return;
     setIsProcessing(true);
     setStatusMessage(null);
     try {
@@ -105,6 +122,12 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (abortIfSyncInProgress()) {
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      return;
+    }
 
     setIsProcessing(true);
     setStatusMessage(null);
@@ -122,12 +145,13 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
 
       const activeBottleCount = valResult.data.bottles.filter((b) => !b.deleted).length;
       const deletedBottleCount = valResult.data.bottles.length - activeBottleCount;
+      const activePhotoCount = valResult.data.photos.filter((p) => !p.deleted).length;
       setPendingImport({
         fileName: file.name,
         data: valResult.data,
         activeBottleCount,
         deletedBottleCount,
-        photoCount: valResult.data.photos.length,
+        photoCount: activePhotoCount,
       });
     } catch (err) {
       setStatusMessage({
@@ -145,6 +169,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
   // 2b. バックアップ復元の確定実行 (第2段階)
   const handleConfirmImport = async () => {
     if (!pendingImport || isProcessing) return;
+    if (abortIfSyncInProgress()) return;
     setIsProcessing(true);
     setStatusMessage(null);
 
@@ -176,11 +201,13 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
 
   // 3. サンプルデータ投入
   const handleResetSample = async () => {
+    if (abortIfSyncInProgress()) return;
     if (
       window.confirm(
         '受入確認用サンプルデータを読み込みますか？\n（現在のデータはサンプルデータで置き換えられます）'
       )
     ) {
+      if (abortIfSyncInProgress()) return;
       setIsProcessing(true);
       setStatusMessage(null);
       try {
@@ -202,15 +229,18 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
 
   // 4. 全クリア
   const handleClearAll = async () => {
+    if (abortIfSyncInProgress()) return;
     if (
       window.confirm(
         'データベース内の全データ（ボトル・写真・メタデータ）を完全に削除しますか？\nこの操作は取り消せません。事前にバックアップの保存をお勧めします。'
       )
     ) {
+      if (abortIfSyncInProgress()) return;
       setIsProcessing(true);
       setStatusMessage(null);
       try {
         await onClearAll();
+        setSyncResetSignal((n) => n + 1);
         setStatusMessage({
           type: 'success',
           text: 'データベース内の全データを削除しました。',
@@ -249,7 +279,15 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
       )}
 
       {/* クラウド同期カード ＆ 折りたたみ（設定・バックアップ・初期化） */}
-      <SyncSection onSyncComplete={onSyncComplete}>
+      <SyncSection onSyncComplete={onSyncComplete} resetSignal={syncResetSignal}>
+        {isSyncInFlight && (
+          <div
+            role="status"
+            className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl font-medium"
+          >
+            クラウド同期の実行中はバックアップ・サンプル読込・全削除を実行できません。完了までお待ちください。
+          </div>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* バックアップ操作カード */}
           <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-sm space-y-4 flex flex-col justify-between">
@@ -266,7 +304,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
               <button
                 type="button"
                 onClick={handleExport}
-                disabled={isProcessing}
+                disabled={isActionDisabled}
                 className="w-full min-h-touch bg-stone-900 hover:bg-stone-800 disabled:bg-stone-400 text-white font-bold text-sm px-4 py-3 rounded-xl transition flex items-center justify-center gap-2 shadow-sm"
               >
                 <DownloadIcon className="w-5 h-5" />
@@ -284,7 +322,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={isProcessing}
+                disabled={isActionDisabled}
                 className="w-full min-h-touch bg-stone-100 hover:bg-stone-200 disabled:opacity-50 text-stone-800 font-bold text-sm px-4 py-3 rounded-xl border border-stone-300 transition flex items-center justify-center gap-2"
               >
                 <UploadIcon className="w-5 h-5" />
@@ -306,8 +344,8 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
               <button
                 type="button"
                 onClick={handleResetSample}
-                disabled={isProcessing}
-                className="w-full min-h-touch bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-sm px-4 py-3 rounded-xl transition flex items-center justify-center gap-2"
+                disabled={isActionDisabled}
+                className="w-full min-h-touch bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-900 border border-amber-300 font-bold text-sm px-4 py-3 rounded-xl transition flex items-center justify-center gap-2"
               >
                 <span>受入確認用サンプルデータを読み込む</span>
               </button>
@@ -315,8 +353,8 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
               <button
                 type="button"
                 onClick={handleClearAll}
-                disabled={isProcessing}
-                className="w-full min-h-touch bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-bold text-sm px-4 py-3 rounded-xl transition flex items-center justify-center gap-2"
+                disabled={isActionDisabled}
+                className="w-full min-h-touch bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-800 border border-rose-200 font-bold text-sm px-4 py-3 rounded-xl transition flex items-center justify-center gap-2"
               >
                 <span>全データを削除して初期化</span>
               </button>
@@ -421,7 +459,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
               <button
                 type="button"
                 onClick={handleConfirmImport}
-                disabled={isProcessing}
+                disabled={isActionDisabled}
                 className="min-h-touch py-2.5 px-3 bg-stone-900 hover:bg-stone-800 text-white font-bold text-sm rounded-xl transition disabled:opacity-50"
               >
                 {isProcessing ? '復元中...' : 'この内容で復元する'}

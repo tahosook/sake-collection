@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { executeFullSync } from '../services/syncService';
+import { executeFullSync, isSyncInProgress } from '../services/syncService';
+import { useSyncInProgress } from '../hooks/useSyncInProgress';
 import { SAMPLE_BOTTLES } from '../data/sampleData';
 import { ArrowPathIcon, CloudIcon } from './Icons';
 
@@ -20,9 +21,11 @@ export const EmptyCollectionBanner: React.FC<EmptyCollectionBannerProps> = ({
   const [isRestoring, setIsRestoring] = useState<boolean>(false);
   const [restoreProgress, setRestoreProgress] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
+  const isSyncInFlight = useSyncInProgress();
+  const isAnySyncRunning = isRestoring || isSyncInFlight;
 
   const handleRestoreFromCloud = async () => {
-    if (isRestoring) return;
+    if (isAnySyncRunning || isSyncInProgress()) return;
     setIsRestoring(true);
     setRestoreProgress('同期を開始中...');
     setRestoreError(null);
@@ -37,6 +40,11 @@ export const EmptyCollectionBanner: React.FC<EmptyCollectionBannerProps> = ({
       setIsRestoring(false);
       setRestoreProgress(null);
     }
+  };
+
+  const handleResetSampleClick = async () => {
+    if (isAnySyncRunning || isSyncInProgress()) return;
+    await onResetSampleData();
   };
 
   return (
@@ -62,13 +70,13 @@ export const EmptyCollectionBanner: React.FC<EmptyCollectionBannerProps> = ({
         <button
           type="button"
           onClick={handleRestoreFromCloud}
-          disabled={isRestoring}
+          disabled={isAnySyncRunning}
           className="w-full min-h-[48px] bg-stone-900 hover:bg-stone-800 active:bg-black disabled:bg-stone-400 text-white font-bold text-sm py-3 px-4 rounded-xl transition flex items-center justify-center gap-2 shadow-sm"
         >
-          {isRestoring ? (
+          {isAnySyncRunning ? (
             <>
               <ArrowPathIcon className="w-5 h-5 animate-spin" />
-              <span>{restoreProgress || 'クラウドから復元中...'}</span>
+              <span>{restoreProgress || 'クラウドから同期・復元中...'}</span>
             </>
           ) : (
             <>
@@ -81,17 +89,17 @@ export const EmptyCollectionBanner: React.FC<EmptyCollectionBannerProps> = ({
         <button
           type="button"
           onClick={onOpenCreate}
-          disabled={isRestoring}
-          className="w-full min-h-touch bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-xs py-2.5 rounded-xl border border-stone-300 transition"
+          disabled={isAnySyncRunning}
+          className="w-full min-h-touch bg-stone-100 hover:bg-stone-200 disabled:opacity-50 text-stone-800 font-bold text-xs py-2.5 rounded-xl border border-stone-300 transition"
         >
           最初のお酒を手入力登録する
         </button>
 
         <button
           type="button"
-          onClick={onResetSampleData}
-          disabled={isRestoring}
-          className="w-full min-h-touch bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-xs py-2.5 rounded-xl transition"
+          onClick={handleResetSampleClick}
+          disabled={isAnySyncRunning}
+          className="w-full min-h-touch bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-900 border border-amber-200 font-bold text-xs py-2.5 rounded-xl transition"
         >
           受入確認用サンプルデータを読み込む（{SAMPLE_BOTTLES.length}本）
         </button>
