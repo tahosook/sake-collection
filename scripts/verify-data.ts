@@ -475,9 +475,90 @@ function verifyNoSecretsOrCrossAppIdentifiers(mode: 'repo' | 'dist'): void {
   console.log(`✓ 秘密情報・他アプリ識別子混入防止検査完了 (${label}): 混入なし`);
 }
 
-function parseGasStringArrayConstant(gasSource: string, varName: string): string[] {
-  const regex = new RegExp(`var\\s+${varName}\\s*=\\s*\\[([\\s\\S]*?)\\];`);
-  const match = gasSource.match(regex);
+/**
+ * JavaScript / GAS ソースから文字列リテラル外のコメント（// および /* ... *\/）を除去する
+ * 行境界を保つため、改行以外のコメント文字は空白に置換する
+ */
+export function stripJsComments(source: string): string {
+  let result = '';
+  let i = 0;
+  let quote: "'" | '"' | null = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  while (i < source.length) {
+    const ch = source[i] ?? '';
+    const next = source[i + 1] ?? '';
+
+    if (inLineComment) {
+      if (ch === '\n' || ch === '\r') {
+        inLineComment = false;
+        result += ch;
+      } else {
+        result += ' ';
+      }
+      i += 1;
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        result += '  ';
+        i += 2;
+      } else {
+        result += ch === '\n' || ch === '\r' ? ch : ' ';
+        i += 1;
+      }
+      continue;
+    }
+
+    if (quote !== null) {
+      result += ch;
+      if (ch === '\\' && i + 1 < source.length) {
+        result += next;
+        i += 2;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      result += ch;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      result += '  ';
+      i += 2;
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      result += '  ';
+      i += 2;
+      continue;
+    }
+
+    result += ch;
+    i += 1;
+  }
+
+  return result;
+}
+
+export function parseGasStringArrayConstant(gasSource: string, varName: string): string[] {
+  const strippedSource = stripJsComments(gasSource);
+  const regex = new RegExp(`^\\s*var\\s+${varName}\\s*=\\s*\\[([\\s\\S]*?)\\];`, 'm');
+  const match = strippedSource.match(regex);
   assert(match !== null && match[1] !== undefined, `gas/Code.gs に ${varName} 定義が見つかりません`);
 
   return Array.from(match[1].matchAll(/'([^']+)'|"([^"]+)"/g)).map(
@@ -486,15 +567,12 @@ function parseGasStringArrayConstant(gasSource: string, varName: string): string
 }
 
 /**
- * 6. gas/Code.gs の VALID_CATEGORIES / VALID_STATUSES と src/types/sake.ts の完全一致検査
+ * 6. gas/Code.gs ソース内の VALID_CATEGORIES / VALID_STATUSES と src/types/sake.ts の完全一致検査
  */
-function verifyGasSchemaConstantsAlignment(): void {
-  console.log('--- 6. GAS VALID_CATEGORIES / VALID_STATUSES 一致検査 ---');
-  const gasPath = path.resolve(process.cwd(), 'gas', 'Code.gs');
-  assert(fs.existsSync(gasPath), 'gas/Code.gs が見つかりません');
-
-  const gasSource = fs.readFileSync(gasPath, 'utf8');
-
+export function verifyGasSchemaConstantsAlignmentFromSource(gasSource: string): {
+  categoryCount: number;
+  statusCount: number;
+} {
   const gasCategories = parseGasStringArrayConstant(gasSource, 'VALID_CATEGORIES');
   assert(
     gasCategories.length === SAKE_CATEGORIES.length,
@@ -519,8 +597,25 @@ function verifyGasSchemaConstantsAlignment(): void {
     );
   }
 
+  return {
+    categoryCount: gasCategories.length,
+    statusCount: gasStatuses.length,
+  };
+}
+
+/**
+ * 6. gas/Code.gs の VALID_CATEGORIES / VALID_STATUSES と src/types/sake.ts の完全一致検査
+ */
+function verifyGasSchemaConstantsAlignment(): void {
+  console.log('--- 6. GAS VALID_CATEGORIES / VALID_STATUSES 一致検査 ---');
+  const gasPath = path.resolve(process.cwd(), 'gas', 'Code.gs');
+  assert(fs.existsSync(gasPath), 'gas/Code.gs が見つかりません');
+
+  const gasSource = fs.readFileSync(gasPath, 'utf8');
+  const { categoryCount, statusCount } = verifyGasSchemaConstantsAlignmentFromSource(gasSource);
+
   console.log(
-    `✓ GAS 定数一致検査完了: VALID_CATEGORIES ${gasCategories.length}種・VALID_STATUSES ${gasStatuses.length}種 完全一致`
+    `✓ GAS 定数一致検査完了: VALID_CATEGORIES ${categoryCount}種・VALID_STATUSES ${statusCount}種 完全一致`
   );
 }
 
@@ -548,4 +643,12 @@ function main(): void {
   }
 }
 
-main();
+const entryPath = process.argv[1];
+const isDirectExecution =
+  typeof entryPath === 'string' &&
+  fs.existsSync(entryPath) &&
+  fs.realpathSync(entryPath) === fs.realpathSync(__filename);
+
+if (isDirectExecution) {
+  main();
+}
