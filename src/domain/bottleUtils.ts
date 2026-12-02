@@ -580,3 +580,24 @@ export function detectIntraBatchDuplicates(
     };
   });
 }
+
+/**
+ * 新規・一括登録後の画面遷移先タブ情報
+ */
+export interface PostCreateTabTarget {
+  activeTab: 'inventory' | 'finished';
+  historySubTab?: 'finished' | 'disposed';
+}
+
+/**
+ * 新規・一括登録後の先頭ボトル状態に応じて遷移先のメインタブ・履歴サブタブを決定する純粋関数
+ */
+export function resolveTabAfterCreate(status: BottleStatus): PostCreateTabTarget {
+  if (status === 'finished') {
+    return { activeTab: 'finished', historySubTab: 'finished' };
+  }
+  if (status === 'disposed') {
+    return { activeTab: 'finished', historySubTab: 'disposed' };
+  }
+  return { activeTab: 'inventory' };
+}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { BottleRecord, PhotoRecord, BottleStatus, BackupData } from '../types/sake';
 import {
   getAllBottles,
@@ -260,7 +260,10 @@ export function useCollection(): UseCollectionReturn {
     await refresh();
   }, [refresh]);
 
-  const bottles = allBottles.filter((b) => !b.deleted);
+  const bottles = useMemo(
+    () => allBottles.filter((b) => !b.deleted),
+    [allBottles]
+  );
 
   return {
     bottles,

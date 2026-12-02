@@ -1,5 +1,6 @@
 import {
   BottleRecord,
+  BottleStatus,
   CategoryAttributesMap,
   DescriptionSource,
   ReferencePriceInfo,
@@ -12,6 +13,7 @@ import {
   transitionBottleStatus,
 } from './bottleUtils';
 import { hasVintageYearCategory } from './categories';
+import { filterBottles } from './searchAndFilter';
 import {
   compareBottles,
   generateGroupKey,
@@ -837,5 +839,103 @@ export function buildBottleCountAdjustmentPlan(
     deletedBottleIds,
     resultingTotal: request.targetTotal,
     resultingOpened: request.targetOpened,
+  };
+}
+
+export interface PostCountAdjustmentViewInput {
+  groupKey: string;
+  inventoryBottles: readonly BottleRecord[];
+  filter: {
+    query: string;
+    category: SakeCategory | 'all';
+    status: BottleStatus | 'all';
+  };
+  result: {
+    plan: Pick<BottleCountAdjustmentPlan, 'deletedBottleIds'>;
+    remainingInStockCount: number;
+    remainingOpenedCount: number;
+    updatedBottleMap: Record<string, BottleRecord>;
+  };
+  selectedGroupKeyForSheet: string | null;
+  selectedBottleIdForDetail: string | null;
+}
+
+export interface PostCountAdjustmentViewResolution {
+  notice: string;
+  keepSheetOpen: boolean;
+  keepDetailOpen: boolean;
+  /** 完了通知の表示先 ('detail' | 'sheet' | 'inventory') */
+  noticeTarget: 'detail' | 'sheet' | 'inventory';
+}
+
+/**
+ * 本数調整確定後のシート／詳細モーダル継続可否と完了通知の表示先を判定する純粋関数
+ */
+export function resolvePostCountAdjustmentView(
+  input: PostCountAdjustmentViewInput
+): PostCountAdjustmentViewResolution {
+  const {
+    groupKey,
+    inventoryBottles,
+    filter,
+    result,
+    selectedGroupKeyForSheet,
+    selectedBottleIdForDetail,
+  } = input;
+
+  const notice = `在庫を調整しました（現在 ${result.remainingInStockCount}本・うち開封済み ${result.remainingOpenedCount}本）`;
+
+  // 調整後の再描画で GroupDetailSheet が実際に表示され続けるか（実在庫2本以上かつ現在フィルタに1本以上残るか）を判定
+  const deletedIdSet = new Set(result.plan.deletedBottleIds);
+  const nextGroupInStockBottles = [
+    ...inventoryBottles.filter(
+      (b) =>
+        generateGroupKey(b) === groupKey &&
+        !deletedIdSet.has(b.id) &&
+        result.updatedBottleMap[b.id] === undefined
+    ),
+    ...Object.values(result.updatedBottleMap).filter(
+      (b) => !b.deleted && (b.status === 'unopened' || b.status === 'opened')
+    ),
+  ];
+  const nextFilteredGroupBottles = filterBottles(nextGroupInStockBottles, {
+    query: filter.query,
+    category: filter.category,
+    status: filter.status,
+  });
+  const willSheetRemainVisible =
+    selectedGroupKeyForSheet === groupKey &&
+    result.remainingInStockCount >= 2 &&
+    nextFilteredGroupBottles.length > 0;
+
+  if (selectedBottleIdForDetail !== null) {
+    const isDeleted = deletedIdSet.has(selectedBottleIdForDetail);
+    const updatedRecord = result.updatedBottleMap[selectedBottleIdForDetail];
+    const movedOutOfStock =
+      updatedRecord !== undefined &&
+      (updatedRecord.status === 'finished' || updatedRecord.status === 'disposed');
+
+    if (!isDeleted && !movedOutOfStock) {
+      return {
+        notice,
+        keepDetailOpen: true,
+        keepSheetOpen: willSheetRemainVisible,
+        noticeTarget: 'detail',
+      };
+    }
+
+    return {
+      notice,
+      keepDetailOpen: false,
+      keepSheetOpen: willSheetRemainVisible,
+      noticeTarget: willSheetRemainVisible ? 'sheet' : 'inventory',
+    };
+  }
+
+  return {
+    notice,
+    keepDetailOpen: false,
+    keepSheetOpen: willSheetRemainVisible,
+    noticeTarget: willSheetRemainVisible ? 'sheet' : 'inventory',
   };
 }

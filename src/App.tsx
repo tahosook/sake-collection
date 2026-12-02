@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { useCollection } from './storage/useCollection';
 import { BottleRecord, PhotoRecord, SakeCategory, BottleStatus } from './types/sake';
 import { BottleGroup, generateGroupKey, groupBottlesForDisplay } from './domain/sortAndGroup';
@@ -7,20 +7,14 @@ import {
   createNewBottle,
   createBottlesBatch,
   CreateBottleInput,
+  resolveTabAfterCreate,
 } from './domain/bottleUtils';
 import {
   CountAdjustmentRequest,
   getHistoryCountsForGroup,
   getInStockBottlesForGroup,
+  resolvePostCountAdjustmentView,
 } from './domain/bottleCountAdjustment';
-import {
-  isBottleBulkOpenEligible,
-  sanitizeSelectedBottleIds,
-  toggleBottleSelection,
-  toggleGroupUnopenedSelection,
-  selectAllEligibleBottles,
-  resolveSelectedBottlesForPreview,
-} from './domain/bulkOpen';
 import {
   ExplanationCorrectionProposal,
   applyExplanationCorrection,
@@ -31,6 +25,7 @@ import {
   applyReferencePriceEstimate,
   toReferencePriceEstimateTarget,
 } from './domain/referencePriceEstimate';
+import { useBulkOpenSelection } from './hooks/useBulkOpenSelection';
 import { Navigation, TabKey } from './components/Navigation';
 import { SearchBar } from './components/SearchBar';
 import { BottleGrid } from './components/BottleGrid';
@@ -45,13 +40,8 @@ import { BottleCountAdjustmentModal } from './components/BottleCountAdjustmentMo
 import { ExplanationCorrectionModal } from './components/ExplanationCorrectionModal';
 import { ReferencePriceEstimateModal } from './components/ReferencePriceEstimateModal';
 import { FoodPairingConsultModal } from './components/FoodPairingConsultModal';
-import { executeFullSync } from './services/syncService';
-import { SAMPLE_BOTTLES } from './data/sampleData';
-import {
-  CloudIcon,
-  ArrowPathIcon,
-  SparklesIcon,
-} from './components/Icons';
+import { EmptyCollectionBanner } from './components/EmptyCollectionBanner';
+import { SparklesIcon } from './components/Icons';
 import { DismissibleBanner } from './components/DismissibleBanner';
 
 export const App: React.FC = () => {
@@ -87,287 +77,310 @@ export const App: React.FC = () => {
   const [inventoryStatusFilter, setInventoryStatusFilter] = useState<BottleStatus | 'all'>('all');
   const [wantToBuyAgainOnly, setWantToBuyAgainOnly] = useState<boolean>(false);
 
-  // モーダル・シート状態
-  const [selectedGroupForSheet, setSelectedGroupForSheet] = useState<BottleGroup | null>(null);
-  const [selectedBottleForDetail, setSelectedBottleForDetail] = useState<BottleRecord | null>(null);
-  const [bottleForExplanationCorrection, setBottleForExplanationCorrection] =
-    useState<BottleRecord | null>(null);
+  // モーダル・シート対象参照（ID / キー参照）と通知状態
+  const [selectedGroupKeyForSheet, setSelectedGroupKeyForSheet] = useState<string | null>(null);
+  const [selectedBottleIdForDetail, setSelectedBottleIdForDetail] = useState<string | null>(null);
+  const [explanationCorrectionBottleId, setExplanationCorrectionBottleId] = useState<string | null>(
+    null
+  );
   const [detailExplanationNotice, setDetailExplanationNotice] = useState<string | null>(null);
-  const [bottleForReferencePriceEstimate, setBottleForReferencePriceEstimate] =
-    useState<BottleRecord | null>(null);
+  const [referencePriceEstimateBottleId, setReferencePriceEstimateBottleId] = useState<
+    string | null
+  >(null);
   const [detailReferencePriceNotice, setDetailReferencePriceNotice] = useState<string | null>(null);
   const [adjustmentTargetGroupKey, setAdjustmentTargetGroupKey] = useState<string | null>(null);
   const [inventoryAdjustmentNotice, setInventoryAdjustmentNotice] = useState<string | null>(null);
   const [sheetAdjustmentNotice, setSheetAdjustmentNotice] = useState<string | null>(null);
   const [detailAdjustmentNotice, setDetailAdjustmentNotice] = useState<string | null>(null);
   const [isFormModalOpen, setIsFormModalOpen] = useState<boolean>(false);
-  const [editingBottle, setEditingBottle] = useState<BottleRecord | null>(null);
+  const [editingBottleId, setEditingBottleId] = useState<string | null>(null);
   const [isFoodPairingModalOpen, setIsFoodPairingModalOpen] = useState<boolean>(false);
 
-  // まとめて開封（選択モード）状態
-  const [isSelectionMode, setIsSelectionMode] = useState<boolean>(false);
-  const [selectedBottleIds, setSelectedBottleIds] = useState<Set<string>>(() => new Set());
-  const [isBulkOpenConfirmOpen, setIsBulkOpenConfirmOpen] = useState<boolean>(false);
-  const [previousStatusFilterBeforeSelection, setPreviousStatusFilterBeforeSelection] = useState<
-    BottleStatus | 'all' | null
-  >(null);
-  const [bulkOpenNotice, setBulkOpenNotice] = useState<string | null>(null);
+  // 1. ボトル索引と各状態ごとの分類（deleted は既に除外済み）
+  const bottlesById = useMemo(() => new Map(bottles.map((b) => [b.id, b])), [bottles]);
 
-  // 空端末時のワンタップ復元状態
-  const [isRestoring, setIsRestoring] = useState<boolean>(false);
-  const [restoreProgress, setRestoreProgress] = useState<string | null>(null);
-  const [restoreError, setRestoreError] = useState<string | null>(null);
-
-  const handleRestoreFromCloud = async () => {
-    if (isRestoring) return;
-    setIsRestoring(true);
-    setRestoreProgress('同期を開始中...');
-    setRestoreError(null);
-    try {
-      await executeFullSync({
-        onProgress: (p) => setRestoreProgress(p.message),
-      });
-      await refresh();
-    } catch (err) {
-      setRestoreError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsRestoring(false);
-      setRestoreProgress(null);
-    }
-  };
-
-  // 1. 各状態ごとのボトル分類（deleted は既に除外済み）
-  const inventoryBottles = bottles.filter(
-    (b) => b.status === 'unopened' || b.status === 'opened'
+  const inventoryBottles = useMemo(
+    () => bottles.filter((b) => b.status === 'unopened' || b.status === 'opened'),
+    [bottles]
   );
-  const finishedBottles = bottles.filter((b) => b.status === 'finished');
-  const disposedBottles = bottles.filter((b) => b.status === 'disposed');
+  const finishedBottles = useMemo(
+    () => bottles.filter((b) => b.status === 'finished'),
+    [bottles]
+  );
+  const disposedBottles = useMemo(
+    () => bottles.filter((b) => b.status === 'disposed'),
+    [bottles]
+  );
 
   // 2. 検索・絞り込みの適用
   // (a) いま家にある酒
-  const filteredInventoryBottles = filterBottles(inventoryBottles, {
-    query: searchQuery,
-    category: selectedCategory,
-    status: inventoryStatusFilter,
-  });
-  const inventoryGroups = groupBottlesForDisplay(filteredInventoryBottles);
+  const filteredInventoryBottles = useMemo(
+    () =>
+      filterBottles(inventoryBottles, {
+        query: searchQuery,
+        category: selectedCategory,
+        status: inventoryStatusFilter,
+      }),
+    [inventoryBottles, searchQuery, selectedCategory, inventoryStatusFilter]
+  );
+  const inventoryGroups = useMemo(
+    () => groupBottlesForDisplay(filteredInventoryBottles),
+    [filteredInventoryBottles]
+  );
 
   // (b) 飲んだ記録
-  const filteredFinishedBottles = filterBottles(finishedBottles, {
-    query: searchQuery,
-    category: selectedCategory,
-    wantToBuyAgainOnly,
-  });
+  const filteredFinishedBottles = useMemo(
+    () =>
+      filterBottles(finishedBottles, {
+        query: searchQuery,
+        category: selectedCategory,
+        wantToBuyAgainOnly,
+      }),
+    [finishedBottles, searchQuery, selectedCategory, wantToBuyAgainOnly]
+  );
 
   // (c) 手放した酒
-  const filteredDisposedBottles = filterBottles(disposedBottles, {
-    query: searchQuery,
-    category: selectedCategory,
+  const filteredDisposedBottles = useMemo(
+    () =>
+      filterBottles(disposedBottles, {
+        query: searchQuery,
+        category: selectedCategory,
+      }),
+    [disposedBottles, searchQuery, selectedCategory]
+  );
+
+  // まとめて開封（選択モード）フック
+  const handleBeforeEnterSelectionMode = useCallback(() => {
+    setInventoryAdjustmentNotice(null);
+    setAdjustmentTargetGroupKey(null);
+    setSelectedGroupKeyForSheet(null);
+    setSelectedBottleIdForDetail(null);
+  }, []);
+
+  const handleAfterExitSelectionMode = useCallback(() => {
+    setSelectedGroupKeyForSheet(null);
+  }, []);
+
+  const {
+    isSelectionMode,
+    isBulkOpenConfirmOpen,
+    setIsBulkOpenConfirmOpen,
+    bulkOpenNotice,
+    dismissBulkOpenNotice,
+    hasUnopenedInInventory,
+    effectiveSelectedBottleIds,
+    selectedBottlesForPreview,
+    visibleUnopenedCount,
+    enterSelectionMode,
+    exitSelectionMode,
+    clearPreviousStatusFilter,
+    selectAllVisibleUnopened,
+    clearSelection,
+    toggleBottle,
+    toggleGroupUnopened,
+    confirmBulkOpen,
+  } = useBulkOpenSelection({
+    bottles,
+    inventoryBottles,
+    filteredInventoryBottles,
+    inventoryStatusFilter,
+    onInventoryStatusFilterChange: setInventoryStatusFilter,
+    onBulkOpenBottles: bulkOpenBottles,
+    onBeforeEnterSelectionMode: handleBeforeEnterSelectionMode,
+    onAfterExitSelectionMode: handleAfterExitSelectionMode,
   });
 
-  // まとめて開封用の導出値
-  const hasUnopenedInInventory = inventoryBottles.some(isBottleBulkOpenEligible);
-  const effectiveSelectedBottleIds = sanitizeSelectedBottleIds(selectedBottleIds, bottles);
-  const selectedBottlesForPreview = resolveSelectedBottlesForPreview(
-    bottles,
-    effectiveSelectedBottleIds
+  // 3. モーダル・シート対象の最新値導出
+  const activeGroupForSheet = useMemo(
+    () =>
+      selectedGroupKeyForSheet
+        ? inventoryGroups.find((g) => g.groupKey === selectedGroupKeyForSheet) ?? null
+        : null,
+    [selectedGroupKeyForSheet, inventoryGroups]
   );
-  const visibleUnopenedCount = filteredInventoryBottles.filter(isBottleBulkOpenEligible).length;
-  const activeGroupForSheet = selectedGroupForSheet
-    ? inventoryGroups.find((g) => g.groupKey === selectedGroupForSheet.groupKey) ?? null
-    : null;
-  const activeGroupFullBottles = activeGroupForSheet
-    ? getInStockBottlesForGroup(inventoryBottles, activeGroupForSheet.groupKey)
-    : [];
-  const activeGroupInventorySummary = activeGroupForSheet
-    ? {
-        total: activeGroupFullBottles.length,
-        opened: activeGroupFullBottles.filter((b) => b.status === 'opened').length,
-        unopened: activeGroupFullBottles.filter((b) => b.status === 'unopened').length,
-      }
-    : null;
+
+  const activeGroupFullBottles = useMemo(
+    () =>
+      activeGroupForSheet
+        ? getInStockBottlesForGroup(inventoryBottles, activeGroupForSheet.groupKey)
+        : [],
+    [activeGroupForSheet, inventoryBottles]
+  );
+
+  const activeGroupInventorySummary = useMemo(
+    () =>
+      activeGroupForSheet
+        ? {
+            total: activeGroupFullBottles.length,
+            opened: activeGroupFullBottles.filter((b) => b.status === 'opened').length,
+            unopened: activeGroupFullBottles.filter((b) => b.status === 'unopened').length,
+          }
+        : null,
+    [activeGroupForSheet, activeGroupFullBottles]
+  );
+
+  const selectedBottleForDetail = useMemo(
+    () => (selectedBottleIdForDetail ? bottlesById.get(selectedBottleIdForDetail) ?? null : null),
+    [selectedBottleIdForDetail, bottlesById]
+  );
 
   const isDetailInStock =
     selectedBottleForDetail !== null &&
     !selectedBottleForDetail.deleted &&
     (selectedBottleForDetail.status === 'unopened' || selectedBottleForDetail.status === 'opened');
-  const detailGroupFullBottles =
-    isDetailInStock && selectedBottleForDetail
-      ? getInStockBottlesForGroup(inventoryBottles, generateGroupKey(selectedBottleForDetail))
-      : [];
-  const detailGroupInventorySummary = isDetailInStock
-    ? {
-        total: detailGroupFullBottles.length,
-        opened: detailGroupFullBottles.filter((b) => b.status === 'opened').length,
-        unopened: detailGroupFullBottles.filter((b) => b.status === 'unopened').length,
-      }
-    : null;
 
-  const adjustmentTargetInStockBottles = adjustmentTargetGroupKey
-    ? getInStockBottlesForGroup(inventoryBottles, adjustmentTargetGroupKey)
-    : [];
-  const adjustmentTargetFilteredCount = adjustmentTargetGroupKey
-    ? getInStockBottlesForGroup(filteredInventoryBottles, adjustmentTargetGroupKey).length
-    : undefined;
-  const adjustmentTargetHistoryCounts = adjustmentTargetGroupKey
-    ? getHistoryCountsForGroup(bottles, adjustmentTargetGroupKey)
-    : { finished: 0, disposed: 0 };
+  const detailGroupFullBottles = useMemo(
+    () =>
+      isDetailInStock && selectedBottleForDetail
+        ? getInStockBottlesForGroup(inventoryBottles, generateGroupKey(selectedBottleForDetail))
+        : [],
+    [isDetailInStock, selectedBottleForDetail, inventoryBottles]
+  );
 
-  // 選択モードの開始・終了ハンドラー
-  const handleEnterSelectionMode = () => {
-    if (!hasUnopenedInInventory) return;
-    setBulkOpenNotice(null);
-    setInventoryAdjustmentNotice(null);
-    setAdjustmentTargetGroupKey(null);
-    setSelectedBottleIds(new Set());
-    setSelectedGroupForSheet(null);
-    setSelectedBottleForDetail(null);
-    if (inventoryStatusFilter === 'opened') {
-      setPreviousStatusFilterBeforeSelection('opened');
-      setInventoryStatusFilter('unopened');
-    } else {
-      setPreviousStatusFilterBeforeSelection(null);
-    }
-    setIsSelectionMode(true);
-  };
+  const detailGroupInventorySummary = useMemo(
+    () =>
+      isDetailInStock
+        ? {
+            total: detailGroupFullBottles.length,
+            opened: detailGroupFullBottles.filter((b) => b.status === 'opened').length,
+            unopened: detailGroupFullBottles.filter((b) => b.status === 'unopened').length,
+          }
+        : null,
+    [isDetailInStock, detailGroupFullBottles]
+  );
 
-  const handleExitSelectionMode = (options: { restoreStatusFilter?: boolean } = {}) => {
-    setIsSelectionMode(false);
-    setSelectedBottleIds(new Set());
-    setIsBulkOpenConfirmOpen(false);
-    setSelectedGroupForSheet(null);
-    if (options.restoreStatusFilter && previousStatusFilterBeforeSelection !== null) {
-      setInventoryStatusFilter(previousStatusFilterBeforeSelection);
-    }
-    setPreviousStatusFilterBeforeSelection(null);
-  };
+  const adjustmentTargetInStockBottles = useMemo(
+    () =>
+      adjustmentTargetGroupKey
+        ? getInStockBottlesForGroup(inventoryBottles, adjustmentTargetGroupKey)
+        : [],
+    [adjustmentTargetGroupKey, inventoryBottles]
+  );
+
+  const adjustmentTargetFilteredCount = useMemo(
+    () =>
+      adjustmentTargetGroupKey
+        ? getInStockBottlesForGroup(filteredInventoryBottles, adjustmentTargetGroupKey).length
+        : undefined,
+    [adjustmentTargetGroupKey, filteredInventoryBottles]
+  );
+
+  const adjustmentTargetHistoryCounts = useMemo(
+    () =>
+      adjustmentTargetGroupKey
+        ? getHistoryCountsForGroup(bottles, adjustmentTargetGroupKey)
+        : { finished: 0, disposed: 0 },
+    [adjustmentTargetGroupKey, bottles]
+  );
+
+  const bottleForExplanationCorrection = useMemo(
+    () =>
+      explanationCorrectionBottleId
+        ? bottlesById.get(explanationCorrectionBottleId) ?? null
+        : null,
+    [explanationCorrectionBottleId, bottlesById]
+  );
+
+  const explanationCorrectionTarget = useMemo(
+    () =>
+      bottleForExplanationCorrection
+        ? toExplanationCorrectionTarget(bottleForExplanationCorrection)
+        : null,
+    [bottleForExplanationCorrection]
+  );
+
+  const bottleForReferencePriceEstimate = useMemo(
+    () =>
+      referencePriceEstimateBottleId
+        ? bottlesById.get(referencePriceEstimateBottleId) ?? null
+        : null,
+    [referencePriceEstimateBottleId, bottlesById]
+  );
+
+  const referencePriceEstimateTarget = useMemo(
+    () =>
+      bottleForReferencePriceEstimate
+        ? toReferencePriceEstimateTarget(bottleForReferencePriceEstimate)
+        : null,
+    [bottleForReferencePriceEstimate]
+  );
+
+  const editingBottle = useMemo(
+    () => (editingBottleId ? bottlesById.get(editingBottleId) ?? null : null),
+    [editingBottleId, bottlesById]
+  );
 
   const handleInventoryStatusFilterChange = (status: BottleStatus | 'all') => {
     setInventoryStatusFilter(status);
     if (isSelectionMode) {
-      setPreviousStatusFilterBeforeSelection(null);
+      clearPreviousStatusFilter();
     }
   };
 
   const handleSelectTab = (tab: TabKey) => {
     if (tab !== 'inventory' && isSelectionMode) {
-      handleExitSelectionMode({ restoreStatusFilter: true });
+      exitSelectionMode({ restoreStatusFilter: true });
     }
     setActiveTab(tab);
-  };
-
-  const handleSelectAllVisibleUnopened = () => {
-    setSelectedBottleIds((prev) => selectAllEligibleBottles(prev, filteredInventoryBottles));
-  };
-
-  const handleClearSelection = () => {
-    setSelectedBottleIds(new Set());
-  };
-
-  const handleConfirmBulkOpen = async (openedDate: string | null) => {
-    const targetIds = selectedBottlesForPreview.map((b) => b.id);
-    const result = await bulkOpenBottles(targetIds, openedDate);
-    const updatedCount = result.updatedBottles.length;
-    handleExitSelectionMode({ restoreStatusFilter: true });
-    if (updatedCount > 0) {
-      setBulkOpenNotice(
-        `${updatedCount}本を開封済みに変更しました（開封日: ${openedDate ?? '未設定'}）`
-      );
-    } else {
-      setBulkOpenNotice('対象となる未開封のボトルがありませんでした');
-    }
   };
 
   // グループタップ時のハンドラー（通常: 1本なら詳細/2本以上ならシート、選択モード: 未開封を1本単位で選択）
   const handleSelectGroup = (group: BottleGroup) => {
     if (isSelectionMode) {
       if (group.bottles.length === 1 && group.bottles[0]) {
-        const target = group.bottles[0];
-        if (isBottleBulkOpenEligible(target)) {
-          setSelectedBottleIds((prev) => toggleBottleSelection(prev, target));
-        }
-      } else if (group.bottles.some(isBottleBulkOpenEligible)) {
-        setSelectedGroupForSheet(group);
+        toggleBottle(group.bottles[0]);
+      } else if (group.bottles.some((b) => !b.deleted && b.status === 'unopened')) {
+        setSelectedGroupKeyForSheet(group.groupKey);
       }
       return;
     }
 
     if (group.bottles.length === 1 && group.bottles[0]) {
       setDetailAdjustmentNotice(null);
-      setSelectedBottleForDetail(group.bottles[0]);
+      setSelectedBottleIdForDetail(group.bottles[0].id);
     } else {
       setSheetAdjustmentNotice(null);
-      setSelectedGroupForSheet(group);
+      setSelectedGroupKeyForSheet(group.groupKey);
     }
   };
 
   // 本数の直接調整を確定保存
   const handleConfirmCountAdjustment = async (request: CountAdjustmentRequest) => {
     const result = await adjustBottleCounts(request);
-    const notice = `在庫を調整しました（現在 ${result.remainingInStockCount}本・うち開封済み ${result.remainingOpenedCount}本）`;
     setAdjustmentTargetGroupKey(null);
 
-    // 調整後の再描画で GroupDetailSheet が実際に表示され続けるか（実在庫2本以上かつ現在フィルタに1本以上残るか）を判定
-    const deletedIdSet = new Set(result.plan.deletedBottleIds);
-    const nextGroupInStockBottles = [
-      ...inventoryBottles.filter(
-        (b) =>
-          generateGroupKey(b) === request.groupKey &&
-          !deletedIdSet.has(b.id) &&
-          result.updatedBottleMap[b.id] === undefined
-      ),
-      ...Object.values(result.updatedBottleMap).filter(
-        (b) => !b.deleted && (b.status === 'unopened' || b.status === 'opened')
-      ),
-    ];
-    const nextFilteredGroupBottles = filterBottles(nextGroupInStockBottles, {
-      query: searchQuery,
-      category: selectedCategory,
-      status: inventoryStatusFilter,
+    const view = resolvePostCountAdjustmentView({
+      groupKey: request.groupKey,
+      inventoryBottles,
+      filter: {
+        query: searchQuery,
+        category: selectedCategory,
+        status: inventoryStatusFilter,
+      },
+      result,
+      selectedGroupKeyForSheet,
+      selectedBottleIdForDetail,
     });
-    const willSheetRemainVisible =
-      Boolean(selectedGroupForSheet) &&
-      result.remainingInStockCount >= 2 &&
-      nextFilteredGroupBottles.length > 0;
 
-    const finalizeSheetOrInventoryNotice = () => {
-      if (willSheetRemainVisible) {
-        setSheetAdjustmentNotice(notice);
-      } else {
-        setSelectedGroupForSheet(null);
-        setSheetAdjustmentNotice(null);
-        setInventoryAdjustmentNotice(notice);
-      }
-    };
-
-    if (selectedBottleForDetail) {
-      const detailId = selectedBottleForDetail.id;
-      const isDeleted = deletedIdSet.has(detailId);
-      const updatedRecord = result.updatedBottleMap[detailId];
-      const movedOutOfStock =
-        updatedRecord !== undefined &&
-        (updatedRecord.status === 'finished' || updatedRecord.status === 'disposed');
-
-      if (isDeleted || movedOutOfStock) {
-        setSelectedBottleForDetail(null);
-        setDetailExplanationNotice(null);
-        setDetailReferencePriceNotice(null);
-        setDetailAdjustmentNotice(null);
-        finalizeSheetOrInventoryNotice();
-      } else {
-        if (updatedRecord) {
-          setSelectedBottleForDetail(updatedRecord);
-        }
-        setDetailAdjustmentNotice(notice);
-        if (selectedGroupForSheet && !willSheetRemainVisible) {
-          setSelectedGroupForSheet(null);
-          setSheetAdjustmentNotice(null);
-        }
-      }
-      return;
+    if (!view.keepDetailOpen) {
+      setSelectedBottleIdForDetail(null);
+      setDetailExplanationNotice(null);
+      setDetailReferencePriceNotice(null);
+      setDetailAdjustmentNotice(null);
     }
 
-    finalizeSheetOrInventoryNotice();
+    if (!view.keepSheetOpen) {
+      setSelectedGroupKeyForSheet(null);
+      setSheetAdjustmentNotice(null);
+    }
+
+    if (view.noticeTarget === 'detail') {
+      setDetailAdjustmentNotice(view.notice);
+    } else if (view.noticeTarget === 'sheet') {
+      setSheetAdjustmentNotice(view.notice);
+    } else {
+      setInventoryAdjustmentNotice(view.notice);
+    }
   };
 
   // 詳細モーダルから「また買いたい」のトグル
@@ -378,7 +391,6 @@ export const App: React.FC = () => {
       updatedAt: new Date().toISOString(),
     };
     await updateBottle(updated);
-    setSelectedBottleForDetail(updated);
   };
 
   // 状態変更ハンドラー
@@ -388,12 +400,9 @@ export const App: React.FC = () => {
     dateOverride?: string | null
   ) => {
     const res = await changeBottleStatus(bottleId, newStatus, dateOverride);
-    if (res) {
-      setSelectedBottleForDetail(res);
+    if (res && selectedGroupKeyForSheet) {
       // シート表示中の場合は閉じる
-      if (selectedGroupForSheet) {
-        setSelectedGroupForSheet(null);
-      }
+      setSelectedGroupKeyForSheet(null);
     }
     return res;
   };
@@ -402,7 +411,7 @@ export const App: React.FC = () => {
   const handleOpenEdit = (bottle: BottleRecord) => {
     setDetailExplanationNotice(null);
     setDetailReferencePriceNotice(null);
-    setEditingBottle(bottle);
+    setEditingBottleId(bottle.id);
     setIsFormModalOpen(true);
   };
 
@@ -413,11 +422,8 @@ export const App: React.FC = () => {
     if (!bottleForExplanationCorrection) return;
     const updated = applyExplanationCorrection(bottleForExplanationCorrection, proposal);
     await updateBottle(updated);
-    if (selectedBottleForDetail?.id === updated.id) {
-      setSelectedBottleForDetail(updated);
-    }
     setDetailExplanationNotice('指定されたURLの内容をもとに説明を更新しました。');
-    setBottleForExplanationCorrection(null);
+    setExplanationCorrectionBottleId(null);
   };
 
   // 詳細画面からの相場目安再推定を確定保存
@@ -427,20 +433,27 @@ export const App: React.FC = () => {
     if (!bottleForReferencePriceEstimate) return;
     const updated = applyReferencePriceEstimate(bottleForReferencePriceEstimate, proposal);
     await updateBottle(updated);
-    if (selectedBottleForDetail?.id === updated.id) {
-      setSelectedBottleForDetail(updated);
-    }
     setDetailReferencePriceNotice('相場目安を更新しました。');
-    setBottleForReferencePriceEstimate(null);
+    setReferencePriceEstimateBottleId(null);
   };
 
   // 新規登録モーダルを開く
   const handleOpenCreate = () => {
     if (isSelectionMode) {
-      handleExitSelectionMode({ restoreStatusFilter: true });
+      exitSelectionMode({ restoreStatusFilter: true });
     }
-    setEditingBottle(null);
+    setEditingBottleId(null);
     setIsFormModalOpen(true);
+  };
+
+  // 新規・一括登録後の画面遷移と詳細表示 (PR #5 規則)
+  const navigateAfterRegister = (bottle: BottleRecord) => {
+    const nextTab = resolveTabAfterCreate(bottle.status);
+    setActiveTab(nextTab.activeTab);
+    if (nextTab.historySubTab) {
+      setHistorySubTab(nextTab.historySubTab);
+    }
+    setSelectedBottleIdForDetail(bottle.id);
   };
 
   // フォーム送信ハンドラー（新規または更新、複数本一括・写真対応）
@@ -457,48 +470,19 @@ export const App: React.FC = () => {
     if ('id' in data) {
       // 既存ボトルの更新
       await saveBottleAndPhotos(data, draftPhotos);
-      if (selectedBottleForDetail?.id === data.id) {
-        setSelectedBottleForDetail(data);
+    } else if (quantity > 1) {
+      // 複数本一括登録
+      const batch = createBottlesBatch(data, quantity);
+      await saveBottlesBatch(batch.bottles, draftPhotos, batch.photosToClone);
+      if (batch.bottles[0]) {
+        navigateAfterRegister(batch.bottles[0]);
       }
     } else {
-      // 新規登録
-      if (quantity > 1) {
-        // 複数本一括登録
-        const batch = createBottlesBatch(data, quantity);
-        await saveBottlesBatch(batch.bottles, draftPhotos, batch.photosToClone);
-
-        // 状態に応じた一覧画面へ切り替え (PR #5 規則)
-        const firstBottle = batch.bottles[0];
-        if (firstBottle) {
-          if (firstBottle.status === 'finished') {
-            setActiveTab('finished');
-            setHistorySubTab('finished');
-          } else if (firstBottle.status === 'disposed') {
-            setActiveTab('finished');
-            setHistorySubTab('disposed');
-          } else {
-            setActiveTab('inventory');
-          }
-          setSelectedBottleForDetail(firstBottle);
-        }
-      } else {
-        // 1本登録
-        const newBottle = createNewBottle(data);
-        const syncedPhotos = draftPhotos.map((p) => ({ ...p, bottleId: newBottle.id }));
-        await saveBottleAndPhotos(newBottle, syncedPhotos);
-
-        // 状態に応じた一覧画面へ切り替え (PR #5 規則)
-        if (newBottle.status === 'finished') {
-          setActiveTab('finished');
-          setHistorySubTab('finished');
-        } else if (newBottle.status === 'disposed') {
-          setActiveTab('finished');
-          setHistorySubTab('disposed');
-        } else {
-          setActiveTab('inventory');
-        }
-        setSelectedBottleForDetail(newBottle);
-      }
+      // 1本登録
+      const newBottle = createNewBottle(data);
+      const syncedPhotos = draftPhotos.map((p) => ({ ...p, bottleId: newBottle.id }));
+      await saveBottleAndPhotos(newBottle, syncedPhotos);
+      navigateAfterRegister(newBottle);
     }
   };
 
@@ -508,20 +492,8 @@ export const App: React.FC = () => {
     photosToSave: PhotoRecord[]
   ) => {
     await saveBottlesBatch(bottlesToSave, photosToSave, []);
-
-    // 状態に応じた一覧画面へ切り替え (PR #5 規則)
-    const firstBottle = bottlesToSave[0];
-    if (firstBottle) {
-      if (firstBottle.status === 'finished') {
-        setActiveTab('finished');
-        setHistorySubTab('finished');
-      } else if (firstBottle.status === 'disposed') {
-        setActiveTab('finished');
-        setHistorySubTab('disposed');
-      } else {
-        setActiveTab('inventory');
-      }
-      setSelectedBottleForDetail(firstBottle);
+    if (bottlesToSave[0]) {
+      navigateAfterRegister(bottlesToSave[0]);
     }
   };
 
@@ -565,63 +537,11 @@ export const App: React.FC = () => {
 
         {/* データゼロ時の初期案内バナー（未読込・空端末対応） */}
         {!isLoading && allBottles.length === 0 && (
-          <div className="max-w-md mx-auto bg-white p-5 rounded-2xl border border-stone-200 shadow-sm text-center space-y-3">
-            <div className="w-10 h-10 mx-auto rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-center justify-center">
-              <CloudIcon className="w-6 h-6" />
-            </div>
-            <h2 className="text-base font-bold text-stone-900">
-              お酒のコレクションがありません
-            </h2>
-            <p className="text-xs text-stone-600 leading-relaxed">
-              クラウドからデータを同期して復元するか、新しいお酒を登録してください。
-            </p>
-
-            {restoreError && (
-              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl font-medium text-left whitespace-pre-line">
-                復元に失敗しました: {restoreError}
-              </div>
-            )}
-
-            <div className="pt-2 flex flex-col gap-2.5">
-              {/* 最優先: クラウドからデータを復元（今すぐ同期） */}
-              <button
-                type="button"
-                onClick={handleRestoreFromCloud}
-                disabled={isRestoring}
-                className="w-full min-h-[48px] bg-stone-900 hover:bg-stone-800 active:bg-black disabled:bg-stone-400 text-white font-bold text-sm py-3 px-4 rounded-xl transition flex items-center justify-center gap-2 shadow-sm"
-              >
-                {isRestoring ? (
-                  <>
-                    <ArrowPathIcon className="w-5 h-5 animate-spin" />
-                    <span>{restoreProgress || 'クラウドから復元中...'}</span>
-                  </>
-                ) : (
-                  <>
-                    <CloudIcon className="w-5 h-5 text-amber-400" />
-                    <span>クラウドからデータを復元（今すぐ同期）</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleOpenCreate}
-                disabled={isRestoring}
-                className="w-full min-h-touch bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-xs py-2.5 rounded-xl border border-stone-300 transition"
-              >
-                最初のお酒を手入力登録する
-              </button>
-
-              <button
-                type="button"
-                onClick={resetWithSampleData}
-                disabled={isRestoring}
-                className="w-full min-h-touch bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-xs py-2.5 rounded-xl transition"
-              >
-                受入確認用サンプルデータを読み込む（{SAMPLE_BOTTLES.length}本）
-              </button>
-            </div>
-          </div>
+          <EmptyCollectionBanner
+            onSyncComplete={refresh}
+            onOpenCreate={handleOpenCreate}
+            onResetSampleData={resetWithSampleData}
+          />
         )}
 
         {/* 検索・絞り込みバー（設定タブ以外で表示） */}
@@ -653,7 +573,7 @@ export const App: React.FC = () => {
                 {bulkOpenNotice && !isSelectionMode && (
                   <DismissibleBanner
                     message={bulkOpenNotice}
-                    onDismiss={() => setBulkOpenNotice(null)}
+                    onDismiss={dismissBulkOpenNotice}
                     dismissAriaLabel="通知を閉じる"
                     className="p-3"
                   />
@@ -681,7 +601,7 @@ export const App: React.FC = () => {
                   {!isSelectionMode && hasUnopenedInInventory && (
                     <button
                       type="button"
-                      onClick={handleEnterSelectionMode}
+                      onClick={enterSelectionMode}
                       className="min-h-touch px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs rounded-xl transition shrink-0"
                     >
                       まとめて開封
@@ -697,7 +617,7 @@ export const App: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={handleSelectAllVisibleUnopened}
+                        onClick={selectAllVisibleUnopened}
                         disabled={visibleUnopenedCount === 0}
                         className="min-h-touch px-3 py-1.5 bg-white hover:bg-emerald-100 disabled:opacity-50 border border-emerald-300 text-emerald-900 font-semibold text-xs rounded-xl transition"
                       >
@@ -705,7 +625,7 @@ export const App: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={handleClearSelection}
+                        onClick={clearSelection}
                         disabled={effectiveSelectedBottleIds.size === 0}
                         className="min-h-touch px-3 py-1.5 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-300 text-stone-700 font-semibold text-xs rounded-xl transition"
                       >
@@ -713,7 +633,7 @@ export const App: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleExitSelectionMode({ restoreStatusFilter: true })}
+                        onClick={() => exitSelectionMode({ restoreStatusFilter: true })}
                         className="min-h-touch px-3 py-1.5 bg-stone-200 hover:bg-stone-300 text-stone-800 font-semibold text-xs rounded-xl transition ml-auto"
                       >
                         キャンセル
@@ -770,7 +690,7 @@ export const App: React.FC = () => {
                   <BottleHistoryList
                     bottles={filteredFinishedBottles}
                     photos={photos}
-                    onSelectBottle={setSelectedBottleForDetail}
+                    onSelectBottle={(bottle) => setSelectedBottleIdForDetail(bottle.id)}
                     emptyMessage={
                       finishedBottles.length === 0
                         ? '飲み切ったお酒の記録はありません'
@@ -786,7 +706,7 @@ export const App: React.FC = () => {
                   <BottleHistoryList
                     bottles={filteredDisposedBottles}
                     photos={photos}
-                    onSelectBottle={setSelectedBottleForDetail}
+                    onSelectBottle={(bottle) => setSelectedBottleIdForDetail(bottle.id)}
                     emptyMessage="手放したお酒の記録はありません"
                     type="disposed"
                   />
@@ -818,21 +738,17 @@ export const App: React.FC = () => {
           key={activeGroupForSheet.groupKey}
           group={activeGroupForSheet}
           onClose={() => {
-            setSelectedGroupForSheet(null);
+            setSelectedGroupKeyForSheet(null);
             setSheetAdjustmentNotice(null);
           }}
           onSelectBottle={(bottle) => {
             setDetailAdjustmentNotice(null);
-            setSelectedBottleForDetail(bottle);
+            setSelectedBottleIdForDetail(bottle.id);
           }}
           selectionMode={isSelectionMode}
           selectedBottleIds={effectiveSelectedBottleIds}
-          onToggleBottle={(bottle) => {
-            setSelectedBottleIds((prev) => toggleBottleSelection(prev, bottle));
-          }}
-          onToggleAllUnopened={(group) => {
-            setSelectedBottleIds((prev) => toggleGroupUnopenedSelection(prev, group));
-          }}
+          onToggleBottle={toggleBottle}
+          onToggleAllUnopened={toggleGroupUnopened}
           fullInventorySummary={activeGroupInventorySummary}
           onOpenCountAdjustment={(group) => {
             setSheetAdjustmentNotice(null);
@@ -849,7 +765,7 @@ export const App: React.FC = () => {
         isOpen={isBulkOpenConfirmOpen}
         selectedBottles={selectedBottlesForPreview}
         onClose={() => setIsBulkOpenConfirmOpen(false)}
-        onConfirm={handleConfirmBulkOpen}
+        onConfirm={confirmBulkOpen}
       />
 
       {/* ボトル詳細モーダル */}
@@ -859,7 +775,7 @@ export const App: React.FC = () => {
           bottle={selectedBottleForDetail}
           photos={photos}
           onClose={() => {
-            setSelectedBottleForDetail(null);
+            setSelectedBottleIdForDetail(null);
             setDetailExplanationNotice(null);
             setDetailReferencePriceNotice(null);
             setDetailAdjustmentNotice(null);
@@ -867,7 +783,7 @@ export const App: React.FC = () => {
           onEdit={handleOpenEdit}
           onDelete={async (id) => {
             await deleteBottle(id);
-            setSelectedBottleForDetail(null);
+            setSelectedBottleIdForDetail(null);
             setDetailExplanationNotice(null);
             setDetailReferencePriceNotice(null);
             setDetailAdjustmentNotice(null);
@@ -876,13 +792,13 @@ export const App: React.FC = () => {
           onToggleWantToBuyAgain={handleToggleWantToBuyAgain}
           onOpenExplanationCorrection={(bottle) => {
             setDetailExplanationNotice(null);
-            setBottleForExplanationCorrection(bottle);
+            setExplanationCorrectionBottleId(bottle.id);
           }}
           explanationNotice={detailExplanationNotice}
           onDismissExplanationNotice={() => setDetailExplanationNotice(null)}
           onOpenReferencePriceEstimate={(bottle) => {
             setDetailReferencePriceNotice(null);
-            setBottleForReferencePriceEstimate(bottle);
+            setReferencePriceEstimateBottleId(bottle.id);
           }}
           referencePriceNotice={detailReferencePriceNotice}
           onDismissReferencePriceNotice={() => setDetailReferencePriceNotice(null)}
@@ -913,24 +829,24 @@ export const App: React.FC = () => {
       />
 
       {/* 説明の修正モーダル（詳細画面起点） */}
-      {bottleForExplanationCorrection && (
+      {explanationCorrectionTarget && (
         <ExplanationCorrectionModal
           isOpen={true}
-          target={toExplanationCorrectionTarget(bottleForExplanationCorrection)}
+          target={explanationCorrectionTarget}
           mode="save"
-          onClose={() => setBottleForExplanationCorrection(null)}
+          onClose={() => setExplanationCorrectionBottleId(null)}
           onConfirm={handleConfirmExplanationCorrection}
         />
       )}
 
       {/* 相場目安の再推定モーダル（詳細画面起点） */}
-      {bottleForReferencePriceEstimate && (
+      {bottleForReferencePriceEstimate && referencePriceEstimateTarget && (
         <ReferencePriceEstimateModal
           key={bottleForReferencePriceEstimate.id}
           isOpen={true}
-          target={toReferencePriceEstimateTarget(bottleForReferencePriceEstimate)}
+          target={referencePriceEstimateTarget}
           mode="save"
-          onClose={() => setBottleForReferencePriceEstimate(null)}
+          onClose={() => setReferencePriceEstimateBottleId(null)}
           onConfirm={handleConfirmReferencePriceEstimate}
         />
       )}
@@ -945,7 +861,7 @@ export const App: React.FC = () => {
       )}
 
       {/* ボトル登録・編集モーダル */}
-      {isFormModalOpen && (
+      {isFormModalOpen && (editingBottleId === null || editingBottle !== null) && (
         <BottleFormModal
           key={editingBottle ? `edit-${editingBottle.id}` : 'create'}
           initialBottle={editingBottle}
@@ -954,7 +870,7 @@ export const App: React.FC = () => {
           isOpen={isFormModalOpen}
           onClose={() => {
             setIsFormModalOpen(false);
-            setEditingBottle(null);
+            setEditingBottleId(null);
           }}
           onSubmit={handleFormSubmit}
           onBatchSubmit={handleBatchSubmit}
@@ -965,13 +881,13 @@ export const App: React.FC = () => {
       {isSelectionMode ? (
         <BulkOpenActionBar
           selectedCount={effectiveSelectedBottleIds.size}
-          onCancel={() => handleExitSelectionMode({ restoreStatusFilter: true })}
+          onCancel={() => exitSelectionMode({ restoreStatusFilter: true })}
           onProceed={() => setIsBulkOpenConfirmOpen(true)}
         />
       ) : (
         <Navigation
           activeTab={activeTab}
-          isRegisterOpen={isFormModalOpen && !editingBottle}
+          isRegisterOpen={isFormModalOpen && editingBottleId === null}
           onSelectTab={handleSelectTab}
           onOpenCreate={handleOpenCreate}
           inventoryCount={inventoryBottles.length}
