@@ -190,7 +190,7 @@ export interface BackupData {
 下部ナビゲーション（4 タブ：**家にある酒** / **飲んだ記録** / **登録** / **データ管理**）＋モーダル／シートで構成します。
 
 - **家にある酒（一覧）**：
-  - レスポンシブ写真グリッド（`BottleGrid` / `BottleCard`）、同一銘柄のまとめ表示（`GroupDetailSheet`）、種類・状態フィルタ、横断検索（`SearchBar`）。
+  - レスポンシブ写真グリッド（`BottleGrid` / `BottleCard`）、同一銘柄のまとめ表示（`GroupDetailSheet`）、種類・状態フィルタ、横断検索（`SearchBar`）。`BottleCard` の銘柄名直下にはグループ内の相場目安サマリー（同額時は `相場目安 ¥X`、異額時は `¥最小〜¥最大`、未設定時は非表示。購入価格とは非混在）を表示。
   - **まとめて開封（選択モード）**（`BulkOpenActionBar` / `BulkOpenConfirmModal`）：一覧から複数の未開封ボトルを選択し、開封日指定つきで一括開封。
   - **食事に合うお酒の相談**（`FoodPairingConsultModal`）：ヘッダボタンから起動。在庫（未開封・開封済み）を銘柄単位で要約（`purchaseInfo`・`tastingNote` 等は型レベルで除外）し、献立・条件付き Gemini 相談プロンプトをコピー出力する読み取り専用機能。
 - **飲んだ記録**：

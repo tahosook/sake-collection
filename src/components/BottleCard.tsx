@@ -1,5 +1,5 @@
 import React from 'react';
-import { BottleGroup } from '../domain/sortAndGroup';
+import { BottleGroup, summarizeGroupReferencePrice } from '../domain/sortAndGroup';
 import { GroupSelectionSummary } from '../domain/bulkOpen';
 import { PhotoRecord } from '../types/sake';
 import { StatusBadge, GroupCountBadge, CategoryBadge } from './Badge';
@@ -25,6 +25,7 @@ export const BottleCard: React.FC<BottleCardProps> = ({
   const selectedCount = selectionSummary?.selectedCount ?? 0;
   const unopenedCount = selectionSummary?.unopenedCount ?? 0;
   const isSelected = selectionMode && selectedCount > 0;
+  const referencePriceSummary = summarizeGroupReferencePrice(group.bottles);
 
   const buttonStateClass = !selectionMode
     ? 'border-stone-200 hover:border-stone-400 active:scale-[0.98]'
@@ -132,6 +133,13 @@ export const BottleCard: React.FC<BottleCardProps> = ({
           <h3 className="font-bold text-stone-900 text-sm leading-snug line-clamp-2">
             {group.name}
           </h3>
+          {referencePriceSummary && (
+            <p className="mt-1 text-[11px] leading-tight text-stone-600 font-medium tabular-nums">
+              {referencePriceSummary.kind === 'single'
+                ? `相場目安 ¥${referencePriceSummary.priceYen.toLocaleString('ja-JP')}`
+                : `¥${referencePriceSummary.minPriceYen.toLocaleString('ja-JP')}〜¥${referencePriceSummary.maxPriceYen.toLocaleString('ja-JP')}`}
+            </p>
+          )}
         </div>
 
         {/* 複数本グループ / 選択モード時の補助ラベル */}
