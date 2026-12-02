@@ -2,7 +2,6 @@ import { BottleRecord, SAKE_CATEGORIES, SakeCategory } from '../types/sake';
 import { calculateOpenedDays, getTodayDateString } from './bottleUtils';
 import {
   CATEGORY_ATTRIBUTE_LABELS,
-  CATEGORY_ORDER,
   hasVintageYearCategory,
 } from './categories';
 import { generateGroupKey, normalizeSakeName } from './sortAndGroup';
@@ -21,7 +20,8 @@ export type SuggestionCountOption = (typeof SUGGESTION_COUNT_OPTIONS)[number];
 
 export const MAX_MEAL_DESCRIPTION_CHARS = 500;
 export const MAX_ADDITIONAL_NOTE_CHARS = 200;
-export const MAX_TASTE_SUMMARY_CHARS = 60;
+export const MAX_TASTE_SUMMARY_CHARS = 45;
+export const AUTO_DISABLE_TASTE_SUMMARY_GROUP_THRESHOLD = 60;
 export const PROMPT_LENGTH_WARN_THRESHOLD = 25000;
 
 export const PAIRING_QUICK_PREFERENCE_CHIPS = [
@@ -93,12 +93,6 @@ export type BuildFoodPairingPromptResult =
       reason: 'empty_meal' | 'meal_too_long' | 'note_too_long' | 'no_matching_bottles';
       message: string;
     };
-
-const OPENED_PREFERENCE_LABELS: Record<OpenedBottlePreference, string> = {
-  prefer_opened: '開封済みを優先',
-  opened_only: '開封済みのみ',
-  no_preference: 'こだわりなし',
-};
 
 function isInStockBottle(bottle: BottleRecord): boolean {
   return !bottle.deleted && (bottle.status === 'unopened' || bottle.status === 'opened');
@@ -266,7 +260,7 @@ function extractTasteSummary(sortedGroupBottles: BottleRecord[]): string | null 
   return null;
 }
 
-function formatStatusTag(group: PairingBottleGroup): string {
+function formatStatusTag(group: PairingBottleGroup): string | null {
   const { openedCount, unopenedCount, earliestOpenedDays } = group;
   const daysSuffix = earliestOpenedDays !== null ? `(${earliestOpenedDays}日)` : '';
 
@@ -278,12 +272,12 @@ function formatStatusTag(group: PairingBottleGroup): string {
     return `開封${openedCount}本${oldestSuffix}`;
   }
   if (openedCount === 0 && unopenedCount === 1) {
-    return '未開封';
+    return null;
   }
   if (openedCount === 0 && unopenedCount >= 2) {
-    return `未開封${unopenedCount}本`;
+    return `未${unopenedCount}本`;
   }
-  return `開封${openedCount}${daysSuffix}/未開封${unopenedCount}`;
+  return `開封${openedCount}${daysSuffix}/未${unopenedCount}`;
 }
 
 function buildOpenedPreferenceInstruction(
@@ -293,13 +287,13 @@ function buildOpenedPreferenceInstruction(
   switch (openedPreference) {
     case 'prefer_opened':
       if (openedBottlesCount > 0) {
-        return 'まずは [開封] のお酒を優先して候補を選んでください。開封済みで十分に合うものがあれば開封済み中心で構いませんが、未開封に特に相性の良い銘柄がある場合は「未開封からのおすすめ」として別枠で1〜2本添えてください。開封からの経過日数が長いお酒で食事に合うものがあれば、飲み頃や早めに楽しむ観点も一言添えてください。';
+        return 'まずは [開封…] のお酒を優先し、未開封に特筆して合う銘柄がある場合のみ「未開封からのおすすめ」として別枠で1〜2本添える。開封日数が長いお酒が合う場合は飲み頃も一言添える。';
       }
-      return '対象のお酒は現在すべて未開封です。食事との相性が最も良いお酒を選んでください。';
+      return '対象は現在すべて未開封のため、食事との相性が最も良いお酒を選ぶ。';
     case 'opened_only':
-      return '下記の一覧は現在開封済みのお酒のみです。この中から食事に合うものを選んでください。';
+      return '下記一覧は開封済みのみのため、この中から食事に合うものを選ぶ。';
     case 'no_preference':
-      return '開封済み・未開封の区別にはこだわらず、食事との相性が最も良いお酒をフラットに選んでください。';
+      return '開封済み・未開封を問わず、食事との相性が最も良いお酒をフラットに選ぶ。';
   }
 }
 
@@ -356,7 +350,7 @@ export function createInitialFoodPairingInput(
     selectedCategories: [],
     suggestionCount: 3,
     additionalNote: '',
-    includeTasteSummary: true,
+    includeTasteSummary: summary.totalGroups < AUTO_DISABLE_TASTE_SUMMARY_GROUP_THRESHOLD,
   };
 }
 
@@ -510,15 +504,58 @@ export function collectPairingSections(
 }
 
 /**
+ * 銘柄名にすでに含まれる 2 文字以上の属性トークン（接頭辞付きトークンは除外対象外）を除去する純粋関数
+ */
+export function dedupeAttributesAgainstName(
+  name: string,
+  attributes: readonly string[]
+): string[] {
+  const normalizedName = name.normalize('NFKC').toLowerCase();
+  if (!normalizedName) {
+    return [...attributes];
+  }
+
+  return attributes.filter((token) => {
+    // 接頭辞に意味があるトークン（ボタニカル: / 原料: / ベース: / 精米...）は除去しない
+    if (
+      token.startsWith('ボタニカル:') ||
+      token.startsWith('原料:') ||
+      token.startsWith('ベース:') ||
+      token.startsWith('精米')
+    ) {
+      return true;
+    }
+
+    const normalizedToken = token.normalize('NFKC').toLowerCase();
+    const matchTarget = /^\d{4}年$/.test(normalizedToken)
+      ? normalizedToken.slice(0, 4)
+      : normalizedToken;
+
+    // 1文字属性（「赤」「白」等）は誤一致防止のため常に残す
+    if (Array.from(matchTarget).length < 2) {
+      return true;
+    }
+
+    return !normalizedName.includes(matchTarget);
+  });
+}
+
+function buildPairingGroupVolumeIdentityKey(group: PairingBottleGroup): string {
+  return `${group.category}::${normalizeSakeName(group.name)}::${group.vintageYear ?? ''}`;
+}
+
+/**
  * 1 銘柄グループを 1 行の Markdown 箇条書きへ整形する純粋関数
  */
 export function formatPairingGroupLine(
   group: PairingBottleGroup,
-  includeTasteSummary: boolean
+  includeTasteSummary: boolean,
+  options: { includeVolume?: boolean } = {}
 ): string {
   const statusTag = formatStatusTag(group);
+  const statusSegment = statusTag ? ` [${statusTag}]` : '';
   const specParts: string[] = [];
-  if (group.volumeMl !== null) {
+  if (options.includeVolume && group.volumeMl !== null) {
     specParts.push(`${group.volumeMl}ml`);
   }
   if (group.abv !== null) {
@@ -526,17 +563,18 @@ export function formatPairingGroupLine(
   }
   const specSuffix = specParts.length > 0 ? ` ${specParts.join(' ')}` : '';
 
-  const segments: string[] = [`- ${group.name} [${statusTag}]${specSuffix}`];
+  const segments: string[] = [`- ${group.name}${statusSegment}${specSuffix}`];
 
-  if (group.formattedAttributes.length > 0) {
-    segments.push(group.formattedAttributes.join(' / '));
+  const visibleAttributes = dedupeAttributesAgainstName(group.name, group.formattedAttributes);
+  if (visibleAttributes.length > 0) {
+    segments.push(visibleAttributes.join('・'));
   }
 
   if (includeTasteSummary && group.tasteSummary !== null && group.tasteSummary.length > 0) {
-    segments.push(`味: ${group.tasteSummary}`);
+    segments.push(`味:${group.tasteSummary}`);
   }
 
-  return segments.join(' | ');
+  return segments.join('｜');
 }
 
 /**
@@ -590,11 +628,15 @@ export function buildFoodPairingPrompt(
   let totalGroups = 0;
   let openedBottles = 0;
   let unopenedBottles = 0;
+  const volumeIdentityCounts = new Map<string, number>();
+
   for (const section of sections) {
     totalGroups += section.groups.length;
     for (const group of section.groups) {
       openedBottles += group.openedCount;
       unopenedBottles += group.unopenedCount;
+      const volIdentityKey = buildPairingGroupVolumeIdentityKey(group);
+      volumeIdentityCounts.set(volIdentityKey, (volumeIdentityCounts.get(volIdentityKey) ?? 0) + 1);
     }
   }
   const totalBottles = openedBottles + unopenedBottles;
@@ -603,53 +645,44 @@ export function buildFoodPairingPrompt(
     input.openedPreference,
     openedBottles
   );
-  const openedPreferenceLabel = OPENED_PREFERENCE_LABELS[input.openedPreference];
-
-  const uniqueSelectedCategories = Array.from(new Set(input.selectedCategories)).sort(
-    (a, b) => (CATEGORY_ORDER[a] ?? 999) - (CATEGORY_ORDER[b] ?? 999)
-  );
-  const categoryScopeLabel =
-    uniqueSelectedCategories.length === 0 ? 'すべて' : uniqueSelectedCategories.join('・');
 
   const normalizedAdditionalNote = normalizeInlineText(input.additionalNote);
+  const additionalNoteSection =
+    normalizedAdditionalNote.length > 0 ? `\n【追加希望】\n${normalizedAdditionalNote}\n` : '';
 
-  const conditionLines: string[] = [
-    `- 開封済みの扱い: ${openedPreferenceLabel}`,
-    `- 対象の種類: ${categoryScopeLabel}`,
-    `- 提案本数: ${input.suggestionCount}本`,
-  ];
-  if (normalizedAdditionalNote.length > 0) {
-    conditionLines.push(`- その他の希望: ${normalizedAdditionalNote}`);
-  }
+  const shouldIncludeTasteForGroup = (group: PairingBottleGroup): boolean => {
+    if (!input.includeTasteSummary) {
+      return false;
+    }
+    if (input.openedPreference === 'prefer_opened' && openedBottles > 0 && group.openedCount === 0) {
+      return false;
+    }
+    return true;
+  };
 
   const sectionBlocks = sections.map((section) => {
-    const lines = section.groups.map((group) =>
-      formatPairingGroupLine(group, input.includeTasteSummary)
-    );
+    const lines = section.groups.map((group) => {
+      const hasMultipleVolumes = (volumeIdentityCounts.get(buildPairingGroupVolumeIdentityKey(group)) ?? 0) >= 2;
+      return formatPairingGroupLine(group, shouldIncludeTasteForGroup(group), {
+        includeVolume: hasMultipleVolumes,
+      });
+    });
     return `### ${section.category}（${section.groups.length}銘柄）\n${lines.join('\n')}`;
   });
 
-  const prompt = `あなたはソムリエ・利酒師・バーテンダーの知識を持つお酒の案内役です。
-以下の「今日の食事」と「希望条件」に合うお酒を、下記の「手持ちのお酒一覧」の中だけから選んで提案してください。
+  const prompt = `ソムリエ・利酒師・バーテンダーの知識で、下記「今日の食事」に合うお酒を提案してください。
 
-【重要なルール】
-1. 必ず下記の「手持ちのお酒一覧」に記載されている銘柄だけから選んでください。一覧にない銘柄や、買い足しの提案はしないでください。
+【ルール】
+1. 必ず下記「手持ち一覧」の銘柄だけから選ぶ（一覧外・買い足し提案禁止）。
 2. ${openedPreferenceInstruction}
-3. 提案数は${input.suggestionCount}本（合うお酒が少ない場合は無理に増やさず、合うものだけ）にしてください。
-4. それぞれの提案について、以下の項目をスマホで読みやすく簡潔にまとめてください。
-   - 銘柄名（種類・状態）
-   - 合う理由（食事の味付け・脂・香り・温度感との相性）
-   - おすすめの飲み方・温度帯・割り方（この食事に合わせる前提で）
-5. 誇張や過度な美辞麗句は避け、実際に試しやすい具体的な提案にしてください。もし手持ちの中に強く合うものが見当たらない場合は、正直に伝えた上で「比較的合わせやすい次善の候補と飲み方の工夫」を挙げてください。
+3. 提案数は${input.suggestionCount}本（合うものが少なければ合う分だけ）。該当が乏しければ正直に伝え次善候補と飲み方の工夫を挙げる。
+4. 各提案は100字以内を目安に、誇張なく具体的にまとめる（銘柄名・状態／合う理由／飲み方・温度・割り方）。
 
 【今日の食事】
 ${normalizedMeal}
-
-【希望条件】
-${conditionLines.join('\n')}
-
-【手持ちのお酒一覧（計 ${totalGroups}銘柄・${totalBottles}本／うち開封済み ${openedBottles}本）】
-※各行の [ ] 内は状態と本数（括弧内は開封からの経過日数）です。
+${additionalNoteSection}
+【手持ち一覧（${totalGroups}銘柄・${totalBottles}本／開封済${openedBottles}本）】
+※状態印なし＝未開封1本、[開封…]＝開封済（括弧内は経過日数）
 
 ${sectionBlocks.join('\n\n')}`;
 

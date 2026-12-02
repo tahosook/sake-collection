@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BottleRecord, SakeCategory } from '../types/sake';
 import {
   FoodPairingConsultInput,
+  AUTO_DISABLE_TASTE_SUMMARY_GROUP_THRESHOLD,
   MAX_ADDITIONAL_NOTE_CHARS,
   MAX_MEAL_DESCRIPTION_CHARS,
   OpenedBottlePreference,
@@ -417,10 +418,10 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
               />
               <span className="text-xs leading-relaxed">
                 <span className="font-bold text-stone-900 block">
-                  味わいの要約を含める（推奨・精度アップ）
+                  味わいの要約を含める（精度アップ）
                 </span>
                 <span className="text-[11px] text-stone-600">
-                  オフにするとプロンプトの文字数を約半分に抑えられます
+                  「開封済みを優先」時は開封済み銘柄にのみ付与します（{AUTO_DISABLE_TASTE_SUMMARY_GROUP_THRESHOLD}銘柄以上の在庫では初期設定でオフにして文字数を抑えています）
                 </span>
               </span>
             </label>

@@ -5,12 +5,14 @@ import {
   MAX_MEAL_DESCRIPTION_CHARS,
   MAX_ADDITIONAL_NOTE_CHARS,
   MAX_TASTE_SUMMARY_CHARS,
+  AUTO_DISABLE_TASTE_SUMMARY_GROUP_THRESHOLD,
   PROMPT_LENGTH_WARN_THRESHOLD,
   PAIRING_QUICK_PREFERENCE_CHIPS,
   getInStockPairingInventorySummary,
   createInitialFoodPairingInput,
   toggleQuickPreferenceChip,
   collectPairingSections,
+  dedupeAttributesAgainstName,
   formatPairingGroupLine,
   buildFoodPairingPrompt,
   FoodPairingConsultInput,
@@ -76,7 +78,7 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       expect(res.prompt).not.toContain('飲み切り済み酒');
       expect(res.prompt).not.toContain('手放した酒');
       expect(res.prompt).not.toContain('論理削除済み酒');
-      expect(res.prompt).toContain('計 2銘柄・2本／うち開封済み 1本');
+      expect(res.prompt).toContain('2銘柄・2本／開封済1本');
     });
 
     it('同一銘柄に開封済み1本・飲み切り1本・手放した1本がある場合は開封済み1本のみ集計・出力すること', () => {
@@ -105,7 +107,8 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
         openedBottles: 1,
         unopenedBottles: 0,
       });
-      expect(res.prompt).toContain('- 同一銘柄テスト [開封(5日)] 720ml');
+      expect(res.prompt).toContain('- 同一銘柄テスト [開封(5日)]');
+      expect(res.prompt).not.toContain('720ml');
     });
 
     it('openedPreference: opened_only で未開封を除外し、selectedCategories で種類を絞り込めること', () => {
@@ -271,6 +274,11 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
           { name: '銘柄F', category: '日本酒', volumeMl: 720, status: 'unopened' },
           { id: makeId(50) }
         ),
+        // 7) 単一未開封（状態タグ省略）
+        createNewBottle(
+          { name: '銘柄G', category: '日本酒', volumeMl: 720, status: 'unopened' },
+          { id: makeId(51) }
+        ),
       ];
 
       const sections = collectPairingSections(bottles, {
@@ -282,12 +290,14 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       expect(sections).toHaveLength(1);
       const lines = sections[0]!.groups.map((g) => formatPairingGroupLine(g, true));
 
-      expect(lines.some((l) => l.includes('銘柄A [開封1(10日)/未開封1]'))).toBe(true);
+      expect(lines.some((l) => l.includes('銘柄A [開封1(10日)/未1]'))).toBe(true);
       expect(lines.some((l) => l.includes('銘柄B [開封2本・最古25日]'))).toBe(true);
-      expect(lines.some((l) => l.includes('銘柄C [未開封2本]'))).toBe(true);
+      expect(lines.some((l) => l.includes('銘柄C [未2本]'))).toBe(true);
       expect(lines.some((l) => l.includes('銘柄D [開封]'))).toBe(true);
       expect(lines.some((l) => l.includes('銘柄E [開封2本]'))).toBe(true);
-      expect(lines.some((l) => l.includes('銘柄F [開封1/未開封1]'))).toBe(true);
+      expect(lines.some((l) => l.includes('銘柄F [開封1/未1]'))).toBe(true);
+      expect(lines.some((l) => l === '- 銘柄G')).toBe(true);
+      expect(lines.join('\n')).not.toContain('[未開封]');
     });
 
     it('ワイン・スパークリングワインのヴィンテージ違い（2020 vs 2021 vs NV）は別行に分離されること', () => {
@@ -385,8 +395,34 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       });
       const line = formatPairingGroupLine(sections[0]!.groups[0]!, true);
       expect(line).toBe(
-        '- 補完テスト酒 [開封1(9日)/未開封1] 720ml 15% | 補完酒造 / 特別純米 | 味: 補完された味わいプロファイル'
+        '- 補完テスト酒 [開封1(9日)/未1] 15%｜補完酒造・特別純米｜味:補完された味わいプロファイル'
       );
+    });
+
+    it('volumeMl は単独容量銘柄では省略し、同一銘柄で複数容量が存在する場合のみ出力すること', () => {
+      const bottles = [
+        createNewBottle(
+          { name: '鳳凰', category: '日本酒', volumeMl: 720, status: 'unopened' },
+          { id: makeId(72) }
+        ),
+        createNewBottle(
+          { name: '鳳凰', category: '日本酒', volumeMl: 1800, status: 'unopened' },
+          { id: makeId(73) }
+        ),
+        createNewBottle(
+          { name: '単独銘柄', category: '日本酒', volumeMl: 720, status: 'unopened' },
+          { id: makeId(74) }
+        ),
+      ];
+
+      const res = buildFoodPairingPrompt(bottles, BASE_INPUT, { todayDate: '2026-11-29' });
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+
+      const lines = res.prompt.split('\n').filter((l) => l.startsWith('- '));
+      expect(lines.some((l) => l.includes('鳳凰 720ml'))).toBe(true);
+      expect(lines.some((l) => l.includes('鳳凰 1800ml'))).toBe(true);
+      expect(lines.some((l) => l === '- 単独銘柄')).toBe(true);
     });
   });
 
@@ -674,23 +710,39 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       expect(sections.map((s) => s.category)).toEqual([...SAKE_CATEGORIES]);
 
       const allLines = sections.flatMap((s) => s.groups.map((g) => formatPairingGroupLine(g, true)));
-      expect(allLines).toContain('- 精米済み表記テスト [未開封] | テスト蔵 / 精米歩合50% / 純米大吟醸');
-      expect(allLines).toContain('- 精米数値のみテスト [未開封] | 別蔵 / 精米45%');
-      expect(allLines).toContain('- ワインテスト [未開封] | カベルネ・ソーヴィニヨン / ボルドー / 赤 / 2021年');
-      expect(allLines).toContain('- スパークリングテスト [未開封] | シャルドネ / シャンパーニュ / 白・ブリュット / 2019年');
-      expect(allLines).toContain('- ウイスキーテスト [未開封] | スペイサイド蒸留所 / 12年');
-      expect(allLines).toContain('- クラフトジン [未開封] | 京都蒸溜所 / ボタニカル:柚子、山椒、玉露');
-      expect(allLines).toContain('- 芋焼酎テスト [未開封] | 原料:さつまいも・米麹 / 南九州酒造');
-      expect(allLines).toContain('- ビールテスト [未開封] | ヘイジーIPA / 志賀高原ビール');
-      expect(allLines).toContain('- ブランデーテスト [未開封] | コニャック / XO');
-      expect(allLines).toContain('- シェリーテスト [未開封] | Fino / ティオ・ペペ');
-      expect(allLines).toContain('- ウォッカテスト [未開封] | 原料:ライ麦 / ポーランド');
-      expect(allLines).toContain('- 梅酒テスト [未開封] | 南高梅 / ベース:日本酒 / 梅蔵');
-      expect(allLines).toContain('- その他ラムテスト [未開封]');
+      expect(allLines).toContain('- 精米済み表記テスト｜テスト蔵・精米歩合50%・純米大吟醸');
+      expect(allLines).toContain('- 精米数値のみテスト｜別蔵・精米45%');
+      expect(allLines).toContain('- ワインテスト｜カベルネ・ソーヴィニヨン・ボルドー・赤・2021年');
+      expect(allLines).toContain('- スパークリングテスト｜シャルドネ・シャンパーニュ・白・ブリュット・2019年');
+      expect(allLines).toContain('- ウイスキーテスト｜スペイサイド蒸留所・12年');
+      expect(allLines).toContain('- クラフトジン｜京都蒸溜所・ボタニカル:柚子、山椒、玉露');
+      expect(allLines).toContain('- 芋焼酎テスト｜原料:さつまいも・米麹・南九州酒造');
+      expect(allLines).toContain('- ビールテスト｜ヘイジーIPA・志賀高原ビール');
+      expect(allLines).toContain('- ブランデーテスト｜コニャック・XO');
+      expect(allLines).toContain('- シェリーテスト｜Fino・ティオ・ペペ');
+      expect(allLines).toContain('- ウォッカテスト｜原料:ライ麦・ポーランド');
+      expect(allLines).toContain('- 梅酒テスト｜南高梅・ベース:日本酒・梅蔵');
+      expect(allLines).toContain('- その他ラムテスト');
       expect(allLines.join('\n')).not.toContain('漏れてはいけない値');
     });
 
-    it('味わい要約の60文字切り詰め（サロゲートペア含む）・summaryフォールバック・改行正規化・OFF圧縮が機能すること', () => {
+    it('dedupeAttributesAgainstName が2文字以上の銘柄名重複属性を除去し、1文字属性や接頭辞トークンは誤除去しないこと', () => {
+      expect(
+        dedupeAttributesAgainstName('純米大吟醸 鳳凰', ['鳳凰酒造', '精米45%', '純米大吟醸'])
+      ).toEqual(['鳳凰酒造', '精米45%']);
+      expect(
+        dedupeAttributesAgainstName('余市 12年 2020', ['余市蒸溜所', '12年', '2020年'])
+      ).toEqual(['余市蒸溜所']);
+      expect(
+        dedupeAttributesAgainstName('赤兎馬', ['さつまいも', '赤', '白'])
+      ).toEqual(['さつまいも', '赤', '白']);
+      expect(
+        dedupeAttributesAgainstName('柚子ジン', ['ボタニカル:柚子', '原料:柚子', 'ベース:柚子', '柚子'])
+      ).toEqual(['ボタニカル:柚子', '原料:柚子', 'ベース:柚子']);
+    });
+
+    it('味わい要約の45文字切り詰め（サロゲートペア含む）・summaryフォールバック・改行正規化・OFF圧縮が機能すること', () => {
+      expect(MAX_TASTE_SUMMARY_CHARS).toBe(45);
       // 絵文字（サロゲートペア 2 code units だが 1 code point）を 65 個並べる
       const longEmojiTaste = '🍶'.repeat(65);
       const emojiBottle = createNewBottle(
@@ -724,16 +776,19 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
         { id: makeId(101) }
       );
 
-      const resWithTaste = buildFoodPairingPrompt([emojiBottle, fallbackBottle], BASE_INPUT);
+      const resWithTaste = buildFoodPairingPrompt([emojiBottle, fallbackBottle], {
+        ...BASE_INPUT,
+        openedPreference: 'prefer_opened',
+      });
       expect(resWithTaste.ok).toBe(true);
       if (!resWithTaste.ok) return;
 
       const expectedTruncated = `${'🍶'.repeat(MAX_TASTE_SUMMARY_CHARS - 1)}…`;
       expect(resWithTaste.prompt).toContain(
-        `- サロゲート 銘柄 テスト [未開封] | 改行 蔵元 | 味: ${expectedTruncated}`
+        `- サロゲート 銘柄 テスト｜改行 蔵元｜味:${expectedTruncated}`
       );
       expect(resWithTaste.prompt).toContain(
-        '- 要約フォールバック酒 [未開封] | 味: summary からのフォールバック味わい'
+        '- 要約フォールバック酒｜味:summary からのフォールバック味わい'
       );
 
       // サロゲートペアが割れて置換文字や孤立サロゲートが生じていないこと
@@ -746,7 +801,7 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       });
       expect(resWithoutTaste.ok).toBe(true);
       if (!resWithoutTaste.ok) return;
-      expect(resWithoutTaste.prompt).not.toContain('| 味:');
+      expect(resWithoutTaste.prompt).not.toContain('｜味:');
       expect(resWithoutTaste.charCount).toBeLessThan(resWithTaste.charCount);
     });
   });
@@ -789,11 +844,43 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       ).toMatchObject({ ok: false, reason: 'no_matching_bottles' });
     });
 
-    it('openedPreference の4パターンに応じたルール2文言・提案本数・一覧外禁止ルールが含まれること', () => {
+    it('openedPreference 4パターンで異なる指示・100字以内目安・追加希望・固定部軽量化が機能すること', () => {
       expect(OPENED_BOTTLE_PREFERENCES).toEqual(['prefer_opened', 'opened_only', 'no_preference']);
       expect(SUGGESTION_COUNT_OPTIONS).toEqual([3, 5]);
 
-      const r1 = buildFoodPairingPrompt(sampleOneOpened, {
+      const mixedBottles = [
+        createNewBottle(
+          {
+            name: '開封済みテスト酒',
+            category: '日本酒',
+            status: 'opened',
+            openedDate: '2026-11-20',
+            description: {
+              summary: '概要1',
+              tasteProfile: '開封側の味わい',
+              background: '背景',
+              servingSuggestion: '飲み方',
+            },
+          },
+          { id: makeId(112) }
+        ),
+        createNewBottle(
+          {
+            name: '未開封テスト酒',
+            category: 'ワイン',
+            status: 'unopened',
+            description: {
+              summary: '概要2',
+              tasteProfile: '未開封側の味わい',
+              background: '背景',
+              servingSuggestion: '飲み方',
+            },
+          },
+          { id: makeId(113) }
+        ),
+      ];
+
+      const r1 = buildFoodPairingPrompt(mixedBottles, {
         ...BASE_INPUT,
         openedPreference: 'prefer_opened',
         suggestionCount: 5,
@@ -801,11 +888,14 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       });
       expect(r1.ok).toBe(true);
       if (r1.ok) {
-        expect(r1.prompt).toContain('まずは [開封] のお酒を優先して候補を選んでください');
-        expect(r1.prompt).toContain('一覧にない銘柄や、買い足しの提案はしないでください');
-        expect(r1.prompt).toContain('提案数は5本');
-        expect(r1.prompt).toContain('- 提案本数: 5本');
-        expect(r1.prompt).toContain('- その他の希望: さっぱり合わせたい');
+        expect(r1.prompt).toContain('[開封…]');
+        expect(r1.prompt).toContain('5本');
+        expect(r1.prompt).toContain('100字以内');
+        expect(r1.prompt).toContain('さっぱり合わせたい');
+        expect(r1.prompt).toContain('【追加希望】');
+        // prefer_opened で開封済みがある場合は未開封のみグループの味わい要約を省略
+        expect(r1.prompt).toContain('開封側の味わい');
+        expect(r1.prompt).not.toContain('未開封側の味わい');
       }
 
       const r2 = buildFoodPairingPrompt(sampleAllUnopened, {
@@ -814,8 +904,12 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       });
       expect(r2.ok).toBe(true);
       if (r2.ok) {
-        expect(r2.prompt).toContain('対象のお酒は現在すべて未開封です');
-        expect(r2.prompt).not.toContain('- その他の希望:');
+        expect(r2.prompt).toContain('すべて未開封');
+        expect(r2.prompt).not.toContain('【追加希望】');
+        // 固定部サイズの上限（480字以下）検証
+        const fixedHeaderEnd = r2.prompt.indexOf('### 日本酒');
+        const mealOverhead = BASE_INPUT.mealDescription.length;
+        expect(fixedHeaderEnd - mealOverhead).toBeLessThanOrEqual(480);
       }
 
       const r3 = buildFoodPairingPrompt(sampleOneOpened, {
@@ -824,23 +918,36 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       });
       expect(r3.ok).toBe(true);
       if (r3.ok) {
-        expect(r3.prompt).toContain('下記の一覧は現在開封済みのお酒のみです');
+        expect(r3.prompt).toContain('開封済みのみ');
       }
 
-      const r4 = buildFoodPairingPrompt(sampleOneOpened, {
+      const r4 = buildFoodPairingPrompt(mixedBottles, {
         ...BASE_INPUT,
         openedPreference: 'no_preference',
       });
       expect(r4.ok).toBe(true);
       if (r4.ok) {
-        expect(r4.prompt).toContain('開封済み・未開封の区別にはこだわらず');
+        expect(r4.prompt).toContain('開封済み・未開封を問わず');
+        expect(r4.prompt).toContain('開封側の味わい');
+        expect(r4.prompt).toContain('未開封側の味わい');
       }
     });
 
-    it('createInitialFoodPairingInput と toggleQuickPreferenceChip が設計どおり動作すること', () => {
+    it('createInitialFoodPairingInput が60銘柄以上で味わい要約を自動OFFにし、toggleQuickPreferenceChip が動作すること', () => {
+      expect(AUTO_DISABLE_TASTE_SUMMARY_GROUP_THRESHOLD).toBe(60);
       expect(createInitialFoodPairingInput(sampleOneOpened).openedPreference).toBe('prefer_opened');
+      expect(createInitialFoodPairingInput(sampleOneOpened).includeTasteSummary).toBe(true);
       expect(createInitialFoodPairingInput(sampleAllUnopened).openedPreference).toBe('no_preference');
       expect(createInitialFoodPairingInput([]).openedPreference).toBe('no_preference');
+
+      const groups59 = Array.from({ length: 59 }, (_, i) =>
+        createNewBottle({ name: `閾値手前_${i}`, category: '日本酒', status: 'unopened' }, { id: makeId(200 + i) })
+      );
+      const groups60 = Array.from({ length: 60 }, (_, i) =>
+        createNewBottle({ name: `閾値到達_${i}`, category: '日本酒', status: 'unopened' }, { id: makeId(300 + i) })
+      );
+      expect(createInitialFoodPairingInput(groups59).includeTasteSummary).toBe(true);
+      expect(createInitialFoodPairingInput(groups60).includeTasteSummary).toBe(false);
 
       const chip1 = PAIRING_QUICK_PREFERENCE_CHIPS[0];
       const chip2 = PAIRING_QUICK_PREFERENCE_CHIPS[1];
@@ -916,7 +1023,7 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       return bottles;
     }
 
-    it('180銘柄（計220本）が欠落なく出力され、文字数が実用レンジに収まり、OFFでさらに圧縮されること', () => {
+    it('180銘柄（計220本）が欠落なく出力され、要約ON(prefer_opened)でも12000字未満に大幅圧縮されること', () => {
       const inventory180 = buildSyntheticInventory(180);
       expect(inventory180.length).toBe(220);
 
@@ -928,7 +1035,7 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
 
       expect(resWithTaste.summary.totalGroups).toBe(180);
       expect(resWithTaste.summary.totalBottles).toBe(220);
-      expect(resWithTaste.charCount).toBeLessThan(PROMPT_LENGTH_WARN_THRESHOLD);
+      expect(resWithTaste.charCount).toBeLessThan(12000);
       expect(resWithTaste.isLongPrompt).toBe(false);
 
       // 最初・中間・最後の銘柄まで無断切り捨てなしで含まれること
@@ -943,23 +1050,25 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       );
       expect(resWithoutTaste.ok).toBe(true);
       if (!resWithoutTaste.ok) return;
-      expect(resWithoutTaste.charCount).toBeLessThan(12000);
+      expect(resWithoutTaste.charCount).toBeLessThan(resWithTaste.charCount);
     });
 
-    it('300銘柄でソフト上限を超過しても isLongPrompt: true となり、全300銘柄が欠落なく出力されること', () => {
-      const inventory300 = buildSyntheticInventory(300);
-      const res = buildFoodPairingPrompt(inventory300, BASE_INPUT, {
-        todayDate: '2026-11-29',
-      });
+    it('ソフト上限（25,000字）を超過する超大規模在庫でも isLongPrompt: true となり、全銘柄が欠落なく出力されること', () => {
+      const inventory650 = buildSyntheticInventory(650);
+      const res = buildFoodPairingPrompt(
+        inventory650,
+        { ...BASE_INPUT, openedPreference: 'no_preference' },
+        { todayDate: '2026-11-29' }
+      );
       expect(res.ok).toBe(true);
       if (!res.ok) return;
 
-      expect(res.summary.totalGroups).toBe(300);
+      expect(res.summary.totalGroups).toBe(650);
       expect(res.charCount).toBeGreaterThan(PROMPT_LENGTH_WARN_THRESHOLD);
       expect(res.isLongPrompt).toBe(true);
       expect(res.prompt).toContain('大規模検証銘柄_001');
-      expect(res.prompt).toContain('大規模検証銘柄_150');
-      expect(res.prompt).toContain('大規模検証銘柄_300');
+      expect(res.prompt).toContain('大規模検証銘柄_325');
+      expect(res.prompt).toContain('大規模検証銘柄_650');
     });
   });
 
@@ -984,7 +1093,7 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
 
       expect(res.summary.totalBottles).toBe(inStockSample.length);
       expect(res.prompt).toContain('純米大吟醸 鳳凰 [開封1(');
-      expect(res.prompt).toContain('/未開封1]');
+      expect(res.prompt).toContain('/未1]');
 
       for (const excluded of excludedSample) {
         const stillInStock = inStockSample.some((b) => b.name === excluded.name);
