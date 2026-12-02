@@ -1,18 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import { BottleRecord, PhotoRecord, BottleStatus } from '../types/sake';
-import { StatusBadge, CategoryBadge, ReferencePriceBasisBadge } from './Badge';
+import { StatusBadge, CategoryBadge } from './Badge';
 import { STATUS_LABELS } from '../domain/status';
 import { CATEGORY_ATTRIBUTE_LABELS, hasVintageYearCategory } from '../domain/categories';
 import { calculateOpenedDays, getTodayDateString } from '../domain/bottleUtils';
+import { DESCRIPTION_SECTION_DEFS, formatYen } from '../utils/format';
 import {
   CloseIcon,
   HeartIcon,
   EditIcon,
   TrashIcon,
   BottlePlaceholderIcon,
-  CheckIcon,
   SparklesIcon,
 } from './Icons';
+import { DismissibleBanner } from './DismissibleBanner';
+import { ModalShell } from './ModalShell';
+import { ReferencePriceDisplay } from './ReferencePriceDisplay';
 
 export interface BottleDetailModalProps {
   bottle: BottleRecord | null;
@@ -75,22 +78,22 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
     setStatusDateInput(getTodayDateString());
   }, [bottle?.id]);
 
-  if (!bottle) return null;
-
   // 写真の解決
-  const bottlePhotos = bottle.photoIds
-    .map((id) => photos.find((p) => p.id === id))
-    .filter((p): p is PhotoRecord => p !== undefined);
+  const bottlePhotos = bottle
+    ? bottle.photoIds
+        .map((id) => photos.find((p) => p.id === id))
+        .filter((p): p is PhotoRecord => p !== undefined)
+    : [];
 
-  const primaryPhotoId = bottle.primaryPhotoId ?? bottle.photoIds[0];
+  const primaryPhotoId = bottle ? bottle.primaryPhotoId ?? bottle.photoIds[0] : null;
   const activePhoto = bottlePhotos[activePhotoIndex] ?? bottlePhotos[0];
 
   // 開封日数の計算
-  const openedDays = calculateOpenedDays(bottle);
+  const openedDays = bottle ? calculateOpenedDays(bottle) : null;
 
   // 状態変更の確定処理
   const handleConfirmStatusChange = async () => {
-    if (!selectedNewStatus) return;
+    if (!bottle || !selectedNewStatus) return;
     const dateOverride =
       selectedNewStatus === 'unopened'
         ? null
@@ -102,6 +105,7 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
 
   // 削除処理
   const handleDeleteBottle = async () => {
+    if (!bottle) return;
     if (window.confirm(`「${bottle.name}」をコレクションから削除しますか？`)) {
       setIsDeleting(true);
       try {
@@ -114,22 +118,28 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
   };
 
   // 種類別属性の取得
-  const attributeLabels = CATEGORY_ATTRIBUTE_LABELS[bottle.category] ?? {};
-  const attributeEntries = Object.entries(bottle.categoryAttributes).filter(
-    ([, value]) => value !== undefined && value !== null && value !== ''
-  );
-  const bottleVintageYear = hasVintageYearCategory(bottle.category)
-    ? (bottle.categoryAttributes as { vintageYear?: number | null }).vintageYear ?? null
-    : null;
+  const attributeLabels = bottle ? CATEGORY_ATTRIBUTE_LABELS[bottle.category] ?? {} : {};
+  const attributeEntries = bottle
+    ? Object.entries(bottle.categoryAttributes).filter(
+        ([, value]) => value !== undefined && value !== null && value !== ''
+      )
+    : [];
+  const bottleVintageYear =
+    bottle && hasVintageYearCategory(bottle.category)
+      ? (bottle.categoryAttributes as { vintageYear?: number | null }).vintageYear ?? null
+      : null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 overflow-hidden sm:overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-label="ボトル詳細"
+    <ModalShell
+      isOpen={bottle !== null}
+      onClose={onClose}
+      ariaLabel="ボトル詳細"
+      zLayer="base"
+      closeDisabled={isDeleting}
+      panelClassName="bg-white w-full max-w-lg md:max-w-3xl lg:max-w-4xl xl:max-w-5xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[92vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden"
     >
-      <div className="bg-white w-full max-w-lg md:max-w-3xl lg:max-w-4xl xl:max-w-5xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[92vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden animate-in fade-in duration-200">
+      {bottle && (
+        <>
         {/* モーダルヘッダー */}
         <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-200 px-4 py-3 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
@@ -273,22 +283,11 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
                 </div>
 
                 {adjustmentNotice && (
-                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span>{adjustmentNotice}</span>
-                    </div>
-                    {onDismissAdjustmentNotice && (
-                      <button
-                        type="button"
-                        onClick={onDismissAdjustmentNotice}
-                        aria-label="本数調整の通知を閉じる"
-                        className="min-h-touch min-w-touch p-1 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
-                      >
-                        <CloseIcon className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
+                  <DismissibleBanner
+                    message={adjustmentNotice}
+                    onDismiss={onDismissAdjustmentNotice}
+                    dismissAriaLabel="本数調整の通知を閉じる"
+                  />
                 )}
               </div>
             )}
@@ -468,50 +467,25 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
               </div>
 
               {explanationNotice && (
-                <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>{explanationNotice}</span>
-                  </div>
-                  {onDismissExplanationNotice && (
-                    <button
-                      type="button"
-                      onClick={onDismissExplanationNotice}
-                      aria-label="説明更新の通知を閉じる"
-                      className="min-h-touch min-w-touch p-1 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
-                    >
-                      <CloseIcon className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
+                <DismissibleBanner
+                  message={explanationNotice}
+                  onDismiss={onDismissExplanationNotice}
+                  dismissAriaLabel="説明更新の通知を閉じる"
+                />
               )}
 
               {bottle.description ? (
                 <div className="space-y-3 text-sm">
-                  {bottle.description.summary && (
-                    <div>
-                      <span className="text-xs font-bold text-stone-600 block">① ひとことで</span>
-                      <p className="text-stone-800 mt-0.5">{bottle.description.summary}</p>
-                    </div>
-                  )}
-                  {bottle.description.tasteProfile && (
-                    <div>
-                      <span className="text-xs font-bold text-stone-600 block">② 味わい</span>
-                      <p className="text-stone-800 mt-0.5">{bottle.description.tasteProfile}</p>
-                    </div>
-                  )}
-                  {bottle.description.background && (
-                    <div>
-                      <span className="text-xs font-bold text-stone-600 block">③ 背景・歴史</span>
-                      <p className="text-stone-800 mt-0.5">{bottle.description.background}</p>
-                    </div>
-                  )}
-                  {bottle.description.servingSuggestion && (
-                    <div>
-                      <span className="text-xs font-bold text-stone-600 block">④ おすすめの飲み方</span>
-                      <p className="text-stone-800 mt-0.5">{bottle.description.servingSuggestion}</p>
-                    </div>
-                  )}
+                  {DESCRIPTION_SECTION_DEFS.map(({ key, title }) => {
+                    const text = bottle.description?.[key];
+                    if (!text) return null;
+                    return (
+                      <div key={key}>
+                        <span className="text-xs font-bold text-stone-600 block">{title}</span>
+                        <p className="text-stone-800 mt-0.5">{text}</p>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="text-xs text-stone-500">解説はまだ登録されていません。</p>
@@ -551,7 +525,7 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
                   <span className="text-stone-500 block">購入価格:</span>
                   <span className="text-sm font-bold text-stone-900">
                     {bottle.purchaseInfo.purchasePriceYen !== null
-                      ? `¥${bottle.purchaseInfo.purchasePriceYen.toLocaleString()}`
+                      ? formatYen(bottle.purchaseInfo.purchasePriceYen)
                       : '未設定'}
                   </span>
                 </div>
@@ -576,8 +550,6 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
                 const refPrice = bottle.referencePrice;
                 const hasPrice =
                   refPrice !== null && refPrice.estimatedPriceYen !== null;
-                const isInferred =
-                  hasPrice && refPrice.estimationBasis === 'inferred';
                 return (
                   <>
                     <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -597,76 +569,21 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
                     </div>
 
                     {referencePriceNotice && (
-                      <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-                          <span>{referencePriceNotice}</span>
-                        </div>
-                        {onDismissReferencePriceNotice && (
-                          <button
-                            type="button"
-                            onClick={onDismissReferencePriceNotice}
-                            aria-label="相場目安更新の通知を閉じる"
-                            className="min-h-touch min-w-touch p-1 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
-                          >
-                            <CloseIcon className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
+                      <DismissibleBanner
+                        message={referencePriceNotice}
+                        onDismiss={onDismissReferencePriceNotice}
+                        dismissAriaLabel="相場目安更新の通知を閉じる"
+                      />
                     )}
 
-                    {refPrice ? (
-                      <div className="space-y-1.5 text-xs text-amber-900">
-                        <div>
-                          <span className="text-amber-700 block">
-                            {isInferred ? '推測相場:' : '推定相場:'}
-                          </span>
-                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                            <span className="text-sm font-bold text-amber-950">
-                              {refPrice.estimatedPriceYen !== null
-                                ? `¥${refPrice.estimatedPriceYen.toLocaleString()}`
-                                : '未取得'}
-                            </span>
-                            {hasPrice && (
-                              <ReferencePriceBasisBadge basis={refPrice.estimationBasis} />
-                            )}
-                          </div>
-                        </div>
-                        <div>
-                          <span className="text-amber-700 block">取得日:</span>
-                          <span className="font-medium">
-                            {refPrice.fetchedDate ?? '未記録'}
-                          </span>
-                        </div>
-                        {isInferred ? (
-                          <div className="text-xs text-amber-950 bg-orange-50/80 border border-orange-200/80 rounded-lg px-2.5 py-1.5 leading-relaxed">
-                            <span className="font-semibold text-orange-900">推測根拠: </span>
-                            <span>{refPrice.note || '未記載'}</span>
-                          </div>
-                        ) : (
-                          refPrice.note && (
-                            <div className="text-[11px] text-amber-800 italic">
-                              補足: {refPrice.note}
-                            </div>
-                          )
-                        )}
-                        {!hasPrice && onOpenReferencePriceEstimate && (
-                          <div className="pt-1">
-                            <button
-                              type="button"
-                              onClick={() => onOpenReferencePriceEstimate(bottle)}
-                              className="min-h-touch px-3 py-1.5 bg-white hover:bg-amber-100/70 border border-amber-300 text-amber-900 text-xs font-bold rounded-xl transition inline-flex items-center gap-1.5"
-                            >
-                              <SparklesIcon className="w-3.5 h-3.5 text-amber-600" />
-                              <span>相場目安を調べる</span>
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="space-y-2 py-1">
-                        <p className="text-xs text-stone-400">相場目安データはありません</p>
-                        {onOpenReferencePriceEstimate && (
+                    <div className={refPrice === null ? 'space-y-2 py-1' : 'space-y-1.5'}>
+                      <ReferencePriceDisplay
+                        referencePrice={refPrice}
+                        tone="amber"
+                        emptyText="相場目安データはありません"
+                      />
+                      {!hasPrice && onOpenReferencePriceEstimate && (
+                        <div className={refPrice !== null ? 'pt-1' : ''}>
                           <button
                             type="button"
                             onClick={() => onOpenReferencePriceEstimate(bottle)}
@@ -675,9 +592,9 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
                             <SparklesIcon className="w-3.5 h-3.5 text-amber-600" />
                             <span>相場目安を調べる</span>
                           </button>
-                        )}
-                      </div>
-                    )}
+                        </div>
+                      )}
+                    </div>
                   </>
                 );
               })()}
@@ -697,7 +614,8 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
             閉じる
           </button>
         </div>
-      </div>
-    </div>
+        </>
+      )}
+    </ModalShell>
   );
 };

@@ -11,7 +11,8 @@ import {
 import { cropPhotoRecordToNewPhotoRecord } from '../domain/photoUtils';
 import { CATEGORY_ATTRIBUTE_LABELS, hasVintageYearCategory } from '../domain/categories';
 import { CloseIcon, BottlePlaceholderIcon, SparklesIcon } from './Icons';
-import { ReferencePriceBasisBadge } from './Badge';
+import { ModalShell } from './ModalShell';
+import { ReferencePriceDisplay } from './ReferencePriceDisplay';
 
 export interface GeminiBatchImportModalProps {
   isOpen: boolean;
@@ -203,16 +204,15 @@ export const GeminiBatchImportModal: React.FC<GeminiBatchImportModalProps> = ({
     }
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 overflow-hidden sm:overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-label="複数銘柄の一括取り込み"
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="複数銘柄の一括取り込み"
+      zLayer="nested"
+      closeDisabled={isSubmitting}
+      panelClassName="bg-white w-full max-w-2xl lg:max-w-4xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[92vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden"
     >
-      <div className="bg-white w-full max-w-2xl lg:max-w-4xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[92vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden animate-in fade-in duration-200">
         {/* ヘッダー */}
         <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-200 px-4 py-3 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
@@ -479,50 +479,10 @@ export const GeminiBatchImportModal: React.FC<GeminiBatchImportModalProps> = ({
                   </div>
 
                   {/* 相場目安表示 */}
-                  {item.data.referencePrice &&
-                    item.data.referencePrice.estimatedPriceYen !== null &&
-                    item.data.referencePrice.estimatedPriceYen !== undefined && (() => {
-                      const refPrice = item.data.referencePrice;
-                      const estYen = refPrice.estimatedPriceYen;
-                      if (estYen === null) return null;
-                      const isInferred = refPrice.estimationBasis === 'inferred';
-                      return (
-                        <div className="text-xs text-stone-700 bg-stone-100/80 px-2.5 py-1.5 rounded-lg space-y-1">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <span className="font-bold">
-                              {isInferred ? '相場目安（推測）:' : '相場目安:'}
-                            </span>
-                            <span className="font-semibold text-stone-900">
-                              ¥{estYen.toLocaleString()}
-                            </span>
-                            <ReferencePriceBasisBadge basis={refPrice.estimationBasis} />
-                            {refPrice.fetchedDate && (
-                              <span className="text-[11px] text-stone-500">
-                                （取得日: {refPrice.fetchedDate}）
-                              </span>
-                            )}
-                          </div>
-                          {refPrice.note && (
-                            <div
-                              className={
-                                isInferred
-                                  ? 'text-[11px] text-orange-950 bg-orange-50/80 border border-orange-200/70 rounded px-2 py-1'
-                                  : 'text-[11px] text-stone-500'
-                              }
-                            >
-                              {isInferred ? (
-                                <>
-                                  <span className="font-semibold">根拠: </span>
-                                  <span>{refPrice.note}</span>
-                                </>
-                              ) : (
-                                <span>※{refPrice.note}</span>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
+                  <ReferencePriceDisplay
+                    referencePrice={item.data.referencePrice}
+                    variant="compact"
+                  />
 
                   {/* 解説のサマリー */}
                   {item.data.description && (
@@ -615,7 +575,6 @@ export const GeminiBatchImportModal: React.FC<GeminiBatchImportModalProps> = ({
             )}
           </button>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

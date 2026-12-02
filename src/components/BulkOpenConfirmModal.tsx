@@ -3,8 +3,10 @@ import { BottleRecord } from '../types/sake';
 import { getTodayDateString } from '../domain/bottleUtils';
 import { validateBulkOpenedDate } from '../domain/bulkOpen';
 import { hasVintageYearCategory } from '../domain/categories';
+import { formatYen } from '../utils/format';
 import { CategoryBadge } from './Badge';
 import { CloseIcon, CheckIcon } from './Icons';
+import { ModalShell } from './ModalShell';
 
 export interface BulkOpenConfirmModalProps {
   isOpen: boolean;
@@ -31,8 +33,6 @@ export const BulkOpenConfirmModal: React.FC<BulkOpenConfirmModalProps> = ({
     }
   }, [isOpen]);
 
-  if (!isOpen) return null;
-
   const dateValidation = validateBulkOpenedDate(openedDateInput);
   const canSubmit = !isSubmitting && dateValidation.valid && selectedBottles.length > 0;
 
@@ -54,13 +54,15 @@ export const BulkOpenConfirmModal: React.FC<BulkOpenConfirmModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 overflow-hidden sm:overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-label="まとめて開封の確認"
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="まとめて開封の確認"
+      zLayer="base"
+      closeDisabled={isSubmitting}
+      backdropClassName="bg-black/60 backdrop-blur-sm p-3 sm:p-4"
+      panelClassName="bg-white w-full max-w-md sm:max-w-lg rounded-3xl max-h-[85vh] max-h-[85dvh] flex flex-col shadow-2xl overflow-hidden"
     >
-      <div className="bg-white w-full max-w-md sm:max-w-lg rounded-3xl max-h-[85vh] max-h-[85dvh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in duration-200">
         {/* ヘッダー */}
         <div className="p-4 sm:p-5 border-b border-stone-200 flex items-start justify-between gap-3 bg-stone-50 shrink-0">
           <div>
@@ -171,7 +173,7 @@ export const BulkOpenConfirmModal: React.FC<BulkOpenConfirmModalProps> = ({
                         )}
                         {bottle.purchaseInfo.purchasePriceYen !== null && (
                           <span>
-                            購入価格: ¥{bottle.purchaseInfo.purchasePriceYen.toLocaleString()}
+                            購入価格: {formatYen(bottle.purchaseInfo.purchasePriceYen)}
                           </span>
                         )}
                         {bottle.tastingNote && (
@@ -215,7 +217,6 @@ export const BulkOpenConfirmModal: React.FC<BulkOpenConfirmModalProps> = ({
             </span>
           </button>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

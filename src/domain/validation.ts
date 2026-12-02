@@ -530,18 +530,3 @@ export function validateBackupData(input: unknown): ValidationResult<BackupData>
     },
   };
 }
-
-/**
- * 単一ボトルの取り込み JSON（Gemini 相談結果や手動インポート用）を検証する
- */
-export function validateImportBottleJson(input: unknown): ValidationResult<BottleRecord> {
-  let parsed: unknown = input;
-  if (typeof input === 'string') {
-    try {
-      parsed = JSON.parse(input);
-    } catch {
-      return { success: false, error: '取り込み JSON の構文が正しくありません。' };
-    }
-  }
-  return validateBottleRecord(parsed);
-}

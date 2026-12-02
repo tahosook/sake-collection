@@ -5,9 +5,12 @@ import {
   isBottleBulkOpenEligible,
 } from '../domain/bulkOpen';
 import { BottleRecord } from '../types/sake';
+import { formatYen } from '../utils/format';
 import { StatusBadge, CategoryBadge } from './Badge';
 import { calculateOpenedDays } from '../domain/bottleUtils';
 import { CloseIcon, ChevronRightIcon, CheckIcon } from './Icons';
+import { DismissibleBanner } from './DismissibleBanner';
+import { ModalShell } from './ModalShell';
 
 const EMPTY_SELECTED_IDS = new Set<string>();
 
@@ -42,28 +45,29 @@ export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
   adjustmentNotice,
   onDismissAdjustmentNotice,
 }) => {
-  if (!group) return null;
+  const selectionSummary =
+    group && selectionMode ? getGroupSelectionSummary(group, selectedBottleIds) : null;
 
-  const selectionSummary = selectionMode
-    ? getGroupSelectionSummary(group, selectedBottleIds)
-    : null;
-
-  const fallbackOpened = group.bottles.filter((b) => b.status === 'opened').length;
-  const fallbackUnopened = group.bottles.length - fallbackOpened;
+  const fallbackOpened = group ? group.bottles.filter((b) => b.status === 'opened').length : 0;
+  const fallbackUnopened = group ? group.bottles.length - fallbackOpened : 0;
   const inventorySummary = fullInventorySummary ?? {
-    total: group.bottles.length,
+    total: group ? group.bottles.length : 0,
     opened: fallbackOpened,
     unopened: fallbackUnopened,
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm p-0 sm:p-4 transition-opacity overflow-hidden sm:overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-label="同一銘柄の個別一覧"
+    <ModalShell
+      isOpen={group !== null}
+      onClose={onClose}
+      ariaLabel="同一銘柄の個別一覧"
+      zLayer="base"
+      variant="sheet"
+      backdropClassName="bg-black/50 backdrop-blur-sm p-0 sm:p-4 transition-opacity"
+      panelClassName="bg-white w-full max-w-lg md:max-w-xl rounded-t-3xl sm:rounded-3xl max-h-[85vh] max-h-[85dvh] flex flex-col shadow-2xl overflow-hidden"
     >
-      <div className="bg-white w-full max-w-lg md:max-w-xl rounded-t-3xl sm:rounded-3xl max-h-[85vh] max-h-[85dvh] flex flex-col shadow-2xl overflow-hidden animate-in slide-in-from-bottom-6 duration-200">
+      {group && (
+        <>
         {/* シートヘッダー */}
         <div className="p-4 sm:p-5 border-b border-stone-200 flex items-start justify-between gap-3 bg-stone-50 shrink-0">
           <div>
@@ -121,22 +125,12 @@ export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
 
         {/* 通常モード時: 調整完了通知バナー */}
         {!selectionMode && adjustmentNotice && (
-          <div className="mx-4 mt-3 p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>{adjustmentNotice}</span>
-            </div>
-            {onDismissAdjustmentNotice && (
-              <button
-                type="button"
-                onClick={onDismissAdjustmentNotice}
-                aria-label="本数調整の通知を閉じる"
-                className="min-h-touch min-w-touch p-1 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
-              >
-                <CloseIcon className="w-4 h-4" />
-              </button>
-            )}
-          </div>
+          <DismissibleBanner
+            message={adjustmentNotice}
+            onDismiss={onDismissAdjustmentNotice}
+            dismissAriaLabel="本数調整の通知を閉じる"
+            className="mx-4 mt-3 shrink-0"
+          />
         )}
 
         {/* 選択モード時: グループ内未開封の一括選択・解除バー */}
@@ -225,7 +219,7 @@ export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
                       <span>購入日: {bottle.purchaseInfo.purchaseDate}</span>
                     )}
                     {bottle.purchaseInfo.purchasePriceYen !== null && (
-                      <span>購入価格: ¥{bottle.purchaseInfo.purchasePriceYen.toLocaleString()}</span>
+                      <span>購入価格: {formatYen(bottle.purchaseInfo.purchasePriceYen)}</span>
                     )}
                     {bottle.openedDate && (
                       <span>開封日: {bottle.openedDate}</span>
@@ -267,7 +261,8 @@ export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
             {selectionMode ? '完了' : '閉じる'}
           </button>
         </div>
-      </div>
-    </div>
+        </>
+      )}
+    </ModalShell>
   );
 };

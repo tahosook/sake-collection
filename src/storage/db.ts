@@ -644,14 +644,6 @@ export async function saveBottlesBatchWithPhotos(
   }
 }
 
-/**
- * ボトルを物理削除する（テスト・データクリア用）
- */
-export async function hardDeleteBottle(id: string): Promise<void> {
-  const db = await getDb();
-  await db.delete('bottles', id);
-}
-
 // ==========================================
 // 写真操作 (Photos CRUD)
 // ==========================================
@@ -927,13 +919,6 @@ export async function commitSyncResultToDb(input: CommitSyncResultInput): Promis
 export async function getPendingDeletedPhotos(): Promise<PhotoSyncMeta[]> {
   const meta = await getMeta<PhotoSyncMeta[]>('pendingDeletedPhotos');
   return Array.isArray(meta) ? meta : [];
-}
-
-/**
- * 未同期の削除予定写真メタデータをクリアする
- */
-export async function clearPendingDeletedPhotos(nowIso: string = new Date().toISOString()): Promise<void> {
-  await setMeta<PhotoSyncMeta[]>('pendingDeletedPhotos', [], nowIso);
 }
 
 // ==========================================

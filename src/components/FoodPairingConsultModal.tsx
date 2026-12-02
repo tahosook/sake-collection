@@ -13,7 +13,9 @@ import {
   getInStockPairingInventorySummary,
   toggleQuickPreferenceChip,
 } from '../domain/foodPairingPrompt';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { CheckIcon, CloseIcon, CopyIcon, SparklesIcon } from './Icons';
+import { ModalShell } from './ModalShell';
 
 export interface FoodPairingConsultModalProps {
   isOpen: boolean;
@@ -29,32 +31,6 @@ const OPENED_PREFERENCE_OPTIONS: Array<{
   { value: 'opened_only', label: '開封済みのみ' },
   { value: 'no_preference', label: 'こだわりなし' },
 ];
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // フォールバックへ進む
-  }
-
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.focus();
-    ta.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    return ok;
-  } catch {
-    return false;
-  }
-}
 
 export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = ({
   isOpen,
@@ -119,8 +95,6 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
     [bottles, input]
   );
 
-  if (!isOpen) return null;
-
   const hasAnyOpenedBottles = inventorySummary.openedBottles > 0;
   const mealCharCount = Array.from(input.mealDescription).length;
   const noteCharCount = Array.from(input.additionalNote).length;
@@ -179,13 +153,13 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 overflow-hidden sm:overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-label="食事に合うお酒を相談"
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="食事に合うお酒を相談"
+      zLayer="base"
+      panelClassName="bg-white w-full max-w-lg md:max-w-2xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[90vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden"
     >
-      <div className="bg-white w-full max-w-lg md:max-w-2xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[90vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden animate-in fade-in duration-200">
         {/* ヘッダー */}
         <div className="sticky top-0 z-20 bg-stone-50 border-b border-stone-200 px-4 py-3 shrink-0">
           <div className="flex items-start justify-between gap-3">
@@ -579,7 +553,6 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

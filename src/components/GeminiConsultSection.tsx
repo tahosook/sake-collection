@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { SakeCategory } from '../types/sake';
 import {
   buildGeminiConsultationPrompt,
   parseAndValidateGeminiInput,
@@ -6,11 +7,14 @@ import {
   GeminiBatchValidationResult,
 } from '../domain/geminiPrompt';
 import { getTodayDateString } from '../domain/bottleUtils';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { formatBottleFieldLabel } from '../utils/format';
 import { CopyIcon, CheckIcon, SparklesIcon } from './Icons';
 
 export interface GeminiConsultSectionProps {
   onImportPayload: (payload: GeminiImportPayload) => { skippedFields: string[] };
   onImportBatch?: (batchResult: GeminiBatchValidationResult) => void;
+  currentCategory?: SakeCategory;
   isEditing?: boolean;
   disabled?: boolean;
 }
@@ -18,11 +22,13 @@ export interface GeminiConsultSectionProps {
 export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
   onImportPayload,
   onImportBatch,
+  currentCategory,
   isEditing = false,
   disabled = false,
 }) => {
   const [isOpen, setIsOpen] = useState<boolean>(true);
   const [copied, setCopied] = useState<boolean>(false);
+  const [clipboardError, setClipboardError] = useState<string | null>(null);
   const [jsonText, setJsonText] = useState<string>('');
   const [errors, setErrors] = useState<string[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -31,31 +37,21 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
 
   // プロンプトをクリップボードにコピー
   const handleCopyPrompt = async () => {
-    try {
-      const today = getTodayDateString();
-      const prompt = buildGeminiConsultationPrompt({
-        todayDate: today,
-      });
+    setClipboardError(null);
+    const today = getTodayDateString();
+    const prompt = buildGeminiConsultationPrompt({
+      todayDate: today,
+    });
 
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(prompt);
-      } else {
-        // フォールバック
-        const ta = document.createElement('textarea');
-        ta.value = prompt;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.focus();
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-      }
-
+    const didCopy = await copyTextToClipboard(prompt);
+    if (didCopy) {
       setCopied(true);
       setTimeout(() => setCopied(false), 3000);
-    } catch (err) {
-      alert(`プロンプトのコピーに失敗しました: ${err instanceof Error ? err.message : String(err)}`);
+    } else {
+      setCopied(false);
+      setClipboardError(
+        'プロンプトの自動コピーに失敗しました。ブラウザのクリップボード権限をご確認のうえ、もう一度お試しください。'
+      );
     }
   };
 
@@ -186,6 +182,12 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
                 </>
               )}
             </button>
+
+            {clipboardError && (
+              <p className="p-2.5 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl font-medium">
+                {clipboardError}
+              </p>
+            )}
           </div>
 
           <hr className="border-stone-100" />
@@ -218,7 +220,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
           {/* 3. 取り込み結果フィードバック */}
           {/* エラー表示（赤） */}
           {errors.length > 0 && (
-            <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl space-y-1 font-medium animate-in fade-in duration-200">
+            <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl space-y-1 font-medium">
               <div className="font-bold">取り込みエラー（内容を確認して修正してください）:</div>
               <ul className="list-disc list-inside space-y-0.5">
                 {errors.map((err, i) => (
@@ -230,7 +232,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
 
           {/* 成功表示（緑） */}
           {lastImportedName && errors.length === 0 && (
-            <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl space-y-1 font-medium animate-in fade-in duration-200">
+            <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl space-y-1 font-medium">
               <div className="font-bold flex items-center gap-1.5">
                 <CheckIcon className="w-4 h-4 text-emerald-600" />
                 <span>「{lastImportedName}」の属性・解説・相場目安を取り込みました！</span>
@@ -243,12 +245,16 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
 
           {/* 警告表示（黄/琥珀） */}
           {(warnings.length > 0 || skippedFields.length > 0) && (
-            <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl space-y-1.5 font-medium animate-in fade-in duration-200">
+            <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl space-y-1.5 font-medium">
               {skippedFields.length > 0 && (
                 <div>
                   <span className="font-bold block">手編集項目の上書き保護:</span>
                   <p className="text-[11px] text-amber-800">
-                    ユーザーが手入力・編集済みの項目（{skippedFields.join(', ')}）は上書きせず保持しました。
+                    ユーザーが手入力・編集済みの項目（
+                    {skippedFields
+                      .map((key) => formatBottleFieldLabel(key, currentCategory))
+                      .join('、')}
+                    ）は上書きせず保持しました。
                   </p>
                 </div>
               )}

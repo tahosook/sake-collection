@@ -3,7 +3,10 @@ import { BackupData, BottleRecord, PhotoRecord } from '../types/sake';
 import { ExportBackupBlobResult, ImportBackupResult } from '../storage/db';
 import { validateBackupData } from '../domain/validation';
 import { getTodayDateString } from '../domain/bottleUtils';
-import { DownloadIcon, UploadIcon, CheckIcon } from './Icons';
+import { formatDateTime } from '../utils/format';
+import { DownloadIcon, UploadIcon } from './Icons';
+import { DismissibleBanner } from './DismissibleBanner';
+import { ModalShell } from './ModalShell';
 import { SyncSection } from './SyncSection';
 
 export interface DataManagementViewProps {
@@ -43,16 +46,6 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [pendingImport, setPendingImport] = useState<PendingBackupImport | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const formatDateTime = (isoString: string): string => {
-    try {
-      const d = new Date(isoString);
-      const pad = (n: number) => String(n).padStart(2, '0');
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    } catch {
-      return isoString;
-    }
-  };
 
   // 1. バックアップの書き出し (省メモリ Blob JSON ダウンロード + 自己検証)
   const handleExport = async () => {
@@ -246,28 +239,13 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
     <div className="max-w-3xl mx-auto space-y-6">
       {/* メッセージ通知バナー */}
       {statusMessage && (
-        <div
-          className={`p-4 rounded-2xl border text-sm whitespace-pre-line leading-relaxed flex items-start gap-3 ${
-            statusMessage.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-rose-50 border-rose-200 text-rose-900'
-          }`}
+        <DismissibleBanner
+          message={statusMessage.text}
+          tone={statusMessage.type}
+          size="default"
           role="alert"
-        >
-          {statusMessage.type === 'success' && (
-            <span className="text-emerald-600 mt-0.5 shrink-0">
-              <CheckIcon className="w-5 h-5" />
-            </span>
-          )}
-          <div className="flex-1 font-medium">{statusMessage.text}</div>
-          <button
-            type="button"
-            onClick={() => setStatusMessage(null)}
-            className="text-stone-400 hover:text-stone-700 min-h-touch min-w-touch flex items-center justify-center p-1 -mr-2 -mt-2"
-          >
-            ×
-          </button>
-        </div>
+          onDismiss={() => setStatusMessage(null)}
+        />
       )}
 
       {/* クラウド同期カード ＆ 折りたたみ（設定・バックアップ・初期化） */}
@@ -380,18 +358,21 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
       <div className="text-xs text-stone-400 space-y-1 p-2">
         <p>• 正本データは端末内 IndexedDB にローカル保存されています。</p>
         <p>• 外部 LLM API との直接通信は行いません（ローカルファースト設計）。</p>
-        <p>• ステップ4: クラウド同期・Access 保護対応版。</p>
+        <p>• クラウド同期（Google Drive / Sheets）・Access 保護に対応しています。</p>
       </div>
 
       {/* S5: バックアップ復元確認モーダル */}
-      {pendingImport && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="backup-restore-confirm-title"
-        >
-          <div className="w-full max-w-md bg-white rounded-2xl border border-stone-200 shadow-xl p-5 space-y-4">
+      <ModalShell
+        isOpen={pendingImport !== null}
+        onClose={() => setPendingImport(null)}
+        ariaLabelledBy="backup-restore-confirm-title"
+        zLayer="base"
+        closeDisabled={isProcessing}
+        backdropClassName="bg-black/50 p-4"
+        panelClassName="w-full max-w-md bg-white rounded-2xl border border-stone-200 shadow-xl p-5 space-y-4"
+      >
+        {pendingImport && (
+          <>
             <h3 id="backup-restore-confirm-title" className="text-base font-bold text-stone-900">
               バックアップを復元しますか？
             </h3>
@@ -446,9 +427,9 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
                 {isProcessing ? '復元中...' : 'この内容で復元する'}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalShell>
     </div>
   );
 };

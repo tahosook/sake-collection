@@ -12,8 +12,10 @@ import {
 import { getTodayDateString } from '../domain/bottleUtils';
 import { validateBulkOpenedDate } from '../domain/bulkOpen';
 import { hasVintageYearCategory } from '../domain/categories';
+import { formatYen } from '../utils/format';
 import { CategoryBadge, StatusBadge } from './Badge';
 import { CloseIcon, CheckIcon, ChevronDownIcon } from './Icons';
+import { ModalShell } from './ModalShell';
 
 export interface BottleCountAdjustmentModalProps {
   isOpen: boolean;
@@ -108,16 +110,22 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
     }
   }, [isOpen, inStockBottles, safeTargetTotal, safeTargetOpened, removalMode, customOverrides]);
 
-  if (!isOpen || !groupKey || inStockBottles.length === 0 || !selectionPreview) {
-    return null;
-  }
+  const canRenderContent = Boolean(isOpen && groupKey && inStockBottles.length > 0 && selectionPreview);
 
-  const representative = inStockBottles[0]!;
-  const vintageYear = hasVintageYearCategory(representative.category)
-    ? (representative.categoryAttributes as { vintageYear?: number | null }).vintageYear ?? null
-    : null;
+  const representative = inStockBottles[0];
+  const vintageYear =
+    representative && hasVintageYearCategory(representative.category)
+      ? (representative.categoryAttributes as { vintageYear?: number | null }).vintageYear ?? null
+      : null;
 
-  const { deltas } = selectionPreview;
+  const deltas = selectionPreview?.deltas ?? {
+    addUnopenedCount: 0,
+    addOpenedCount: 0,
+    openExistingCount: 0,
+    revertToUnopenedCount: 0,
+    removeOpenedCount: 0,
+    removeUnopenedCount: 0,
+  };
   const targetUnopened = safeTargetTotal - safeTargetOpened;
   const hasChanges = safeTargetTotal !== initialTotal || safeTargetOpened !== initialOpened;
 
@@ -134,13 +142,13 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
       : { valid: true, normalizedDate: null };
 
   const selectedRemoveOpenedIds =
-    customOverrides.removeOpenedIds ?? selectionPreview.removeOpenedIds;
+    customOverrides.removeOpenedIds ?? selectionPreview?.removeOpenedIds ?? [];
   const selectedRemoveUnopenedIds =
-    customOverrides.removeUnopenedIds ?? selectionPreview.removeUnopenedIds;
+    customOverrides.removeUnopenedIds ?? selectionPreview?.removeUnopenedIds ?? [];
   const selectedOpenExistingIds =
-    customOverrides.openExistingIds ?? selectionPreview.openExistingIds;
+    customOverrides.openExistingIds ?? selectionPreview?.openExistingIds ?? [];
   const selectedRevertToUnopenedIds =
-    customOverrides.revertToUnopenedIds ?? selectionPreview.revertToUnopenedIds;
+    customOverrides.revertToUnopenedIds ?? selectionPreview?.revertToUnopenedIds ?? [];
 
   const isTargetSelectionCountComplete =
     selectedRemoveOpenedIds.length === deltas.removeOpenedCount &&
@@ -215,7 +223,7 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
   };
 
   const handleSubmit = async () => {
-    if (!canSubmit) return;
+    if (!canSubmit || !groupKey) return;
     setIsSubmitting(true);
     setErrorMessage(null);
     try {
@@ -303,7 +311,7 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
     autoExpand: boolean;
   }> = [];
 
-  if (deltas.removeOpenedCount > 0 && deltas.removeOpenedCount < openedBottles.length) {
+  if (selectionPreview && deltas.removeOpenedCount > 0 && deltas.removeOpenedCount < openedBottles.length) {
     targetSelectors.push({
       key: 'removeOpened',
       title: `${removalShortLabel}にする開封済みボトル`,
@@ -315,7 +323,7 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
       autoExpand: selectionPreview.hasDifferences.removeOpened,
     });
   }
-  if (deltas.removeUnopenedCount > 0 && deltas.removeUnopenedCount < unopenedBottles.length) {
+  if (selectionPreview && deltas.removeUnopenedCount > 0 && deltas.removeUnopenedCount < unopenedBottles.length) {
     targetSelectors.push({
       key: 'removeUnopened',
       title: `${removalShortLabel}にする未開封ボトル`,
@@ -327,7 +335,7 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
       autoExpand: selectionPreview.hasDifferences.removeUnopened,
     });
   }
-  if (deltas.openExistingCount > 0 && deltas.openExistingCount < unopenedBottles.length) {
+  if (selectionPreview && deltas.openExistingCount > 0 && deltas.openExistingCount < unopenedBottles.length) {
     targetSelectors.push({
       key: 'openExisting',
       title: '開封済みにする未開封ボトル',
@@ -339,7 +347,7 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
       autoExpand: selectionPreview.hasDifferences.openExisting,
     });
   }
-  if (deltas.revertToUnopenedCount > 0 && deltas.revertToUnopenedCount < openedBottles.length) {
+  if (selectionPreview && deltas.revertToUnopenedCount > 0 && deltas.revertToUnopenedCount < openedBottles.length) {
     targetSelectors.push({
       key: 'revertToUnopened',
       title: '未開封に戻す開封済みボトル',
@@ -364,13 +372,17 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 overflow-hidden sm:overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-label="本数の調整"
+    <ModalShell
+      isOpen={canRenderContent}
+      onClose={onClose}
+      ariaLabel="本数の調整"
+      zLayer="nested"
+      variant="sheet"
+      closeDisabled={isSubmitting}
+      panelClassName="bg-white w-full max-w-md sm:max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[88vh] max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden"
     >
-      <div className="bg-white w-full max-w-md sm:max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[88vh] max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in duration-200">
+      {canRenderContent && representative && selectionPreview && (
+        <>
         {/* ヘッダー */}
         <div className="p-4 sm:p-5 border-b border-stone-200 flex items-start justify-between gap-3 bg-stone-50 shrink-0">
           <div className="min-w-0">
@@ -774,7 +786,7 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
                               </span>
                               {bottle.purchaseInfo.purchasePriceYen !== null && (
                                 <span>
-                                  価格: ¥{bottle.purchaseInfo.purchasePriceYen.toLocaleString()}
+                                  価格: {formatYen(bottle.purchaseInfo.purchasePriceYen)}
                                 </span>
                               )}
                               {bottle.openedDate && <span>開封日: {bottle.openedDate}</span>}
@@ -826,7 +838,8 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
             <span>{submitButtonLabel}</span>
           </button>
         </div>
-      </div>
-    </div>
+        </>
+      )}
+    </ModalShell>
   );
 };

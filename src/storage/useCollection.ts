@@ -20,8 +20,6 @@ import {
   ImportBackupResult,
 } from './db';
 import {
-  createNewBottle,
-  CreateBottleInput,
   transitionBottleStatus,
 } from '../domain/bottleUtils';
 import { BulkOpenResult } from '../domain/bulkOpen';
@@ -43,9 +41,6 @@ export interface UseCollectionReturn {
 
   /** データを再取得してローカル状態を更新 */
   refresh: () => Promise<void>;
-
-  /** 新規ボトルを手入力登録して永続化 */
-  addBottle: <C extends BottleRecord['category']>(input: CreateBottleInput<C>) => Promise<BottleRecord<C>>;
 
   /** ボトルを更新して永続化 */
   updateBottle: (bottle: BottleRecord) => Promise<void>;
@@ -144,16 +139,6 @@ export function useCollection(): UseCollectionReturn {
   useEffect(() => {
     void refresh();
   }, [refresh]);
-
-  const addBottle = useCallback(
-    async <C extends BottleRecord['category']>(input: CreateBottleInput<C>): Promise<BottleRecord<C>> => {
-      const newBottle = createNewBottle(input);
-      await saveBottle(newBottle);
-      await refresh();
-      return newBottle;
-    },
-    [refresh]
-  );
 
   const updateBottle = useCallback(
     async (bottle: BottleRecord): Promise<void> => {
@@ -285,7 +270,6 @@ export function useCollection(): UseCollectionReturn {
     isRefreshing,
     error,
     refresh,
-    addBottle,
     updateBottle,
     saveBottleAndPhotos,
     saveBottlesBatch,

@@ -50,10 +50,9 @@ import { SAMPLE_BOTTLES } from './data/sampleData';
 import {
   CloudIcon,
   ArrowPathIcon,
-  CheckIcon,
-  CloseIcon,
   SparklesIcon,
 } from './components/Icons';
+import { DismissibleBanner } from './components/DismissibleBanner';
 
 export const App: React.FC = () => {
   const {
@@ -652,37 +651,21 @@ export const App: React.FC = () => {
             {activeTab === 'inventory' && (
               <div className="space-y-2.5">
                 {bulkOpenNotice && !isSelectionMode && (
-                  <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span>{bulkOpenNotice}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setBulkOpenNotice(null)}
-                      aria-label="通知を閉じる"
-                      className="min-h-touch min-w-touch p-1.5 -mr-1.5 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
-                    >
-                      <CloseIcon className="w-4 h-4" />
-                    </button>
-                  </div>
+                  <DismissibleBanner
+                    message={bulkOpenNotice}
+                    onDismiss={() => setBulkOpenNotice(null)}
+                    dismissAriaLabel="通知を閉じる"
+                    className="p-3"
+                  />
                 )}
 
                 {inventoryAdjustmentNotice && !isSelectionMode && (
-                  <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span>{inventoryAdjustmentNotice}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setInventoryAdjustmentNotice(null)}
-                      aria-label="本数調整の通知を閉じる"
-                      className="min-h-touch min-w-touch p-1.5 -mr-1.5 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
-                    >
-                      <CloseIcon className="w-4 h-4" />
-                    </button>
-                  </div>
+                  <DismissibleBanner
+                    message={inventoryAdjustmentNotice}
+                    onDismiss={() => setInventoryAdjustmentNotice(null)}
+                    dismissAriaLabel="本数調整の通知を閉じる"
+                    className="p-3"
+                  />
                 )}
 
                 <div className="flex items-center justify-between gap-2 text-xs text-stone-500 px-1">

@@ -2,6 +2,7 @@ import React from 'react';
 import { BottleGroup, summarizeGroupReferencePrice } from '../domain/sortAndGroup';
 import { GroupSelectionSummary } from '../domain/bulkOpen';
 import { PhotoRecord } from '../types/sake';
+import { formatYen } from '../utils/format';
 import { StatusBadge, GroupCountBadge, CategoryBadge } from './Badge';
 import { BottlePlaceholderIcon, CheckIcon } from './Icons';
 
@@ -136,8 +137,8 @@ export const BottleCard: React.FC<BottleCardProps> = ({
           {referencePriceSummary && (
             <p className="mt-1 text-[11px] leading-tight text-stone-600 font-medium tabular-nums">
               {referencePriceSummary.kind === 'single'
-                ? `相場目安 ¥${referencePriceSummary.priceYen.toLocaleString('ja-JP')}`
-                : `¥${referencePriceSummary.minPriceYen.toLocaleString('ja-JP')}〜¥${referencePriceSummary.maxPriceYen.toLocaleString('ja-JP')}`}
+                ? `相場目安 ${formatYen(referencePriceSummary.priceYen)}`
+                : `${formatYen(referencePriceSummary.minPriceYen)}〜${formatYen(referencePriceSummary.maxPriceYen)}`}
             </p>
           )}
         </div>

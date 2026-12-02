@@ -46,7 +46,10 @@ import {
   ReferencePriceEstimateTarget,
   ReferencePriceEstimateProposal,
 } from '../domain/referencePriceEstimate';
-import { CloseIcon, PlusIcon, TrashIcon, ArrowPathIcon, CheckIcon, SparklesIcon } from './Icons';
+import { CloseIcon, PlusIcon, TrashIcon, ArrowPathIcon, SparklesIcon } from './Icons';
+import { DismissibleBanner } from './DismissibleBanner';
+import { ModalShell } from './ModalShell';
+import { DESCRIPTION_SECTION_DEFS } from '../utils/format';
 import { PhotoManagerSection } from './PhotoManagerSection';
 import { GeminiConsultSection } from './GeminiConsultSection';
 import { ReuseBottlePickerModal } from './ReuseBottlePickerModal';
@@ -430,8 +433,6 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
       matches,
     };
   }, [name, category, volumeMl, attributes, allBottles, isEditing]);
-
-  if (!isOpen) return null;
 
   // 写真追加ハンドラー
   const handleAddPhotos = async (files: File[]) => {
@@ -873,13 +874,14 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
 
   return (
     <>
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 overflow-hidden sm:overflow-y-auto"
-        role="dialog"
-        aria-modal="true"
-        aria-label={isEditing ? 'お酒の編集' : 'お酒の登録'}
+      <ModalShell
+        isOpen={isOpen}
+        onClose={onClose}
+        ariaLabel={isEditing ? 'お酒の編集' : 'お酒の登録'}
+        zLayer="base"
+        closeDisabled={isSubmitting}
+        panelClassName="bg-white w-full max-w-lg md:max-w-2xl lg:max-w-3xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[92vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden"
       >
-        <div className="bg-white w-full max-w-lg md:max-w-2xl lg:max-w-3xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[92vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden animate-in fade-in duration-200">
           {/* ヘッダー */}
           <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-200 px-4 py-3 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2">
@@ -911,14 +913,14 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
           <form onSubmit={handleSubmit} className="p-4 sm:p-6 pb-8 sm:pb-6 space-y-5 overflow-y-auto flex-1">
             {/* エラー表示 */}
             {errorMessage && (
-              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl font-medium animate-in fade-in duration-200">
+              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl font-medium">
                 {errorMessage}
               </div>
             )}
 
             {/* 重複警告バナー */}
             {duplicateInfo.hasDuplicate && (
-              <div className="p-3.5 bg-amber-50 border border-amber-200 text-amber-950 rounded-2xl space-y-2 text-xs animate-in fade-in duration-200">
+              <div className="p-3.5 bg-amber-50 border border-amber-200 text-amber-950 rounded-2xl space-y-2 text-xs">
                 <div className="flex items-start justify-between gap-2">
                   <div className="space-y-1">
                     <span className="font-bold block">
@@ -961,6 +963,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
             <GeminiConsultSection
               onImportPayload={handleImportGeminiPayload}
               onImportBatch={handleImportBatch}
+              currentCategory={category}
               isEditing={isEditing}
               disabled={isSubmitting}
             />
@@ -1199,26 +1202,17 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
               </div>
 
               {isEditing && explanationAppliedNotice && (
-                <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>{explanationAppliedNotice}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setExplanationAppliedNotice(null)}
-                    aria-label="反映通知を閉じる"
-                    className="min-h-touch min-w-touch p-1 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
-                  >
-                    <CloseIcon className="w-4 h-4" />
-                  </button>
-                </div>
+                <DismissibleBanner
+                  message={explanationAppliedNotice}
+                  onDismiss={() => setExplanationAppliedNotice(null)}
+                  dismissAriaLabel="反映通知を閉じる"
+                />
               )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-stone-700 mb-1">
-                    ① ひとことで
+                    {DESCRIPTION_SECTION_DEFS[0]?.title}
                   </label>
                   <textarea
                     value={summary}
@@ -1234,7 +1228,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
 
                 <div>
                   <label className="block text-xs font-medium text-stone-700 mb-1">
-                    ② 味わい
+                    {DESCRIPTION_SECTION_DEFS[1]?.title}
                   </label>
                   <textarea
                     value={tasteProfile}
@@ -1250,7 +1244,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
 
                 <div>
                   <label className="block text-xs font-medium text-stone-700 mb-1">
-                    ③ 背景・歴史
+                    {DESCRIPTION_SECTION_DEFS[2]?.title}
                   </label>
                   <textarea
                     value={background}
@@ -1266,7 +1260,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
 
                 <div>
                   <label className="block text-xs font-medium text-stone-700 mb-1">
-                    ④ おすすめの飲み方
+                    {DESCRIPTION_SECTION_DEFS[3]?.title}
                   </label>
                   <textarea
                     value={servingSuggestion}
@@ -1372,20 +1366,11 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
               </div>
 
               {referencePriceAppliedNotice && (
-                <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-xl font-medium flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>{referencePriceAppliedNotice}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setReferencePriceAppliedNotice(null)}
-                    aria-label="相場目安反映の通知を閉じる"
-                    className="min-h-touch min-w-touch p-1 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center shrink-0"
-                  >
-                    <CloseIcon className="w-4 h-4" />
-                  </button>
-                </div>
+                <DismissibleBanner
+                  message={referencePriceAppliedNotice}
+                  onDismiss={() => setReferencePriceAppliedNotice(null)}
+                  dismissAriaLabel="相場目安反映の通知を閉じる"
+                />
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1613,8 +1598,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
               </button>
             </div>
           </form>
-        </div>
-      </div>
+      </ModalShell>
 
       {/* 流用銘柄ピッカーモーダル */}
       {isReuseModalOpen && (
