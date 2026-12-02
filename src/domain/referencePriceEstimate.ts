@@ -117,7 +117,7 @@ export function buildReferencePriceEstimatePrompt(
   target: ReferencePriceEstimateTarget,
   options: { todayDate?: string } = {}
 ): string {
-  const today = options.todayDate ?? getTodayDateString();
+  void options.todayDate;
   const attrLabels = CATEGORY_ATTRIBUTE_LABELS[target.category] ?? {};
   const attrEntries = Object.entries(target.categoryAttributes ?? {})
     .filter(([, val]) => val !== undefined && val !== null && String(val).trim() !== '')
@@ -128,12 +128,10 @@ export function buildReferencePriceEstimatePrompt(
     `- 種類: ${target.category}`,
   ];
   if (target.volumeMl !== null) {
-    bottleInfoLines.push(
-      `- 容量: ${target.volumeMl}ml（※この容量の価格のみを対象としてください）`
-    );
+    bottleInfoLines.push(`- 容量: ${target.volumeMl}ml（※この容量のみ対象）`);
   } else {
     bottleInfoLines.push(
-      '- 容量: 未登録（この銘柄の標準的な流通容量を前提とする場合は note に容量を明記してください。対象容量が特定できない場合は無理に推定せず estimatedPriceYen を null にしてください）'
+      '- 容量: 未登録（標準流通容量を前提とする場合は note に容量明記、容量特定不可なら estimatedPriceYen を null にしてください）'
     );
   }
   if (target.abv !== null) {
@@ -143,37 +141,18 @@ export function buildReferencePriceEstimatePrompt(
     bottleInfoLines.push(`- 種類別属性: ${attrEntries.join(' / ')}`);
   }
 
-  return `登録済みのお酒について、Web検索で裏付けを取った上で日本国内の相場目安（referencePrice）のみを推定・推測してください。
-挨拶や補足文は一切含めず、下記のJSON形式のコードブロック1つだけを出力してください。
+  return `登録済みのお酒についてWeb検索で裏付けを取り、日本国内の相場目安（referencePrice）のみを回答してください。挨拶・補足・コメント（/* */・//）なしの純粋なJSONコードブロック1つのみを出力してください。
 
 【対象のお酒】
 ${bottleInfoLines.join('\n')}
 
 ${REFERENCE_PRICE_PROMPT_RULES}
-※出力する JSON 内には /* */ や // などのコメントを一切含めないでください（純粋な JSON のみを出力してください）。
+※根拠がなく推定不可の場合は、status: "ok" で estimatedPriceYen を null、note に理由を簡潔に記載してください。
 
-【成功時JSONフォーマット（価格を推定・推測できた場合）】
+【出力JSON例（実データに置換）】
 \`\`\`json
-{
-  "status": "ok",
-  "referencePrice": {
-    "estimatedPriceYen": 3500,
-    "fetchedDate": "${today}",
-    "estimationBasis": "market",
-    "note": "720ml 国内酒販店の税込実売目安"
-  }
-}
-\`\`\`
-
-【推定不可時JSONフォーマット（根拠が何も成り立たない場合）】
-\`\`\`json
-{
-  "status": "error",
-  "errorCode": "INSUFFICIENT_INFO",
-  "reason": "銘柄・格付けや基準となる定価・類似銘柄相場が特定できなかったため推定できませんでした"
-}
-\`\`\`
-※errorCode は次から選択: "INSUFFICIENT_INFO"（根拠不足で推定不可）, "ESTIMATION_FAILED"（その他の推定失敗）`;
+{ "status": "ok", "referencePrice": { "estimatedPriceYen": 3500, "estimationBasis": "market", "note": "720ml 国内実売目安" } }
+\`\`\``;
 }
 
 /**
@@ -236,7 +215,9 @@ export function parseAndValidateReferencePriceEstimateJson(
     };
   }
 
-  const priceRes = parseEstimatedPriceYen(rawRefPrice['estimatedPriceYen']);
+  const priceRes = parseEstimatedPriceYen(rawRefPrice['estimatedPriceYen'], {
+    allowStringNormalization: true,
+  });
   if (!priceRes.valid) {
     return {
       success: false,
@@ -268,7 +249,9 @@ export function parseAndValidateReferencePriceEstimateJson(
   }
 
   // 4. fetchedDate / estimationBasis / note の正規化（登録時と単一ロジック共有）
-  const normalized = normalizeReferencePriceFields(rawRefPrice, priceRes.value, today);
+  const normalized = normalizeReferencePriceFields(rawRefPrice, priceRes.value, today, {
+    warnOnMissingFetchedDate: false,
+  });
   if (!normalized.referencePrice) {
     return {
       success: false,
@@ -281,11 +264,15 @@ export function parseAndValidateReferencePriceEstimateJson(
     };
   }
 
+  const warnings = priceRes.warning
+    ? [priceRes.warning, ...normalized.warnings]
+    : normalized.warnings;
+
   return {
     success: true,
     proposal: {
       referencePrice: normalized.referencePrice,
-      warnings: normalized.warnings,
+      warnings,
     },
   };
 }

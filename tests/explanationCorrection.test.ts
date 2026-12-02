@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
   MAX_CORRECTION_SOURCE_URLS,
   MAX_CORRECTION_NOTE_LENGTH,
+  DESCRIPTION_MIN_GUIDELINE_CHARS,
+  DESCRIPTION_MAX_GUIDELINE_CHARS,
+  EXPLANATION_CORRECTION_ERROR_CODES,
   validateCorrectionUrl,
   validateCorrectionUrls,
   toExplanationCorrectionTarget,
@@ -20,6 +23,7 @@ import {
 } from '../src/domain/explanationCorrection';
 import {
   CATEGORY_DESCRIPTION_AXES,
+  extractJsonFromText,
   mergeGeminiPayloadIntoBottle,
   GeminiImportPayload,
 } from '../src/domain/geminiPrompt';
@@ -175,8 +179,13 @@ describe('explanationCorrection ドメインロジックテスト', () => {
   });
 
   describe('2. プロンプト生成 (buildExplanationCorrectionPrompt / toExplanationCorrectionTarget)', () => {
-    it('4部構成・文字数目安・裏付け原則・不明明記・記述軸・指定URL・失敗JSON形式を含むこと', () => {
+    it('公開情報・記述軸・文字数目安・不明明記・4エラーコード・必須JSONキーを含み、既存解説を送信せず1350字以下に軽量化されること', () => {
       const target = toExplanationCorrectionTarget(sampleSakeBottle);
+      const basePrompt = buildExplanationCorrectionPrompt(target, {
+        sourceUrls: ['https://official.example.jp/asahi'],
+      });
+      expect(basePrompt.length).toBeLessThanOrEqual(1350);
+
       const prompt = buildExplanationCorrectionPrompt(target, {
         sourceUrls: [
           'https://official.example.jp/asahi',
@@ -200,14 +209,44 @@ describe('explanationCorrection ドメインロジックテスト', () => {
       expect(prompt).toContain(axes.backgroundAxis);
       expect(prompt).toContain(axes.servingAxis);
 
-      // 正確さの原則・目安・エラー形式
-      expect(prompt).toContain('300〜500字を目安');
-      expect(prompt).toContain('「不明」と明記');
-      expect(prompt).toContain('宣伝文句や誇張は禁止');
-      expect(prompt).toContain('"URL_FETCH_FAILED"');
-      expect(prompt).toContain('"CONTENT_MISMATCH"');
-      expect(prompt).toContain('"INSUFFICIENT_INFO"');
-      expect(prompt).toContain('"GENERATION_FAILED"');
+      // 正確さの不変条件・目安・全エラーコード・必須JSONキー
+      expect(prompt).toContain(`${DESCRIPTION_MIN_GUIDELINE_CHARS}〜${DESCRIPTION_MAX_GUIDELINE_CHARS}`);
+      expect(prompt).toContain('「不明」');
+      for (const code of EXPLANATION_CORRECTION_ERROR_CODES) {
+        expect(prompt).toContain(`"${code}"`);
+      }
+      for (const key of [
+        '"status"',
+        '"description"',
+        '"summary"',
+        '"tasteProfile"',
+        '"background"',
+        '"servingSuggestion"',
+        '"sources"',
+      ]) {
+        expect(prompt).toContain(key);
+      }
+
+      // アンカリング防止: 既存の誤解説文や「流用禁止」セクションを一切含まないこと
+      expect(prompt).not.toContain('誤った銘柄の概要説明です。');
+      expect(prompt).not.toContain('誤った味わいの説明です。');
+      expect(prompt).not.toContain('誤った蔵元背景の説明です。');
+      expect(prompt).not.toContain('誤った飲み方の説明です。');
+      expect(prompt).not.toContain('【現在の解説');
+      expect(prompt).not.toContain('流用禁止');
+
+      // 成功時見本 JSON がそのままパース＆バリデーションを警告0件で通過すること
+      const sampleJson = extractJsonFromText(prompt);
+      const parsedSample = parseAndValidateExplanationCorrectionJson(sampleJson, {
+        submittedUrls: ['https://official.example.jp/asahi'],
+      });
+      expect(parsedSample.success).toBe(true);
+      if (parsedSample.success) {
+        expect(parsedSample.proposal.warnings).toHaveLength(0);
+        expect(parsedSample.proposal.sources).toEqual([
+          { url: 'https://official.example.jp/asahi' },
+        ]);
+      }
     });
 
     it('購入情報・感想メモなどの個人情報がプロンプトに含まれないこと', () => {
@@ -220,15 +259,17 @@ describe('explanationCorrection ドメインロジックテスト', () => {
       expect(prompt).not.toContain('4980');
       expect(prompt).not.toContain('2026-09-20');
       expect(prompt).not.toContain('個人的な感想メモ');
-      expect(prompt).not.toContain('ユーザーからの修正ポイント');
+      expect(prompt).not.toContain('修正ポイント:');
     });
 
-    it('現在の説明が null のボトルおよび全カテゴリで破綻なく生成できること', () => {
+    it('現在の説明が null のボトルおよび全カテゴリで破綻なく生成でき、未登録4行ダンプを含まないこと', () => {
       const noDescPrompt = buildExplanationCorrectionPrompt(
         toExplanationCorrectionTarget(sampleNoDescriptionBottle),
         { sourceUrls: ['https://distillery.example.com/12y'] }
       );
-      expect(noDescPrompt).toContain('①ひとことで: 未登録');
+      expect(noDescPrompt.length).toBeLessThanOrEqual(1350);
+      expect(noDescPrompt).not.toContain('未登録\n');
+      expect(noDescPrompt).not.toContain('①ひとことで: 未登録');
       expect(noDescPrompt).toContain(CATEGORY_DESCRIPTION_AXES['ウイスキー'].tasteAxis);
 
       for (const category of SAKE_CATEGORIES) {
@@ -496,6 +537,58 @@ describe('explanationCorrection ドメインロジックテスト', () => {
         expect(mixedError.failure.kind).toBe('gemini_reported');
         expect(mixedError.failure.errorCode).toBe('GENERATION_FAILED');
         expect(mixedError.failure.reasons[0]).toContain('403 Forbidden');
+      }
+    });
+
+    it('4部の一部が null またはキー欠落の場合は空文字＋警告付きで救済受理し、全4部 null/空や非文字列型は invalid_schema とすること', () => {
+      const partialNullJson = JSON.stringify({
+        status: 'ok',
+        description: {
+          summary: '概要テキスト',
+          tasteProfile: null,
+          background: '蔵元背景テキスト',
+          // servingSuggestion はキー欠落
+        },
+        sources: [],
+      });
+      const partialRes = parseAndValidateExplanationCorrectionJson(partialNullJson, {
+        submittedUrls: ['https://official.example.jp/item'],
+      });
+      expect(partialRes.success).toBe(true);
+      if (partialRes.success) {
+        expect(partialRes.proposal.description).toEqual({
+          summary: '概要テキスト',
+          tasteProfile: '',
+          background: '蔵元背景テキスト',
+          servingSuggestion: '',
+        });
+        expect(partialRes.proposal.warnings.length).toBeGreaterThan(0);
+      }
+
+      const allNullJson = JSON.stringify({
+        status: 'ok',
+        description: {
+          summary: null,
+          tasteProfile: null,
+          background: null,
+          servingSuggestion: null,
+        },
+      });
+      const allNullRes = parseAndValidateExplanationCorrectionJson(allNullJson, {
+        submittedUrls: ['https://official.example.jp/item'],
+      });
+      expect(allNullRes.success).toBe(false);
+      if (!allNullRes.success) {
+        expect(allNullRes.failure.kind).toBe('invalid_schema');
+      }
+
+      const emptyDescObjRes = parseAndValidateExplanationCorrectionJson(
+        JSON.stringify({ status: 'ok', description: {} }),
+        { submittedUrls: ['https://official.example.jp/item'] }
+      );
+      expect(emptyDescObjRes.success).toBe(false);
+      if (!emptyDescObjRes.success) {
+        expect(emptyDescObjRes.failure.kind).toBe('invalid_schema');
       }
     });
 
