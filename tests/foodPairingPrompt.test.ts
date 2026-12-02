@@ -1066,9 +1066,9 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       expect(res.summary.totalGroups).toBe(650);
       expect(res.charCount).toBeGreaterThan(PROMPT_LENGTH_WARN_THRESHOLD);
       expect(res.isLongPrompt).toBe(true);
-      expect(res.prompt).toContain('大規模検証銘柄_001');
-      expect(res.prompt).toContain('大規模検証銘柄_325');
-      expect(res.prompt).toContain('大規模検証銘柄_650');
+      for (let i = 1; i <= 650; i++) {
+        expect(res.prompt).toContain(`大規模検証銘柄_${String(i).padStart(3, '0')}`);
+      }
     });
   });
 
