@@ -314,16 +314,28 @@ describe('Gemini 相談結果の配列一括取り込み (PR 1: ドメインロ�
       expect(res.validCount).toBe(6);
     });
 
-    it('7件以上の配列は最大6本超過エラーとして弾かれること', () => {
+    it('7件以上の配列は先頭6本のみ検証対象として受理し、全体警告（globalWarnings）を返すこと', () => {
       const batchData = Array.from({ length: 7 }, (_, i) => ({
         name: `ワイン ${i + 1}`,
         category: 'ワイン',
       }));
 
       const res = parseAndValidateGeminiBatchJson(batchData);
-      expect(res.globalErrors.length).toBeGreaterThan(0);
-      expect(res.globalErrors[0]).toContain(`一度に取り込めるのは最大${MAX_GEMINI_BATCH_SIZE}本までです（検出件数: 7本）`);
-      expect(res.validCount).toBe(0);
+      expect(res.globalErrors).toHaveLength(0);
+      expect(res.totalCount).toBe(MAX_GEMINI_BATCH_SIZE);
+      expect(res.validCount).toBe(MAX_GEMINI_BATCH_SIZE);
+      expect(res.items).toHaveLength(MAX_GEMINI_BATCH_SIZE);
+      expect(res.items.map((item) => item.data?.name)).toEqual([
+        'ワイン 1',
+        'ワイン 2',
+        'ワイン 3',
+        'ワイン 4',
+        'ワイン 5',
+        'ワイン 6',
+      ]);
+      expect(res.globalWarnings).toHaveLength(1);
+      expect(res.globalWarnings[0]).toContain('7');
+      expect(res.globalWarnings[0]).toContain(String(MAX_GEMINI_BATCH_SIZE));
     });
 
     it('空の配列 [] はエラーとなること', () => {
@@ -656,12 +668,13 @@ describe('Gemini 相談結果の配列一括取り込み (PR 1: ドメインロ�
       expect(batchResult.bottles).toHaveLength(10);
     });
 
-    it('相談プロンプトに cropBox・最大6本配列・1本ごとの種類別観点および他種類混入禁止の指示が含まれていること', () => {
-      const prompt = buildGeminiConsultationPrompt();
-      expect(prompt).toContain('cropBox');
-      expect(prompt).toContain('最大6本まで');
-      expect(prompt).toContain('1本ごとに判定した種類に応じた観点');
-      expect(prompt).toContain('判定した種類以外の観点や用語は混ぜないでください');
+    it('相談プロンプトが allowBatch: true のみ cropBox・最大6本配列を含み、既定では単体専用になること', () => {
+      const singlePrompt = buildGeminiConsultationPrompt();
+      expect(singlePrompt).not.toContain('cropBox');
+
+      const batchPrompt = buildGeminiConsultationPrompt({ allowBatch: true });
+      expect(batchPrompt).toContain('cropBox');
+      expect(batchPrompt).toContain(`最大${MAX_GEMINI_BATCH_SIZE}本`);
     });
   });
 });

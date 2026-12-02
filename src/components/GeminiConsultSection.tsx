@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { SakeCategory } from '../types/sake';
 import {
+  MAX_GEMINI_BATCH_SIZE,
   buildGeminiConsultationPrompt,
   parseAndValidateGeminiInput,
   GeminiImportPayload,
@@ -26,7 +27,8 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
   isEditing = false,
   disabled = false,
 }) => {
-  const [isOpen, setIsOpen] = useState<boolean>(true);
+  const [isOpen, setIsOpen] = useState<boolean>(!isEditing);
+  const [allowBatch, setAllowBatch] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
   const [clipboardError, setClipboardError] = useState<string | null>(null);
   const [jsonText, setJsonText] = useState<string>('');
@@ -35,12 +37,22 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
   const [skippedFields, setSkippedFields] = useState<string[]>([]);
   const [lastImportedName, setLastImportedName] = useState<string | null>(null);
 
+  useEffect(() => {
+    setIsOpen(!isEditing);
+    if (isEditing) {
+      setAllowBatch(false);
+    }
+  }, [isEditing]);
+
+  const effectiveAllowBatch = !isEditing && allowBatch;
+
   // プロンプトをクリップボードにコピー
   const handleCopyPrompt = async () => {
     setClipboardError(null);
     const today = getTodayDateString();
     const prompt = buildGeminiConsultationPrompt({
       todayDate: today,
+      allowBatch: effectiveAllowBatch,
     });
 
     const didCopy = await copyTextToClipboard(prompt);
@@ -133,7 +145,9 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
               Gemini 相談で自動入力（プロンプト・JSON取り込み）
             </h3>
             <p className="text-[11px] text-stone-500">
-              写真から銘柄・スペック・4部構成解説・相場目安を抽出
+              {isEditing
+                ? '写真からの再抽出用（解説・相場のみの再取得は各専用ボタンが軽量です）'
+                : '写真から銘柄・スペック・4部構成解説・相場目安を抽出'}
             </p>
           </div>
         </div>
@@ -154,6 +168,43 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
                 種類は写真から自動判定
               </span>
             </div>
+
+            {!isEditing && (
+              <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="読み取り対象の本数">
+                <button
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={!allowBatch}
+                  onClick={() => {
+                    setAllowBatch(false);
+                    setCopied(false);
+                  }}
+                  className={`min-h-touch px-3 py-2 rounded-xl text-xs font-bold border transition ${
+                    !allowBatch
+                      ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
+                      : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                  }`}
+                >
+                  1本（標準）
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={allowBatch}
+                  onClick={() => {
+                    setAllowBatch(true);
+                    setCopied(false);
+                  }}
+                  className={`min-h-touch px-3 py-2 rounded-xl text-xs font-bold border transition ${
+                    allowBatch
+                      ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
+                      : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                  }`}
+                >
+                  複数本まとめて（最大{MAX_GEMINI_BATCH_SIZE}本）
+                </button>
+              </div>
+            )}
 
             {/* 背景写り込みへの注意表示（必須要件: コピーボタン直上） */}
             <p className="text-xs text-amber-800 bg-amber-50 p-2.5 rounded-xl border border-amber-200 leading-relaxed font-medium">
@@ -182,6 +233,12 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
                 </>
               )}
             </button>
+
+            <p className="text-[11px] text-stone-500 leading-relaxed">
+              {effectiveAllowBatch
+                ? `※集合写真は${MAX_GEMINI_BATCH_SIZE}本以内を目安にしてください（7本以上は先頭${MAX_GEMINI_BATCH_SIZE}本のみ取り込み対象）。`
+                : '※まずは正面ラベル1枚でOKです（読み取れない場合のみ裏ラベルを追加してください）。'}
+            </p>
 
             {clipboardError && (
               <p className="p-2.5 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl font-medium">

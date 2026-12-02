@@ -99,14 +99,11 @@ export const CATEGORY_DESCRIPTION_AXES: Record<SakeCategory, DescriptionAxis> = 
  * 相場目安（referencePrice）の判断ルール共通定数
  * 登録用プロンプトおよび既登録ボトル再推定用プロンプトの単一正本
  */
-export const REFERENCE_PRICE_PROMPT_RULES = `【相場目安（referencePrice）のルール】
-- 通貨は税込目安の整数・日本円のみとしてください。容量（volumeMl）が異なる商品の相場は絶対に混ぜないでください。
-- 優先順位1（販売情報ベース）: 同一商品・同一容量の日本国内の販売情報（酒販店・公式通販・国内EC等）が確認できる場合は、その実売目安を estimatedPriceYen に設定し、estimationBasis を "market"、note に容量条件や参照元の種別を簡潔に記載してください。
-- 優先順位2（根拠ベースの推測）: 同一商品・同一容量の国内販売情報が確認できない場合でも、次の筋の通る根拠がある場合に限り estimatedPriceYen を推測して構いません。その場合は必ず estimationBasis を "inferred" とし、note に容量と推測の根拠を一言（20〜40字程度）で明記してください。
-  許可する根拠: (a) 同一商品・同一容量のメーカー希望小売価格（定価・税抜なら税込換算）、(b) 同一銘柄の別容量価格からの容量換算、(c) 同一生産者の同格品または同格・同容量（同じ種類・産地/等級/特定名称/熟成年数等）の類似銘柄の国内相場、(d) 海外公式価格・現地小売価格からの国内税込目安換算。
-  （推測時の記述例: estimationBasis に "inferred"、note に "720ml メーカー希望小売価格（税込定価）から推測" や "同格の純米大吟醸720ml相場から推測"）
-- 推測禁止（null にする条件）: 銘柄や格付け・容量が特定できず上記(a)〜(d)の根拠が何も成り立たない場合は、無根拠な推測をせず estimatedPriceYen を null、estimationBasis を null（または省略）にしてください。
-- 推測した価格や根拠は referencePrice 内にのみ記載し、解説本文（description）には書かないでください。`;
+export const REFERENCE_PRICE_PROMPT_RULES = `【相場目安（referencePrice）】
+- 税込・日本円整数のみ。容量（volumeMl）違い混同禁止。
+- 優先1（"market"）: 同商品・同容量の国内販売情報（酒販店・公式・EC）があれば実売目安を入れ、note に容量条件や参照元種別を記載。
+- 優先2（"inferred"）: 国内販売情報がない場合のみ、根拠(a)〜(d)があれば推測可（note に容量と根拠を20〜40字で明記）: (a)同商品・同容量のメーカー希望小売価格（税込換算） (b)同一銘柄の別容量換算 (c)同生産者同格品や同格同容量類似銘柄の国内相場 (d)海外公式・現地価格の税込換算。
+- 推測禁止: (a)〜(d)が成り立たない場合は estimatedPriceYen: null、estimationBasis: null（または省略）。`;
 
 /**
  * SAKE_CATEGORIES と CATEGORY_ATTRIBUTE_DEFS から種類別の主要属性ガイド行を自動生成する純粋関数
@@ -127,76 +124,44 @@ export function buildCategoryAttributesPromptGuide(): string {
  */
 export function buildGeminiConsultationPrompt(options: {
   todayDate?: string;
+  allowBatch?: boolean;
 } = {}): string {
-  const today = options.todayDate ?? getTodayDateString();
-  const categoryListJson = SAKE_CATEGORIES.map((cat) => `"${cat}"`).join(', ');
+  void options.todayDate;
+  const allowBatch = options.allowBatch ?? false;
+  const formatInstruction = allowBatch
+    ? `単体は { ... }、複数本写る集合写真は左/上から最大${MAX_GEMINI_BATCH_SIZE}本までのJSON配列 [ {...}, ... ]（7本以上は主要な${MAX_GEMINI_BATCH_SIZE}本のみ）とし、複数本時は各要素に全体写真（左上(0,0)〜右下(1000,1000)整数）の切り抜き座標 "cropBox": [ymin, xmin, ymax, xmax] を付与（インデント省略JSON可）。`
+    : '必ず単一JSONオブジェクト { ... } のみ（配列不可）を出力。';
 
-  return `添付した写真（お酒の表ラベル、裏ラベル、箱など）から情報を読み取り、Web検索で裏付けを取った上で、下記のJSON形式のみを出力してください。挨拶や補足文は一切含めず、JSONのコードブロック1つだけを出力してください。
+  return `添付写真（ラベル等）とWeb検索の裏付けから、挨拶・補足・コメント（/* */・//）なしの純粋なJSONコードブロック1つのみを出力してください。${formatInstruction}
 
-【厳守する正確さの原則】
-1. ラベルの文字と、信頼できるWeb情報（公式サイト・蔵元/蒸留所・正規輸入元・酒販店等）で確実に裏付けが取れた事実のみを書いてください。
-2. 不確かな情報は絶対に推測で埋めず、属性値なら null、解説文中なら「不明」と明記してください。
-3. 文体は事実ベースで淡々と書き、「至高の」「極上の」「奇跡の」といった宣伝文句や誇張は禁止します。
-4. 解説（description）は4部構成（①ひとことで ②味わい ③背景 ④飲み方）とし、文字数は4部合計で300〜500字を目安としますが、不明点が多い場合は正確さを最優先して短くなって構いません。
-5. 相場目安（referencePrice）のみ、下記の【相場目安（referencePrice）のルール】に従って根拠に基づく推測を許可します。銘柄名・属性・解説本文（description）には推測を持ち込まず、原則1〜4を厳守してください。
-6. category は特定の種類を前提にせず、必ず写真（ラベル・ボトル形状・箱）とWeb情報の裏付けから判定し、次の${SAKE_CATEGORIES.length}種類の中から最も適切なものを1つ選んでください:
-   [${categoryListJson}]
-   - 発泡性ワイン（シャンパーニュ・カヴァ・プロセッコ・クレマン・フランチャコルタ等）は「ワイン」ではなく「スパークリングワイン」を選んでください。
-   - 梅酒や果実を使ったリキュール（ゆず酒・もも酒・カシス等）は「その他」ではなく「梅酒・果実酒」を選んでください。
-   - テキーラ・ラム・紹興酒・ハーブ系リキュール・ミード等は「その他」を選んでください。
+【厳守する原則】
+1. ラベルと信頼できるWeb情報（公式・蔵元/蒸留所・正規輸入元・酒販店等）で裏付けが取れた事実のみを淡々と記述（宣伝文句・誇張禁止）。
+2. 不確かな情報は推測せず属性値は null、解説文中は「不明」と明記。
+3. description は判定した category 固有の観点で4部構成（①ひとことで ②味わい ③背景・産地・製法 ④飲み方・適温・料理）とし、他種類の観点・用語を混ぜず、4部合計300〜500字目安（不明が多い場合は正確さ優先で短縮可）。複数本時は1本ごとに判定種類の観点で記述。
+4. referencePrice のみ下述ルールで推測可（推測価格や根拠は description に書かない）。数値項目（abv・volumeMl・estimatedPriceYen）は単位・カンマ・引用符なしの数値型または null。
+5. category は先入観なく写真とWebから下記${SAKE_CATEGORIES.length}種類から1つ選択（発泡性ワイン→「スパークリングワイン」、梅酒・果実リキュール→「梅酒・果実酒」、テキーラ・ラム・紹興酒等→「その他」）。
 
 ${REFERENCE_PRICE_PROMPT_RULES}
 
-【解説（description）の記述方針】
-写真とWeb情報から判定した category にふさわしい専門的な観点で、次の4部構成を書いてください。判定した種類以外の観点や用語は混ぜないでください。複数のお酒が写っている場合は、1本ごとに判定した種類に応じた観点で書いてください。
-- ①ひとことで: そのお酒の分類・位置づけと特徴の要約（1〜2文）
-- ②味わい: その種類で重視される香り・香味の特徴、バランス、口当たりや余韻
-- ③背景: 生産者（蔵元・ワイナリー・蒸留所・醸造所等）の所在地や歴史、産地・原料・製法・熟成などの特徴
-- ④飲み方: その種類に適した温度帯・グラス・割り方など定番の楽しみ方と、相性の良い料理
-
-【複数のお酒が写っている場合（最大6本まで）】
-写真に複数のお酒が写っている場合は、左（または上）に写っているお酒から順に、下記フォーマットのオブジェクトに「cropBox」を追加したJSON配列（[ { ... }, { ... } ]、最大6本まで）として出力してください。
-- 各要素には、全体写真におけるそのボトル1本分の切り抜き範囲を「cropBox」として必ず含めてください。
-- 座標は画像全体の左上を (0, 0)、右下を (1000, 1000) とする 0〜1000 の整数で、ボトル全体（キャップから底まで）が収まる矩形を指定してください:
-  "cropBox": { "ymin": 上端, "xmin": 左端, "ymax": 下端, "xmax": 右端 }
-- 写真にボトル本体が写っていない場合や1本のみの相談の場合は、"cropBox" は省略または null にしてください。
-
-【categoryAttributes（種類別の主要属性キー）】
-種類に応じた主要属性のみを含め、不明な項目はキー自体を省略するか null にしてください。
+【categoryAttributes（全${SAKE_CATEGORIES.length}種類と主要属性キー／不明は省略またはnull）】
 ${buildCategoryAttributesPromptGuide()}
-※出力する JSON 内には /* */ や // などのコメントを一切含めないでください（純粋な JSON のみを出力してください）。
 
-【出力JSONフォーマット】
-※下記は出力形式の見本（1例）です。実際の出力では、category・categoryAttributes・数値・解説をすべて写真から判定したお酒の内容に置き換えてください。
+【出力JSON例（実データに置換）】
 \`\`\`json
 {
-  "name": "銘柄名・商品名（特定名称や年号を含めた正式名称）",
+  "name": "銘柄名",
   "category": "日本酒",
   "abv": 15.0,
   "volumeMl": 720,
-  "categoryAttributes": {
-    "brewery": "蔵元名",
-    "ricePolishingRatio": "50%",
-    "specificName": "純米大吟醸"
-  },
+  "categoryAttributes": { "brewery": "蔵元名", "ricePolishingRatio": "50%", "specificName": "純米大吟醸" },
   "description": {
-    "summary": "① ひとことで（概要と特徴、1〜2文）",
-    "tasteProfile": "② 味わい（判定した種類にふさわしい観点で香り・バランス・口当たり・余韻を淡々と記述）",
-    "background": "③ 背景・歴史（生産者の所在地や歴史、産地・原料・製法・熟成などの背景）",
-    "servingSuggestion": "④ おすすめの飲み方（判定した種類に適した温度帯・グラス・割り方、合わせる料理）"
+    "summary": "①ひとことで",
+    "tasteProfile": "②味わい",
+    "background": "③背景",
+    "servingSuggestion": "④飲み方"
   },
-  "sources": [
-    {
-      "title": "参照元のサイト名または記事タイトル",
-      "url": "https://example.com/..."
-    }
-  ],
-  "referencePrice": {
-    "estimatedPriceYen": 3500,
-    "fetchedDate": "${today}",
-    "estimationBasis": "market",
-    "note": "720ml 国内酒販店の税込実売目安"
-  }
+  "sources": [{ "title": "参照元名", "url": "https://example.com/..." }],
+  "referencePrice": { "estimatedPriceYen": 3500, "estimationBasis": "market", "note": "720ml 実売目安" }
 }
 \`\`\``;
 }
@@ -376,23 +341,137 @@ export function validateAndNormalizeCropBox(rawCropBox: unknown): {
   };
 }
 
+const MAX_JSON_CANDIDATE_ATTEMPTS = 64;
+const ABV_STRING_PATTERN = /^(\d+(?:\.\d+)?)\s*(?:%|％|度)?$/;
+const VOLUME_ML_STRING_PATTERN = /^((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:ml|ｍｌ)?$/i;
+const PRICE_YEN_STRING_PATTERN = /^(?:[¥￥]\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:円)?$/;
+
+function isPlainJsonObject(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+function isPrimaryJsonValue(val: unknown): boolean {
+  if (isPlainJsonObject(val)) {
+    return true;
+  }
+  return Array.isArray(val) && (val.length === 0 || val.some(isPlainJsonObject));
+}
+
+function findBalancedJsonEnd(text: string, start: number): number {
+  const stack: Array<'}' | ']'> = [];
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      stack.push('}');
+    } else if (ch === '[') {
+      stack.push(']');
+    } else if (ch === '}' || ch === ']') {
+      const expected = stack.pop();
+      if (expected !== ch) {
+        return -1;
+      }
+      if (stack.length === 0) {
+        return i;
+      }
+    }
+  }
+
+  return -1;
+}
+
 /**
  * Markdown コードブロックや前後テキストから JSON 文字列を抽出する
  */
 export function extractJsonFromText(rawText: string): string {
   const trimmed = rawText.trim();
 
-  // ```json ... ``` または ``` ... ```
-  const codeBlockMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  if (codeBlockMatch && codeBlockMatch[1]) {
-    return codeBlockMatch[1].trim();
+  // 1. Markdown フェンスブロックの優先探索（```json 優先 → その他フェンス）
+  const fenceRegex = /```([a-zA-Z0-9_-]*)\s*([\s\S]*?)\s*```/g;
+  const blocks: Array<{ isJsonLang: boolean; body: string }> = [];
+  let fenceMatch: RegExpExecArray | null;
+  while ((fenceMatch = fenceRegex.exec(trimmed)) !== null) {
+    const body = (fenceMatch[2] ?? '').trim();
+    if (body.length > 0) {
+      blocks.push({
+        isJsonLang: (fenceMatch[1] ?? '').toLowerCase() === 'json',
+        body,
+      });
+    }
   }
 
-  // 配列 [ ... ] または オブジェクト { ... } の抽出
+  if (blocks.length > 0) {
+    for (const block of blocks) {
+      if (!block.isJsonLang) continue;
+      try {
+        JSON.parse(block.body);
+        return block.body;
+      } catch {
+        // 次の候補へ
+      }
+    }
+    for (const block of blocks) {
+      try {
+        JSON.parse(block.body);
+        return block.body;
+      } catch {
+        // 次の候補へ
+      }
+    }
+    const firstJsonBlock = blocks.find((b) => b.isJsonLang);
+    return (firstJsonBlock ?? blocks[0]!).body;
+  }
+
+  // 2. フェンスなし応答からの括弧バランス探索（本文中の [1] 等の脚注に引きずられない）
+  let attempts = 0;
+  let fallbackCandidate: string | null = null;
+
+  for (let i = 0; i < trimmed.length && attempts < MAX_JSON_CANDIDATE_ATTEMPTS; i++) {
+    const ch = trimmed[i];
+    if (ch !== '{' && ch !== '[') continue;
+
+    const end = findBalancedJsonEnd(trimmed, i);
+    if (end === -1) continue;
+
+    attempts += 1;
+    const candidate = trimmed.slice(i, end + 1).trim();
+    try {
+      const parsed = JSON.parse(candidate) as unknown;
+      if (isPrimaryJsonValue(parsed)) {
+        return candidate;
+      }
+      if (fallbackCandidate === null) {
+        fallbackCandidate = candidate;
+      }
+      i = end;
+    } catch {
+      // 構文不正な装飾的括弧はスキップして走査継続
+    }
+  }
+
+  if (fallbackCandidate !== null) {
+    return fallbackCandidate;
+  }
+
+  // 3. 従来スライスへのフォールバック（途中切れ等の JSON.parse エラーを適切に返す）
   const firstBracket = trimmed.indexOf('[');
   const firstBrace = trimmed.indexOf('{');
 
-  // 配列が先に出現する場合（または { がない場合）
   if (firstBracket !== -1 && (firstBrace === -1 || firstBracket < firstBrace)) {
     const lastBracket = trimmed.lastIndexOf(']');
     if (lastBracket > firstBracket) {
@@ -400,7 +479,6 @@ export function extractJsonFromText(rawText: string): string {
     }
   }
 
-  // オブジェクトが先に出現する場合
   if (firstBrace !== -1) {
     const lastBrace = trimmed.lastIndexOf('}');
     if (lastBrace > firstBrace) {
@@ -415,13 +493,28 @@ export function extractJsonFromText(rawText: string): string {
  * 相場目安の estimatedPriceYen を予備検証・整数丸めする共通ヘルパー
  */
 export function parseEstimatedPriceYen(
-  rawValue: unknown
-): { valid: true; value: number | null } | { valid: false; error: string } {
+  rawValue: unknown,
+  options: { allowStringNormalization?: boolean } = {}
+): { valid: true; value: number | null; warning?: string } | { valid: false; error: string } {
   if (rawValue === undefined || rawValue === null) {
     return { valid: true, value: null };
   }
   if (typeof rawValue === 'number' && Number.isFinite(rawValue) && rawValue >= 0) {
     return { valid: true, value: Math.round(rawValue) };
+  }
+  if (options.allowStringNormalization && typeof rawValue === 'string') {
+    const trimmed = rawValue.trim();
+    const match = trimmed.match(PRICE_YEN_STRING_PATTERN);
+    if (match && match[1]) {
+      const parsed = Number(match[1].replace(/,/g, ''));
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        return {
+          valid: true,
+          value: Math.round(parsed),
+          warning: '相場目安（estimatedPriceYen）が文字列形式だったため数値へ正規化しました。',
+        };
+      }
+    }
   }
   return {
     valid: false,
@@ -436,16 +529,22 @@ export function parseEstimatedPriceYen(
 export function normalizeReferencePriceFields(
   r: Record<string, unknown>,
   estPrice: number | null,
-  today: string
+  today: string,
+  options: { warnOnMissingFetchedDate?: boolean } = {}
 ): { referencePrice: ReferencePriceInfo | null; warnings: string[] } {
   const warnings: string[] = [];
+  const warnOnMissingFetchedDate = options.warnOnMissingFetchedDate ?? true;
 
   let fetchedDate: string | null = null;
-  if (typeof r['fetchedDate'] === 'string' && isValidCalendarDate(r['fetchedDate'].trim())) {
-    fetchedDate = r['fetchedDate'].trim();
+  const rawFetchedDate = r['fetchedDate'];
+  if (typeof rawFetchedDate === 'string' && isValidCalendarDate(rawFetchedDate.trim())) {
+    fetchedDate = rawFetchedDate.trim();
   } else if (estPrice !== null) {
     fetchedDate = today;
-    warnings.push(`相場目安の取得日を本日の日付（${today}）で補完しました。`);
+    const isOmittedOrNull = rawFetchedDate === undefined || rawFetchedDate === null;
+    if (!isOmittedOrNull || warnOnMissingFetchedDate) {
+      warnings.push(`相場目安の取得日を本日の日付（${today}）で補完しました。`);
+    }
   }
 
   const note = typeof r['note'] === 'string' && r['note'].trim().length > 0
@@ -523,17 +622,26 @@ export function validateSingleGeminiItem(
   }
   const category = (isSakeCategory(obj['category']) ? obj['category'] : 'その他') as SakeCategory;
 
-  // 3. 数値項目: abv (度数) - 数値型または null のみ受理（暗黙変換・文字列・真偽値は拒否）
+  // 3. 数値項目: abv (度数) - 数値型・null、または単位付きの単一数値文字列を警告付き正規化
   let abv: number | null = null;
   if (obj['abv'] === undefined || obj['abv'] === null) {
     abv = null;
   } else if (typeof obj['abv'] === 'number' && !isNaN(obj['abv']) && obj['abv'] >= 0 && obj['abv'] <= 100) {
     abv = obj['abv'];
+  } else if (typeof obj['abv'] === 'string') {
+    const abvMatch = obj['abv'].trim().match(ABV_STRING_PATTERN);
+    const parsedAbv = abvMatch && abvMatch[1] ? Number(abvMatch[1]) : NaN;
+    if (Number.isFinite(parsedAbv) && parsedAbv >= 0 && parsedAbv <= 100) {
+      abv = parsedAbv;
+      warnings.push('度数（abv）が文字列形式だったため数値へ正規化しました。');
+    } else {
+      errors.push('度数（abv）は 0〜100 の数値または null である必要があります。');
+    }
   } else {
     errors.push('度数（abv）は 0〜100 の数値または null である必要があります。');
   }
 
-  // 4. 数値項目: volumeMl (容量) - 正の数値型または null のみ受理（暗黙変換・文字列・真偽値は拒否、丸め後が1未満の場合も拒否）
+  // 4. 数値項目: volumeMl (容量) - 正の数値型・null、または ml/カンマ付きの単一数値文字列を警告付き正規化
   let volumeMl: number | null = null;
   if (obj['volumeMl'] === undefined || obj['volumeMl'] === null) {
     volumeMl = null;
@@ -544,6 +652,16 @@ export function validateSingleGeminiItem(
     } else {
       volumeMl = rounded;
     }
+  } else if (typeof obj['volumeMl'] === 'string') {
+    const volMatch = obj['volumeMl'].trim().match(VOLUME_ML_STRING_PATTERN);
+    const parsedVol = volMatch && volMatch[1] ? Number(volMatch[1].replace(/,/g, '')) : NaN;
+    const rounded = Number.isFinite(parsedVol) && parsedVol > 0 ? Math.round(parsedVol) : 0;
+    if (rounded >= 1) {
+      volumeMl = rounded;
+      warnings.push('容量（volumeMl）が文字列形式だったため数値へ正規化しました。');
+    } else {
+      errors.push('容量（volumeMl）は正の数値または null である必要があります。');
+    }
   } else {
     errors.push('容量（volumeMl）は正の数値または null である必要があります。');
   }
@@ -552,9 +670,14 @@ export function validateSingleGeminiItem(
   let estPrice: number | null = null;
   if (typeof obj['referencePrice'] === 'object' && obj['referencePrice'] !== null && !Array.isArray(obj['referencePrice'])) {
     const r = obj['referencePrice'] as Record<string, unknown>;
-    const priceRes = parseEstimatedPriceYen(r['estimatedPriceYen']);
+    const priceRes = parseEstimatedPriceYen(r['estimatedPriceYen'], {
+      allowStringNormalization: true,
+    });
     if (priceRes.valid) {
       estPrice = priceRes.value;
+      if (priceRes.warning) {
+        warnings.push(priceRes.warning);
+      }
     } else {
       errors.push(priceRes.error);
     }
@@ -644,7 +767,8 @@ export function validateSingleGeminiItem(
     const normalized = normalizeReferencePriceFields(
       obj['referencePrice'] as Record<string, unknown>,
       estPrice,
-      today
+      today,
+      { warnOnMissingFetchedDate: false }
     );
     referencePrice = normalized.referencePrice;
     warnings.push(...normalized.warnings);
@@ -783,23 +907,23 @@ export function parseAndValidateGeminiBatchJson(
     };
   }
 
+  const globalWarnings: string[] = [];
+  const targetElements =
+    parsed.length > MAX_GEMINI_BATCH_SIZE
+      ? parsed.slice(0, MAX_GEMINI_BATCH_SIZE)
+      : parsed;
+
   if (parsed.length > MAX_GEMINI_BATCH_SIZE) {
-    return {
-      totalCount: parsed.length,
-      validCount: 0,
-      items: [],
-      globalErrors: [
-        `一度に取り込めるのは最大${MAX_GEMINI_BATCH_SIZE}本までです（検出件数: ${parsed.length}本）。${MAX_GEMINI_BATCH_SIZE}本以内に分割して取り込んでください。`,
-      ],
-      globalWarnings: [],
-    };
+    globalWarnings.push(
+      `一度に取り込める上限（${MAX_GEMINI_BATCH_SIZE}本）を超えたため（検出件数: ${parsed.length}本）、先頭${MAX_GEMINI_BATCH_SIZE}本のみを取り込み対象としました。残りのボトルは別途取り込んでください。`
+    );
   }
 
   const items: GeminiBatchItemValidationResult[] = [];
   let validCount = 0;
 
-  for (let i = 0; i < parsed.length; i++) {
-    const element = parsed[i];
+  for (let i = 0; i < targetElements.length; i++) {
+    const element = targetElements[i];
     if (typeof element !== 'object' || element === null || Array.isArray(element)) {
       items.push({
         index: i,
@@ -831,11 +955,11 @@ export function parseAndValidateGeminiBatchJson(
   }
 
   return {
-    totalCount: parsed.length,
+    totalCount: targetElements.length,
     validCount,
     items,
     globalErrors: [],
-    globalWarnings: [],
+    globalWarnings,
   };
 }
 

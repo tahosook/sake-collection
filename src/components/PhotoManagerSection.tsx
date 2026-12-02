@@ -62,7 +62,7 @@ export const PhotoManagerSection: React.FC<PhotoManagerSectionProps> = ({
             写真（最大{MAX_PHOTO_COUNT}枚）
           </h3>
           <p className="text-[11px] text-stone-500">
-            ラベル正面・裏ラベル・箱など（未指定時は1枚目が代表写真）
+            ラベル正面など（必要に応じて裏ラベル・箱も追加可／未指定時は1枚目が代表写真）
           </p>
         </div>
         <span
@@ -195,7 +195,7 @@ export const PhotoManagerSection: React.FC<PhotoManagerSectionProps> = ({
             {isFull
               ? `写真上限（${MAX_PHOTO_COUNT}枚）に達しています`
               : photos.length === 0
-              ? '+ 写真を選択（表・裏・箱など複数可）'
+              ? '+ 写真を選択（ラベル正面など・複数可）'
               : `+ 写真を追加（残り${remainingSlots}枚）`}
           </span>
         </button>
