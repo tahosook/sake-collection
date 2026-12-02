@@ -321,6 +321,63 @@ describe('同期マージ純粋ドメインロジック (PR #11)', () => {
       expect(merged.updatedAt).toBe('2026-11-09T14:00:00.000Z');
       expect(merged.driveFileId).toBe('drive-file-123'); // 既存の driveFileId が引き継がれる
     });
+
+    it('同一 updatedAt で両側に異なる driveFileId がある場合はリモート側が残ること', () => {
+      const id = '11111111-0000-4000-8000-000000000001';
+      const sameTime = '2026-11-09T12:00:00.000Z';
+      const local = createTestPhotoMeta({
+        id,
+        driveFileId: 'drive-local-1',
+        updatedAt: sameTime,
+      });
+      const remote = createTestPhotoMeta({
+        id,
+        driveFileId: 'drive-remote-1',
+        updatedAt: sameTime,
+      });
+
+      const merged = mergePhotoSyncMetas(local, remote);
+      expect(merged.driveFileId).toBe('drive-remote-1');
+    });
+
+    it('同一 updatedAt でリモート側の driveFileId が null の場合はローカル側が残ること', () => {
+      const id = '11111111-0000-4000-8000-000000000001';
+      const sameTime = '2026-11-09T12:00:00.000Z';
+      const local = createTestPhotoMeta({
+        id,
+        driveFileId: 'drive-local-1',
+        updatedAt: sameTime,
+      });
+      const remote = createTestPhotoMeta({
+        id,
+        driveFileId: null,
+        updatedAt: sameTime,
+      });
+
+      const merged = mergePhotoSyncMetas(local, remote);
+      expect(merged.driveFileId).toBe('drive-local-1');
+    });
+
+    it('同一 updatedAt でローカルのみ deleted: true でも driveFileId はリモート優先・deleted は削除優先になること', () => {
+      const id = '11111111-0000-4000-8000-000000000001';
+      const sameTime = '2026-11-09T12:00:00.000Z';
+      const local = createTestPhotoMeta({
+        id,
+        driveFileId: 'drive-local-1',
+        deleted: true,
+        updatedAt: sameTime,
+      });
+      const remote = createTestPhotoMeta({
+        id,
+        driveFileId: 'drive-remote-1',
+        deleted: false,
+        updatedAt: sameTime,
+      });
+
+      const merged = mergePhotoSyncMetas(local, remote);
+      expect(merged.deleted).toBe(true);
+      expect(merged.driveFileId).toBe('drive-remote-1');
+    });
   });
 
   describe('reconcilePhotosWithBottles (双方向整合・contentHash 重複排除・アップロード/ダウンロード/物理削除判定)', () => {
@@ -407,6 +464,94 @@ describe('同期マージ純粋ドメインロジック (PR #11)', () => {
 
       // 重複排除されたため、新規アップロード対象には含まれないこと
       expect(res.photosToUpload).not.toContain(p2Id);
+    });
+
+    it('contentHash 重複排除: ローカルとリモートで異なる driveFileId がある場合、リモート側の driveFileId が優先されること', () => {
+      const b1Id = '00000000-0000-4000-8000-000000000001';
+      const b2Id = '00000000-0000-4000-8000-000000000002';
+      const p1Id = '11111111-0000-4000-8000-000000000001';
+      const p2Id = '11111111-0000-4000-8000-000000000002';
+      const commonHash = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      const sameTime = '2026-11-09T12:00:00.000Z';
+
+      const b1 = createTestBottle({ id: b1Id, photoIds: [p1Id] });
+      const b2 = createTestBottle({ id: b2Id, photoIds: [p2Id] });
+
+      const p1Local = createTestPhotoRecord({
+        id: p1Id,
+        bottleId: b1Id,
+        contentHash: commonHash,
+        driveFileId: 'drive-local-conflict',
+        updatedAt: sameTime,
+      });
+      const p1Remote = createTestPhotoMeta({
+        id: p1Id,
+        bottleId: b1Id,
+        contentHash: commonHash,
+        driveFileId: 'drive-remote-authoritative',
+        updatedAt: sameTime,
+      });
+      const p2New = createTestPhotoRecord({
+        id: p2Id,
+        bottleId: b2Id,
+        contentHash: commonHash,
+        driveFileId: null,
+        updatedAt: sameTime,
+      });
+
+      const res = reconcilePhotosWithBottles({
+        mergedBottles: [b1, b2],
+        localPhotos: [p1Local, p2New],
+        remotePhotoMetas: [p1Remote],
+      });
+
+      const meta1 = res.reconciledPhotoMetas.find((p) => p.id === p1Id);
+      const meta2 = res.reconciledPhotoMetas.find((p) => p.id === p2Id);
+      expect(meta1?.driveFileId).toBe('drive-remote-authoritative');
+      expect(res.deduplicatedDriveFileIds[p2Id]).toBe('drive-remote-authoritative');
+      expect(meta2?.driveFileId).toBe('drive-remote-authoritative');
+    });
+
+    it('contentHash 重複排除: ローカルのみの写真とリモートのみの写真が同一ハッシュで異なる driveFileId を持つ場合もリモート側が優先されること', () => {
+      const b1Id = '00000000-0000-4000-8000-000000000001';
+      const b2Id = '00000000-0000-4000-8000-000000000002';
+      const b3Id = '00000000-0000-4000-8000-000000000003';
+      const pLocalId = '11111111-0000-4000-8000-000000000001';
+      const pRemoteId = '11111111-0000-4000-8000-000000000002';
+      const pNewId = '11111111-0000-4000-8000-000000000003';
+      const commonHash = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+
+      const b1 = createTestBottle({ id: b1Id, photoIds: [pLocalId] });
+      const b2 = createTestBottle({ id: b2Id, photoIds: [pRemoteId] });
+      const b3 = createTestBottle({ id: b3Id, photoIds: [pNewId] });
+
+      const pLocalOnly = createTestPhotoRecord({
+        id: pLocalId,
+        bottleId: b1Id,
+        contentHash: commonHash,
+        driveFileId: 'drive-local-only',
+      });
+      const pRemoteOnly = createTestPhotoMeta({
+        id: pRemoteId,
+        bottleId: b2Id,
+        contentHash: commonHash,
+        driveFileId: 'drive-remote-only',
+      });
+      const pNew = createTestPhotoRecord({
+        id: pNewId,
+        bottleId: b3Id,
+        contentHash: commonHash,
+        driveFileId: null,
+      });
+
+      const res = reconcilePhotosWithBottles({
+        mergedBottles: [b1, b2, b3],
+        localPhotos: [pLocalOnly, pNew],
+        remotePhotoMetas: [pRemoteOnly],
+      });
+
+      expect(res.deduplicatedDriveFileIds[pNewId]).toBe('drive-remote-only');
+      expect(res.reconciledPhotoMetas.find((p) => p.id === pNewId)?.driveFileId).toBe('drive-remote-only');
     });
 
     it('削除済み写真や親ボトルから外された写真と同じ contentHash を持つ有効な写真が driveFileId を引き継がず、新規アップロード対象になること', () => {
