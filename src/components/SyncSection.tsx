@@ -3,11 +3,11 @@ import { SyncConnectionConfig } from '../types/sake';
 import {
   executeFullSync,
   fetchAutoSyncConfig,
-  isSyncInProgress,
   subscribeSyncState,
   testSyncConnection,
   SyncProgress,
 } from '../services/syncService';
+import { useSyncInProgress } from '../hooks/useSyncInProgress';
 import { getSyncConfig, saveSyncConfig, getLastSyncAt } from '../storage/db';
 import { formatDateTime } from '../utils/format';
 import { DismissibleBanner } from './DismissibleBanner';
@@ -15,6 +15,7 @@ import { CloudIcon, ArrowPathIcon, SettingsIcon, ChevronDownIcon } from './Icons
 
 export interface SyncSectionProps {
   onSyncComplete?: () => Promise<void> | void;
+  resetSignal?: number;
   className?: string;
   isSettingsOpen?: boolean;
   onToggleSettings?: () => void;
@@ -23,6 +24,7 @@ export interface SyncSectionProps {
 
 export const SyncSection: React.FC<SyncSectionProps> = ({
   onSyncComplete,
+  resetSignal,
   className = '',
   isSettingsOpen: externalIsSettingsOpen,
   onToggleSettings: externalOnToggleSettings,
@@ -31,7 +33,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
   const [config, setConfig] = useState<SyncConnectionConfig | null>(null);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [isSyncInFlight, setIsSyncInFlight] = useState<boolean>(() => isSyncInProgress());
+  const isSyncInFlight = useSyncInProgress();
   const isAnySyncRunning = isSyncing || isSyncInFlight;
   const [progress, setProgress] = useState<SyncProgress | null>(null);
   const [bannerMessage, setBannerMessage] = useState<{
@@ -53,14 +55,28 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
   const [isFetchingAuto, setIsFetchingAuto] = useState<boolean>(false);
   const configUpdatedAtRef = useRef<string | undefined>(undefined);
   configUpdatedAtRef.current = config?.updatedAt;
+  const isMountedRef = useRef<boolean>(true);
+  const initSeqRef = useRef<number>(0);
+  const prevResetSignalRef = useRef<number | undefined>(resetSignal);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // 初期化: 設定と最終同期日時を読み込み
   const loadInitialState = useCallback(async () => {
+    const seq = ++initSeqRef.current;
     try {
       let currentConfig = await getSyncConfig();
+      if (!isMountedRef.current || seq !== initSeqRef.current) return;
+
       if (!currentConfig) {
         // 設定未保存なら自動取得を試行
         const autoRes = await fetchAutoSyncConfig();
+        if (!isMountedRef.current || seq !== initSeqRef.current) return;
         if (autoRes.success && autoRes.config) {
           currentConfig = autoRes.config;
         }
@@ -73,6 +89,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
       }
 
       const lastSync = await getLastSyncAt();
+      if (!isMountedRef.current || seq !== initSeqRef.current) return;
       setLastSyncAt(lastSync);
     } catch {
       // 初期化失敗時は静かにスルー
@@ -84,12 +101,26 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
   }, [loadInitialState]);
 
   useEffect(() => {
+    if (prevResetSignalRef.current === resetSignal) {
+      return;
+    }
+    prevResetSignalRef.current = resetSignal;
+
+    setConfig(null);
+    setLastSyncAt(null);
+    setGasUrlInput('');
+    setPassphraseInput('');
+    setTestResult(null);
+    setBannerMessage(null);
+
+    void loadInitialState();
+  }, [resetSignal, loadInitialState]);
+
+  useEffect(() => {
     let active = true;
-    setIsSyncInFlight(isSyncInProgress());
 
     const unsubscribe = subscribeSyncState((state) => {
       if (!active) return;
-      setIsSyncInFlight(state.inFlight);
 
       if (!state.inFlight && state.lastOutcome === 'succeeded') {
         void getLastSyncAt()
@@ -138,7 +169,6 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
 
     try {
       const res = await executeFullSync({
-        config: config ?? undefined,
         onProgress: (p) => setProgress(p),
       });
 
@@ -169,7 +199,11 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
     } finally {
       try {
         const latestConfig = await getSyncConfig();
-        if (latestConfig && latestConfig.updatedAt !== config?.updatedAt) {
+        if (
+          isMountedRef.current &&
+          latestConfig &&
+          latestConfig.updatedAt !== configUpdatedAtRef.current
+        ) {
           setConfig(latestConfig);
           setGasUrlInput(latestConfig.gasUrl);
           setPassphraseInput(latestConfig.passphrase);
@@ -177,8 +211,10 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
       } catch {
         // 設定再読込失敗時は既存表示を維持
       }
-      setIsSyncing(false);
-      setProgress(null);
+      if (isMountedRef.current) {
+        setIsSyncing(false);
+        setProgress(null);
+      }
     }
   };
 

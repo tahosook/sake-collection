@@ -5,11 +5,14 @@ import {
   testSyncConnection,
   executeFullSync,
   extractGasErrorMessage,
+  isDestructiveOperationInProgress,
+  tryAcquireDestructiveSyncLock,
   SyncProgress,
   OFFLINE_SYNC_ERROR_MESSAGE,
   OFFLINE_CONFIG_ERROR_MESSAGE,
   OFFLINE_PING_ERROR_MESSAGE,
   SYNC_IN_PROGRESS_ERROR_MESSAGE,
+  DESTRUCTIVE_OPERATION_IN_PROGRESS_ERROR_MESSAGE,
 } from '../src/services/syncService';
 import {
   closeDb,
@@ -1100,6 +1103,7 @@ describe('同期クライアントサービス統合テスト (PR #13)', () => {
       await expect(executeFullSync({ config: dummyConfig })).rejects.toThrow(
         SYNC_IN_PROGRESS_ERROR_MESSAGE
       );
+      expect(tryAcquireDestructiveSyncLock()).toBeNull();
 
       resolveSyncMeta({
         ok: true,
@@ -1114,6 +1118,52 @@ describe('同期クライアントサービス統合テスト (PR #13)', () => {
       } as Response);
 
       const res = await firstRun;
+      expect(res.success).toBe(true);
+
+      // 同期完了後は破壊的操作ロックを取得・解放できること
+      const releaseAfterSync = tryAcquireDestructiveSyncLock();
+      expect(releaseAfterSync).not.toBeNull();
+      expect(isDestructiveOperationInProgress()).toBe(true);
+      releaseAfterSync!();
+      expect(isDestructiveOperationInProgress()).toBe(false);
+    });
+
+    it('破壊的操作の共有排他ロック中は executeFullSync と二重取得がブロックされ、解放後（べき等）に再開できること', async () => {
+      await saveSyncConfig(dummyConfig);
+
+      const releaseLock = tryAcquireDestructiveSyncLock();
+      expect(releaseLock).not.toBeNull();
+      expect(isDestructiveOperationInProgress()).toBe(true);
+
+      // 二重取得は null
+      expect(tryAcquireDestructiveSyncLock()).toBeNull();
+
+      // 手動・自動を問わず executeFullSync 開始はブロックされる
+      const fetchSpy = vi.fn();
+      globalThis.fetch = fetchSpy;
+      await expect(executeFullSync({ config: dummyConfig })).rejects.toThrow(
+        DESTRUCTIVE_OPERATION_IN_PROGRESS_ERROR_MESSAGE
+      );
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // べき等に解放でき、解放後は通常同期できる
+      releaseLock!();
+      releaseLock!();
+      expect(isDestructiveOperationInProgress()).toBe(false);
+
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          bottles: [],
+          photoMetas: [],
+          photosToUpload: [],
+          syncedAt: '2026-12-03T00:00:00.000Z',
+        }),
+      } as Response);
+
+      const res = await executeFullSync({ config: dummyConfig });
       expect(res.success).toBe(true);
     });
 

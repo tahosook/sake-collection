@@ -105,8 +105,11 @@ export const OFFLINE_PING_ERROR_MESSAGE =
   'オフラインまたは通信エラーのため、サーバーに接続できませんでした。通信環境を確認してください。';
 export const SYNC_IN_PROGRESS_ERROR_MESSAGE =
   '現在別の同期処理が実行中です。完了までお待ちください。';
+export const DESTRUCTIVE_OPERATION_IN_PROGRESS_ERROR_MESSAGE =
+  '現在データの復元・初期化処理が実行中のため同期を開始できません。完了までお待ちください。';
 
 let isSyncInFlight = false;
+let destructiveOperationLockCount = 0;
 
 export interface SyncRuntimeState {
   inFlight: boolean;
@@ -131,6 +134,33 @@ function notifySyncState(state: SyncRuntimeState): void {
  */
 export function isSyncInProgress(): boolean {
   return isSyncInFlight;
+}
+
+/**
+ * 破壊的ローカル操作（全削除・サンプル投入・バックアップ復元）が排他ロック中であるかを返す
+ */
+export function isDestructiveOperationInProgress(): boolean {
+  return destructiveOperationLockCount > 0;
+}
+
+/**
+ * 同期処理と破壊的ローカル操作で共有するインメモリ排他ロックを同期的に取得する
+ * - 同期実行中（isSyncInFlight）または他の破壊的操作実行中は取得失敗（null）を返す
+ * - 取得成功時は完了・失敗いずれでも必ず finally で返却された解放関数を呼ぶこと
+ */
+export function tryAcquireDestructiveSyncLock(): (() => void) | null {
+  if (isSyncInFlight || destructiveOperationLockCount > 0) {
+    return null;
+  }
+  destructiveOperationLockCount += 1;
+  let released = false;
+  return () => {
+    if (released) {
+      return;
+    }
+    released = true;
+    destructiveOperationLockCount = Math.max(0, destructiveOperationLockCount - 1);
+  };
 }
 
 /**
@@ -336,6 +366,9 @@ export interface ExecuteFullSyncOptions {
 export async function executeFullSync(options: ExecuteFullSyncOptions = {}): Promise<SyncResult> {
   if (isSyncInFlight) {
     throw new Error(SYNC_IN_PROGRESS_ERROR_MESSAGE);
+  }
+  if (destructiveOperationLockCount > 0) {
+    throw new Error(DESTRUCTIVE_OPERATION_IN_PROGRESS_ERROR_MESSAGE);
   }
   isSyncInFlight = true;
   notifySyncState({ inFlight: true });

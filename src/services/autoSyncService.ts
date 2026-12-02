@@ -21,7 +21,9 @@ import {
   hasUnsyncedLocalChanges,
 } from '../storage/db';
 import {
+  DESTRUCTIVE_OPERATION_IN_PROGRESS_ERROR_MESSAGE,
   executeFullSync,
+  isDestructiveOperationInProgress,
   isSyncInProgress,
   subscribeSyncState,
   SYNC_IN_PROGRESS_ERROR_MESSAGE,
@@ -37,6 +39,7 @@ export interface AutoSyncDependencies {
   now: () => number;
   isOnline: () => boolean;
   isSyncInProgress: () => boolean;
+  isDestructiveOperationInProgress: () => boolean;
   getSyncConfig: () => Promise<SyncConnectionConfig | null>;
   isSampleDataLoaded: () => Promise<boolean>;
   hasUnsyncedLocalChanges: () => Promise<boolean>;
@@ -65,6 +68,7 @@ function getDefaultDependencies(): AutoSyncDependencies {
     now: () => Date.now(),
     isOnline: () => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true),
     isSyncInProgress,
+    isDestructiveOperationInProgress,
     getSyncConfig,
     isSampleDataLoaded: async () => Boolean(await getMeta<boolean>('isSampleDataLoaded')),
     hasUnsyncedLocalChanges,
@@ -85,7 +89,11 @@ export async function triggerAutoSync(
     ...deps,
   };
 
-  if (isAutoSyncEvaluating || resolvedDeps.isSyncInProgress()) {
+  if (
+    isAutoSyncEvaluating ||
+    resolvedDeps.isSyncInProgress() ||
+    resolvedDeps.isDestructiveOperationInProgress()
+  ) {
     return {
       status: 'skipped',
       trigger,
@@ -110,7 +118,8 @@ export async function triggerAutoSync(
       isOnline: resolvedDeps.isOnline(),
       hasSyncConfig: Boolean(config && config.gasUrl && config.passphrase),
       isSampleDataLoaded,
-      isSyncInFlight: resolvedDeps.isSyncInProgress(),
+      isSyncInFlight:
+        resolvedDeps.isSyncInProgress() || resolvedDeps.isDestructiveOperationInProgress(),
       isDirty,
       lastSyncAtIso,
       lastFailureAtMs,
@@ -135,7 +144,11 @@ export async function triggerAutoSync(
       result,
     };
   } catch (err) {
-    if (err instanceof Error && err.message === SYNC_IN_PROGRESS_ERROR_MESSAGE) {
+    if (
+      err instanceof Error &&
+      (err.message === SYNC_IN_PROGRESS_ERROR_MESSAGE ||
+        err.message === DESTRUCTIVE_OPERATION_IN_PROGRESS_ERROR_MESSAGE)
+    ) {
       return {
         status: 'skipped',
         trigger,
