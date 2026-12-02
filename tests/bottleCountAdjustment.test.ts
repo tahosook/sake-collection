@@ -9,6 +9,7 @@ import {
   resolveCountAdjustmentTargets,
   buildAdditionTemplateFromGroup,
   buildBottleCountAdjustmentPlan,
+  resolvePostCountAdjustmentView,
 } from '../src/domain/bottleCountAdjustment';
 import { createNewBottle, getTodayDateString } from '../src/domain/bottleUtils';
 import { generateGroupKey } from '../src/domain/sortAndGroup';
@@ -659,6 +660,142 @@ describe('bottleCountAdjustment ドメインロジックテスト', () => {
           expectedCurrentOpened: 0,
         })
       ).toThrow();
+    });
+  });
+
+  describe('resolvePostCountAdjustmentView', () => {
+    it('シート表示中で調整後も在庫2本以上かつフィルタに1本以上残る場合はシート継続＋sheet 通知になること', () => {
+      const updatedOpened: BottleRecord = {
+        ...unopenedPlainNew,
+        status: 'opened',
+        openedDate: '2026-11-10',
+      };
+      const view = resolvePostCountAdjustmentView({
+        groupKey,
+        inventoryBottles: [unopenedOld, unopenedPlainNew, openedDatedOld],
+        filter: { query: '', category: 'all', status: 'all' },
+        result: {
+          plan: { deletedBottleIds: [openedDatedOld.id] },
+          remainingInStockCount: 2,
+          remainingOpenedCount: 1,
+          updatedBottleMap: { [unopenedPlainNew.id]: updatedOpened },
+        },
+        selectedGroupKeyForSheet: groupKey,
+        selectedBottleIdForDetail: null,
+      });
+
+      expect(view.keepSheetOpen).toBe(true);
+      expect(view.keepDetailOpen).toBe(false);
+      expect(view.noticeTarget).toBe('sheet');
+      expect(view.notice).toContain('現在 2本');
+      expect(view.notice).toContain('開封済み 1本');
+    });
+
+    it('シート表示中でも残在庫1本またはフィルタ該当0本になった場合はシートを閉じて inventory 通知になること', () => {
+      const viewOneLeft = resolvePostCountAdjustmentView({
+        groupKey,
+        inventoryBottles: [unopenedOld, unopenedPlainNew],
+        filter: { query: '', category: 'all', status: 'all' },
+        result: {
+          plan: { deletedBottleIds: [unopenedPlainNew.id] },
+          remainingInStockCount: 1,
+          remainingOpenedCount: 0,
+          updatedBottleMap: {},
+        },
+        selectedGroupKeyForSheet: groupKey,
+        selectedBottleIdForDetail: null,
+      });
+      expect(viewOneLeft.keepSheetOpen).toBe(false);
+      expect(viewOneLeft.noticeTarget).toBe('inventory');
+
+      const openedVersion: BottleRecord = {
+        ...unopenedOld,
+        status: 'opened',
+        openedDate: '2026-11-10',
+      };
+      const viewFilteredOut = resolvePostCountAdjustmentView({
+        groupKey,
+        inventoryBottles: [unopenedOld, unopenedPlainNew],
+        filter: { query: '', category: 'all', status: 'unopened' },
+        result: {
+          plan: { deletedBottleIds: [] },
+          remainingInStockCount: 2,
+          remainingOpenedCount: 2,
+          updatedBottleMap: {
+            [unopenedOld.id]: openedVersion,
+            [unopenedPlainNew.id]: { ...unopenedPlainNew, status: 'opened', openedDate: '2026-11-10' },
+          },
+        },
+        selectedGroupKeyForSheet: groupKey,
+        selectedBottleIdForDetail: null,
+      });
+      expect(viewFilteredOut.keepSheetOpen).toBe(false);
+      expect(viewFilteredOut.noticeTarget).toBe('inventory');
+    });
+
+    it('詳細表示中のボトルが削除または飲み切り/手放したへ移動した場合、詳細を閉じシート継続可否に応じた通知先を返すこと', () => {
+      const movedToFinished: BottleRecord = {
+        ...openedDatedOld,
+        status: 'finished',
+        finishedDate: '2026-11-10',
+      };
+      const viewToSheet = resolvePostCountAdjustmentView({
+        groupKey,
+        inventoryBottles: [unopenedOld, unopenedPlainNew, openedDatedOld],
+        filter: { query: '', category: 'all', status: 'all' },
+        result: {
+          plan: { deletedBottleIds: [] },
+          remainingInStockCount: 2,
+          remainingOpenedCount: 0,
+          updatedBottleMap: { [openedDatedOld.id]: movedToFinished },
+        },
+        selectedGroupKeyForSheet: groupKey,
+        selectedBottleIdForDetail: openedDatedOld.id,
+      });
+      expect(viewToSheet.keepDetailOpen).toBe(false);
+      expect(viewToSheet.keepSheetOpen).toBe(true);
+      expect(viewToSheet.noticeTarget).toBe('sheet');
+
+      const viewDeletedToInventory = resolvePostCountAdjustmentView({
+        groupKey,
+        inventoryBottles: [unopenedOld],
+        filter: { query: '', category: 'all', status: 'all' },
+        result: {
+          plan: { deletedBottleIds: [unopenedOld.id] },
+          remainingInStockCount: 0,
+          remainingOpenedCount: 0,
+          updatedBottleMap: {},
+        },
+        selectedGroupKeyForSheet: null,
+        selectedBottleIdForDetail: unopenedOld.id,
+      });
+      expect(viewDeletedToInventory.keepDetailOpen).toBe(false);
+      expect(viewDeletedToInventory.keepSheetOpen).toBe(false);
+      expect(viewDeletedToInventory.noticeTarget).toBe('inventory');
+    });
+
+    it('詳細表示中のボトルが在庫のまま残った場合、詳細継続＋detail 通知となり、シート残存不可ならシートのみ閉じること', () => {
+      const openedVersion: BottleRecord = {
+        ...unopenedOld,
+        status: 'opened',
+        openedDate: '2026-11-10',
+      };
+      const view = resolvePostCountAdjustmentView({
+        groupKey,
+        inventoryBottles: [unopenedOld, unopenedPlainNew],
+        filter: { query: '', category: 'all', status: 'all' },
+        result: {
+          plan: { deletedBottleIds: [unopenedPlainNew.id] },
+          remainingInStockCount: 1,
+          remainingOpenedCount: 1,
+          updatedBottleMap: { [unopenedOld.id]: openedVersion },
+        },
+        selectedGroupKeyForSheet: groupKey,
+        selectedBottleIdForDetail: unopenedOld.id,
+      });
+      expect(view.keepDetailOpen).toBe(true);
+      expect(view.keepSheetOpen).toBe(false);
+      expect(view.noticeTarget).toBe('detail');
     });
   });
 });

@@ -288,3 +288,25 @@ export function summarizeGroupReferencePrice(
 
   return { kind: 'range', minPriceYen: minPrice, maxPriceYen: maxPrice };
 }
+
+/**
+ * 履歴一覧（「飲んだ記録」／「手放した酒」）用の並び替えを行う純粋関数
+ * - 飲み切り日（または手放した日）の降順で並べ、未設定時は updatedAt の日付部分で代替する
+ * - 入力配列を変更せず新しい配列を返す
+ */
+export function sortHistoryBottles(
+  bottles: readonly BottleRecord[],
+  type: 'finished' | 'disposed'
+): BottleRecord[] {
+  return [...bottles].sort((a, b) => {
+    const dateA =
+      type === 'finished'
+        ? a.finishedDate ?? a.updatedAt.slice(0, 10)
+        : a.disposedDate ?? a.updatedAt.slice(0, 10);
+    const dateB =
+      type === 'finished'
+        ? b.finishedDate ?? b.updatedAt.slice(0, 10)
+        : b.disposedDate ?? b.updatedAt.slice(0, 10);
+    return dateB.localeCompare(dateA);
+  });
+}

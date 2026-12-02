@@ -3,6 +3,7 @@ import {
   calculateOpenedDays,
   createNewBottle,
   getTodayDateString,
+  resolveTabAfterCreate,
   transitionBottleStatus,
 } from '../src/domain/bottleUtils';
 import { SAMPLE_BOTTLES } from '../src/data/sampleData';
@@ -183,6 +184,21 @@ describe('bottleUtils ドメインロジックテスト', () => {
     it('YYYY-MM-DD 形式の日付文字列を返すこと', () => {
       const date = new Date(2026, 9, 25); // 2026-10-25
       expect(getTodayDateString(date)).toBe('2026-10-25');
+    });
+  });
+
+  describe('resolveTabAfterCreate', () => {
+    it('状態に応じた遷移先タブと履歴サブタブを返すこと', () => {
+      expect(resolveTabAfterCreate('unopened')).toEqual({ activeTab: 'inventory' });
+      expect(resolveTabAfterCreate('opened')).toEqual({ activeTab: 'inventory' });
+      expect(resolveTabAfterCreate('finished')).toEqual({
+        activeTab: 'finished',
+        historySubTab: 'finished',
+      });
+      expect(resolveTabAfterCreate('disposed')).toEqual({
+        activeTab: 'finished',
+        historySubTab: 'disposed',
+      });
     });
   });
 });

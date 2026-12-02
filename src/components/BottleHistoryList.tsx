@@ -1,5 +1,6 @@
 import React from 'react';
 import { BottleRecord, PhotoRecord } from '../types/sake';
+import { sortHistoryBottles } from '../domain/sortAndGroup';
 import { StatusBadge, CategoryBadge } from './Badge';
 import { BottlePlaceholderIcon, HeartIcon, ChevronRightIcon } from './Icons';
 
@@ -21,17 +22,7 @@ export const BottleHistoryList: React.FC<BottleHistoryListProps> = ({
   const photoMap = new Map(photos.map((p) => [p.id, p]));
 
   // 日付の降順でソート
-  const sortedBottles = [...bottles].sort((a, b) => {
-    const dateA =
-      type === 'finished'
-        ? a.finishedDate ?? a.updatedAt.slice(0, 10)
-        : a.disposedDate ?? a.updatedAt.slice(0, 10);
-    const dateB =
-      type === 'finished'
-        ? b.finishedDate ?? b.updatedAt.slice(0, 10)
-        : b.disposedDate ?? b.updatedAt.slice(0, 10);
-    return dateB.localeCompare(dateA);
-  });
+  const sortedBottles = sortHistoryBottles(bottles, type);
 
   if (sortedBottles.length === 0) {
     return (

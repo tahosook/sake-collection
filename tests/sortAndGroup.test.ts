@@ -6,6 +6,7 @@ import {
   getEffectivePurchaseDate,
   groupBottlesForDisplay,
   normalizeSakeName,
+  sortHistoryBottles,
   summarizeGroupReferencePrice,
 } from '../src/domain/sortAndGroup';
 import { SAMPLE_BOTTLES } from '../src/data/sampleData';
@@ -517,6 +518,48 @@ describe('sortAndGroup ドメインロジックテスト', () => {
         kind: 'single',
         priceYen: 4200,
       });
+    });
+  });
+
+  describe('sortHistoryBottles', () => {
+    it('飲み切り日の降順で並べ、未設定時は updatedAt の日付部分でフォールバックし、入力配列を破壊しないこと', () => {
+      const older = createNewBottle(
+        { name: '旧酒', category: '日本酒', status: 'finished', finishedDate: '2026-10-01' },
+        { id: '11111111-1111-4111-8111-111111111111', nowIso: '2026-11-20T00:00:00Z' }
+      );
+      const undated = createNewBottle(
+        { name: '日付未入力酒', category: '日本酒', status: 'finished', finishedDate: null },
+        { id: '22222222-2222-4222-8222-222222222222', nowIso: '2026-11-10T09:00:00Z' }
+      );
+      const newest = createNewBottle(
+        { name: '新酒', category: '日本酒', status: 'finished', finishedDate: '2026-11-15' },
+        { id: '33333333-3333-4333-8333-333333333333', nowIso: '2026-11-01T00:00:00Z' }
+      );
+      const input = [older, undated, newest];
+      const snapshot = [...input];
+
+      const sorted = sortHistoryBottles(input, 'finished');
+      expect(sorted.map((b) => b.id)).toEqual([newest.id, undated.id, older.id]);
+      expect(input).toEqual(snapshot);
+      expect(sorted).not.toBe(input);
+    });
+
+    it('手放した日の降順で並べ、未設定時は updatedAt の日付部分でフォールバックすること', () => {
+      const older = createNewBottle(
+        { name: '譲渡A', category: 'ワイン', status: 'disposed', disposedDate: '2026-09-15' },
+        { id: '44444444-4444-4444-8444-444444444444', nowIso: '2026-11-01T00:00:00Z' }
+      );
+      const undatedNew = createNewBottle(
+        { name: '廃棄B', category: 'ワイン', status: 'disposed', disposedDate: null },
+        { id: '55555555-5555-4555-8555-555555555555', nowIso: '2026-11-18T12:00:00Z' }
+      );
+      const middle = createNewBottle(
+        { name: '廃棄C', category: 'ワイン', status: 'disposed', disposedDate: '2026-10-20' },
+        { id: '66666666-6666-4666-8666-666666666666', nowIso: '2026-10-21T00:00:00Z' }
+      );
+
+      const sorted = sortHistoryBottles([older, undatedNew, middle], 'disposed');
+      expect(sorted.map((b) => b.id)).toEqual([undatedNew.id, middle.id, older.id]);
     });
   });
 });
