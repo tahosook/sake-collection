@@ -1,6 +1,6 @@
 # sake-collection 全体設計書（現行システムの正本）
 
-作成: 2026-11-08（最終現行化: 2026-11-29、PR #53 反映後）  
+作成: 2026-11-08（最終現行化: 2026-12-02、自動同期導入反映）  
 開発ルール: [AGENTS.md](../AGENTS.md) ／ 要件定義: [docs/requirements.md](requirements.md) ／ 公開・運用手順: [docs/step4-operations.md](step4-operations.md) ／ 判断・障害ログ: [docs/decisions-and-incidents.md](decisions-and-incidents.md)
 
 本書は **`sake-collection` の現行システム仕様（As-Is）の正本** です。各機能導入時の経緯・詳細検討は機能設計アーカイブ（[README.md](../README.md) 参照）に残しつつ、現在のデータモデル・画面構成・同期方式・検証基盤の正本は本書に集約します。
@@ -177,6 +177,16 @@ export interface BackupData {
 5. **Phase 4（コミット）**：単一トランザクション（`commitSyncResultToDb`）で一括反映。同期中のローカル編集スナップショットを保護し（`hasPendingLocalChanges`）、`pendingDeletedPhotos` を差分クリアします。
 - バックアップ復元時（`importBackupData`）は復元レコードの `updatedAt` を昇格させ、次回同期時に `ping.serverTime` でクロックスキュー補正（`bumpLocalRecordsUpdatedAt`）を行うことでクラウド側への巻き戻りを防ぎます。
 
+### 低頻度自動同期（`src/domain/autoSyncPolicy.ts` / `src/services/autoSyncService.ts` / `src/hooks/useAutoSync.ts`）
+- 既存の `executeFullSync()` をそのまま再利用し、新規の同期経路・データ形式・GAS 変更は行わず、手動同期 UI もすべて維持します（詳細設計：[docs/auto-sync-design.md](auto-sync-design.md)）。
+- **トリガーと頻度**：
+  - **起動時・フォアグラウンド復帰時（`visibilitychange` → `visible`）**：`meta.lastSyncAt` から 1 時間（`3,600,000 ms`）以上空いている場合のみ実行（未送信変更ありは Push、なしは Pull）。
+  - **バックグラウンド移行時（`visibilitychange` → `hidden`）**：未送信変更がある（`dirty`）場合のみ 1 時間待機せず Push 実行（30 秒スロットル・変更直後の即時 Push・定期ポーリングは行いません）。
+- **状態管理・排他・失敗時耐性**：
+  - 未送信変更は IndexedDB `meta.syncDirty` に各書き込みトランザクションと原子的に記録し、Phase 4（`commitSyncResultToDb`）で `hasPendingLocalChanges === false` の場合のみクリアします（`pendingDeletedPhotos` / `pendingBackupRestoreAt` によるフォールバック付き）。
+  - 前提条件（排他 `isSyncInProgress()`・オンライン・`syncConfig` 設定済み・非サンプルデータ・失敗後 5 分クールダウン外）を満たさない場合は静かにスキップし、失敗時も UI をブロックせず `syncDirty` を保持して次回同期へ回します。
+  - `SyncSection` は `subscribeSyncState` を購読して実行中状態および完了後の `lastSyncAt` 表示を共有します。
+
 ### セキュリティ境界と先行アプリ分離
 - **画面側（Cloudflare Access）**：本番・プレビュー双方をワンタイムログインコード認証で保護。
 - **データ側（GAS Web App）**：`SYNC_PASSPHRASE` による fail-closed 認証（定数時間比較）。シートの `SyncMeta.appIdentifier === 'sake-collection'` 検証や Drive フォルダ非公開確認を実施。
@@ -220,14 +230,14 @@ sake-collection/
 ├── src/
 │   ├── types/sake.ts                  # 全データモデル・同期型定義
 │   ├── utils/                         # 汎用ブラウザ・表示整形 (clipboard.ts, format.ts)
-│   ├── hooks/                         # 画面状態フック (useBulkOpenSelection.ts)
-│   ├── domain/                        # 純粋ドメインロジック (19 モジュール)
+│   ├── hooks/                         # 画面・ライフサイクルフック (useBulkOpenSelection.ts, useAutoSync.ts)
+│   ├── domain/                        # 純粋ドメインロジック (20 モジュール)
 │   ├── storage/                       # IndexedDB 分割層 (dbConnection / photoStore / bottleStore / syncStorage / backupStorage + db.ts 互換バレル), useCollection.ts, useBottlePhotos.ts
-│   ├── services/syncService.ts        # 4 フェーズ同期オーケストレーター
+│   ├── services/                      # 同期オーケストレーター (syncService.ts / autoSyncService.ts)
 │   ├── data/sampleData.ts             # 受入確認用サンプルデータ (17 本・写真 4 枚)
 │   ├── components/                    # UI コンポーネント (27 ファイル + bottle-form/ 4 セクション)
 │   ├── App.tsx / main.tsx / index.css
-└── tests/                             # Vitest 恒常テスト (26 ファイル) + GAS vm ハーネス
+└── tests/                             # Vitest 恒常テスト (28 ファイル) + GAS vm ハーネス
 ```
 
 ### 標準検証コマンド（`npm run verify`）
