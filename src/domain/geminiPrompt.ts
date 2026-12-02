@@ -9,7 +9,11 @@ import {
   REFERENCE_PRICE_BASES,
   BottleRecord,
 } from '../types/sake';
-import { isAllowedCategoryAttributeKey, isSakeCategory } from './categories';
+import {
+  getCategoryAttributeDefs,
+  isAllowedCategoryAttributeKey,
+  isSakeCategory,
+} from './categories';
 import { isValidCalendarDate, isValidHttpUrl } from './validation';
 import { getTodayDateString, CreateBottleInput } from './bottleUtils';
 import { NormalizedCropBox } from './photoUtils';
@@ -105,6 +109,20 @@ export const REFERENCE_PRICE_PROMPT_RULES = `【相場目安（referencePrice）
 - 推測した価格や根拠は referencePrice 内にのみ記載し、解説本文（description）には書かないでください。`;
 
 /**
+ * SAKE_CATEGORIES と CATEGORY_ATTRIBUTE_DEFS から種類別の主要属性ガイド行を自動生成する純粋関数
+ */
+export function buildCategoryAttributesPromptGuide(): string {
+  return SAKE_CATEGORIES.map((category) => {
+    const defs = getCategoryAttributeDefs(category);
+    if (defs.length === 0) {
+      return `- ${category}: 空オブジェクト {}`;
+    }
+    const items = defs.map((def) => `${def.key}（${def.promptHint ?? def.label}）`);
+    return `- ${category}: ${items.join(', ')}`;
+  }).join('\n');
+}
+
+/**
  * Gemini 相談用プロンプトを構築する純粋関数
  */
 export function buildGeminiConsultationPrompt(options: {
@@ -145,18 +163,7 @@ ${REFERENCE_PRICE_PROMPT_RULES}
 
 【categoryAttributes（種類別の主要属性キー）】
 種類に応じた主要属性のみを含め、不明な項目はキー自体を省略するか null にしてください。
-- 日本酒: brewery（蔵元）, ricePolishingRatio（精米歩合、例: "50%"）, specificName（特定名称、例: "純米大吟醸"）
-- ワイン: grapeVarieties（品種）, region（産地）, wineType（赤/白/ロゼ/オレンジ等）, vintageYear（年、西暦数値またはnull）
-- スパークリングワイン: grapeVarieties（品種）, region（産地）, sparklingType（タイプ・製法、例: "白・ブリュット（瓶内二次発酵）"）, vintageYear（年、西暦数値またはnull。NVはnull）
-- ウイスキー: distillery（蒸留所）, ageStatement（熟成年数、例: "12年"）
-- ジン: distillery（蒸留所）, botanicals（主なボタニカル）
-- 焼酎: ingredients（原材料）, brewery（蔵元）
-- ビール: beerStyle（スタイル）, brewery（醸造所）
-- ブランデー: region（産地）, grade（等級、例: "XO"）
-- シェリー: sherryType（タイプ、例: "Fino"）, bodega（ボデガ）
-- ウォッカ: ingredients（原料）, region（産地）
-- 梅酒・果実酒: fruit（主な果実、例: "南高梅"）, baseLiquor（ベース酒、例: "日本酒"）, producer（生産者・蔵元）
-- その他: 空オブジェクト {}
+${buildCategoryAttributesPromptGuide()}
 ※出力する JSON 内には /* */ や // などのコメントを一切含めないでください（純粋な JSON のみを出力してください）。
 
 【出力JSONフォーマット】

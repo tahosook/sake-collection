@@ -6,7 +6,17 @@ import {
   SakeDescription,
 } from '../types/sake';
 import { CATEGORY_ATTRIBUTE_LABELS } from './categories';
-import { CATEGORY_DESCRIPTION_AXES, extractJsonFromText } from './geminiPrompt';
+import { CATEGORY_DESCRIPTION_AXES } from './geminiPrompt';
+import {
+  GeminiStepFlowBase,
+  advanceStepFlowToPasteJson,
+  applyStepFlowValidationResult,
+  isRecord,
+  parseGeminiResponseEnvelope,
+  returnStepFlowToFirstStep,
+  returnStepFlowToPasteJson,
+  updateStepFlowJsonText,
+} from './geminiStepFlow';
 
 export const MAX_CORRECTION_SOURCE_URLS = 3;
 export const MAX_CORRECTION_NOTE_LENGTH = 200;
@@ -85,13 +95,13 @@ export type ExplanationCorrectionStep = 'input_url' | 'paste_json' | 'compare';
  * 説明修正モーダルの 3 ステップ進行・検証状態
  * URL 変更に伴うプロンプト再生成や戻る操作で古い jsonText / 検証結果が残留しないよう純粋関数で遷移する
  */
-export interface ExplanationCorrectionFlowState {
-  step: ExplanationCorrectionStep;
+export interface ExplanationCorrectionFlowState
+  extends GeminiStepFlowBase<
+    'input_url',
+    ExplanationCorrectionFailure,
+    ExplanationCorrectionProposal
+  > {
   submittedUrls: string[];
-  generatedPrompt: string;
-  jsonText: string;
-  parseFailure: ExplanationCorrectionFailure | null;
-  proposal: ExplanationCorrectionProposal | null;
 }
 
 const DESCRIPTION_FIELD_KEYS: readonly DescriptionFieldKey[] = [
@@ -135,8 +145,15 @@ const ERROR_CODE_METADATA: Record<
   },
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+/**
+ * 比較表示・一致判定用に URL を正規化文字列表現へ変換する純粋関数
+ */
+export function canonicalizeUrlForMatch(rawUrl: string): string {
+  try {
+    return new URL(rawUrl.trim()).href;
+  } catch {
+    return rawUrl.trim();
+  }
 }
 
 /** IPv4 アドレスがループバック・プライベート・リンクローカル・未指定領域か判定する */
@@ -542,40 +559,6 @@ export function mergeSubmittedUrlsIntoSources(
   return { sources: finalSources, warnings };
 }
 
-function normalizeErrorCode(rawCode: unknown): ExplanationCorrectionErrorCode {
-  if (typeof rawCode === 'string') {
-    const upper = rawCode.trim().toUpperCase();
-    if (
-      (EXPLANATION_CORRECTION_ERROR_CODES as readonly string[]).includes(upper)
-    ) {
-      return upper as ExplanationCorrectionErrorCode;
-    }
-  }
-  return 'GENERATION_FAILED';
-}
-
-function buildGeminiReportedFailure(
-  obj: Record<string, unknown>
-): ExplanationCorrectionFailure {
-  const errorCode = normalizeErrorCode(obj['errorCode']);
-  const meta = ERROR_CODE_METADATA[errorCode];
-
-  const reasonCandidates = [obj['reason'], obj['message'], obj['error']]
-    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-    .map((v) => v.trim());
-
-  const reasons =
-    reasonCandidates.length > 0 ? [reasonCandidates[0]!] : [meta.defaultReason];
-
-  return {
-    kind: 'gemini_reported',
-    errorCode,
-    title: meta.title,
-    reasons,
-    hint: meta.hint,
-  };
-}
-
 /**
  * Gemini から返された説明修正結果 JSON を厳密に検証する純粋関数
  * 明示的エラー・構文エラー・スキーマ不正のいずれも現在値を変更せず失敗理由を返す
@@ -584,81 +567,27 @@ export function parseAndValidateExplanationCorrectionJson(
   rawInput: unknown,
   options: { submittedUrls: readonly string[] }
 ): ExplanationCorrectionValidationResult {
-  let parsed: unknown = rawInput;
+  const envelope = parseGeminiResponseEnvelope<ExplanationCorrectionErrorCode>(rawInput, {
+    allowedErrorCodes: EXPLANATION_CORRECTION_ERROR_CODES,
+    fallbackErrorCode: 'GENERATION_FAILED',
+    errorMetadata: ERROR_CODE_METADATA,
+    parseErrorReasons: [
+      'JSON 形式が正しくないか、URL の内容を取得できない旨の文章がそのまま返された可能性があります。',
+    ],
+    parseErrorHint:
+      'Gemini の出力が途中で切れていないか確認し、エラーメッセージのみが返った場合は URL を見直してください。',
+    invalidStatusHint:
+      '成功時は status: "ok"、取得不可時は status: "error" の JSON を出力させてください。',
+  });
 
-  if (typeof rawInput === 'string') {
-    const trimmed = rawInput.trim();
-    if (!trimmed) {
-      return {
-        success: false,
-        failure: {
-          kind: 'invalid_json',
-          title: 'Gemini の回答が入力されていません',
-          reasons: ['Gemini から返された JSON テキストを貼り付けてください。'],
-          hint: 'ステップ1でコピーしたプロンプトを Gemini に送信し、返された JSON をそのまま貼り付けてください。',
-        },
-      };
-    }
-
-    const jsonStr = extractJsonFromText(trimmed);
-    try {
-      parsed = JSON.parse(jsonStr);
-    } catch {
-      return {
-        success: false,
-        failure: {
-          kind: 'invalid_json',
-          title: 'JSON として読み取れませんでした',
-          reasons: [
-            'JSON 形式が正しくないか、URL の内容を取得できない旨の文章がそのまま返された可能性があります。',
-          ],
-          hint: 'Gemini の出力が途中で切れていないか確認し、エラーメッセージのみが返った場合は URL を見直してください。',
-        },
-      };
-    }
-  }
-
-  if (!isRecord(parsed)) {
+  if (!envelope.ok) {
     return {
       success: false,
-      failure: {
-        kind: 'invalid_schema',
-        title: '取り込みデータの形式が不正です',
-        reasons: ['回答は JSON オブジェクト（{ ... }）形式である必要があります。'],
-        hint: 'プロンプトで指定した JSON フォーマットの出力を貼り付けてください。',
-      },
+      failure: envelope.failure,
     };
   }
 
-  // 1. 明示的失敗 JSON の判定（fail-closed: description が併存してもエラー優先）
-  const hasErrorStatus = parsed['status'] === 'error';
-  const hasNonEmptyErrorCode =
-    typeof parsed['errorCode'] === 'string' && parsed['errorCode'].trim().length > 0;
-  const hasNonEmptyError =
-    typeof parsed['error'] === 'string' && parsed['error'].trim().length > 0;
-
-  if (hasErrorStatus || hasNonEmptyErrorCode || hasNonEmptyError) {
-    return {
-      success: false,
-      failure: buildGeminiReportedFailure(parsed),
-    };
-  }
-
-  if (
-    'status' in parsed &&
-    parsed['status'] !== undefined &&
-    parsed['status'] !== 'ok'
-  ) {
-    return {
-      success: false,
-      failure: {
-        kind: 'invalid_schema',
-        title: '回答データのステータスが不正です',
-        reasons: [`未対応の status 値です: ${String(parsed['status'])}`],
-        hint: '成功時は status: "ok"、取得不可時は status: "error" の JSON を出力させてください。',
-      },
-    };
-  }
+  const parsed = envelope.data;
 
   // 2. description（4部構成）の検証
   const rawDesc = parsed['description'];
@@ -846,14 +775,13 @@ export function createInitialCorrectionFlowState(): ExplanationCorrectionFlowSta
 export function transitionCorrectionOnPromptGenerated(
   payload: { submittedUrls: readonly string[]; generatedPrompt: string }
 ): ExplanationCorrectionFlowState {
-  return {
-    step: 'paste_json',
-    submittedUrls: [...payload.submittedUrls],
-    generatedPrompt: payload.generatedPrompt,
-    jsonText: '',
-    parseFailure: null,
-    proposal: null,
-  };
+  return advanceStepFlowToPasteJson(
+    {
+      ...createInitialCorrectionFlowState(),
+      submittedUrls: [...payload.submittedUrls],
+    },
+    payload.generatedPrompt
+  );
 }
 
 /**
@@ -862,13 +790,7 @@ export function transitionCorrectionOnPromptGenerated(
 export function transitionCorrectionOnBackToUrlInput(
   state: ExplanationCorrectionFlowState
 ): ExplanationCorrectionFlowState {
-  return {
-    ...state,
-    step: 'input_url',
-    jsonText: '',
-    parseFailure: null,
-    proposal: null,
-  };
+  return returnStepFlowToFirstStep(state, 'input_url');
 }
 
 /**
@@ -878,11 +800,7 @@ export function transitionCorrectionOnJsonTextChange(
   state: ExplanationCorrectionFlowState,
   jsonText: string
 ): ExplanationCorrectionFlowState {
-  return {
-    ...state,
-    jsonText,
-    parseFailure: null,
-  };
+  return updateStepFlowJsonText(state, jsonText);
 }
 
 /**
@@ -894,21 +812,7 @@ export function transitionCorrectionOnValidateJson(
   const result = parseAndValidateExplanationCorrectionJson(state.jsonText, {
     submittedUrls: state.submittedUrls,
   });
-
-  if (!result.success) {
-    return {
-      ...state,
-      parseFailure: result.failure,
-      proposal: null,
-    };
-  }
-
-  return {
-    ...state,
-    step: 'compare',
-    parseFailure: null,
-    proposal: result.proposal,
-  };
+  return applyStepFlowValidationResult(state, result);
 }
 
 /**
@@ -917,8 +821,5 @@ export function transitionCorrectionOnValidateJson(
 export function transitionCorrectionOnBackToPasteJson(
   state: ExplanationCorrectionFlowState
 ): ExplanationCorrectionFlowState {
-  return {
-    ...state,
-    step: 'paste_json',
-  };
+  return returnStepFlowToPasteJson(state);
 }

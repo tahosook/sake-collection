@@ -8,10 +8,19 @@ import { getTodayDateString } from './bottleUtils';
 import { CATEGORY_ATTRIBUTE_LABELS } from './categories';
 import {
   REFERENCE_PRICE_PROMPT_RULES,
-  extractJsonFromText,
   normalizeReferencePriceFields,
   parseEstimatedPriceYen,
 } from './geminiPrompt';
+import {
+  GeminiStepFlowBase,
+  advanceStepFlowToPasteJson,
+  applyStepFlowValidationResult,
+  isRecord,
+  parseGeminiResponseEnvelope,
+  returnStepFlowToFirstStep,
+  returnStepFlowToPasteJson,
+  updateStepFlowJsonText,
+} from './geminiStepFlow';
 
 export const REFERENCE_PRICE_ESTIMATE_ERROR_CODES = [
   'INSUFFICIENT_INFO',
@@ -60,13 +69,11 @@ export type ReferencePriceEstimateStep = 'prompt' | 'paste_json' | 'compare';
 /**
  * 相場目安再推定モーダルの 3 ステップ進行・検証状態
  */
-export interface ReferencePriceEstimateFlowState {
-  step: ReferencePriceEstimateStep;
-  generatedPrompt: string;
-  jsonText: string;
-  parseFailure: ReferencePriceEstimateFailure | null;
-  proposal: ReferencePriceEstimateProposal | null;
-}
+export type ReferencePriceEstimateFlowState = GeminiStepFlowBase<
+  'prompt',
+  ReferencePriceEstimateFailure,
+  ReferencePriceEstimateProposal
+>;
 
 const ERROR_CODE_METADATA: Record<
   ReferencePriceEstimateErrorCode,
@@ -84,10 +91,6 @@ const ERROR_CODE_METADATA: Record<
     hint: '現在の相場目安は変更されません。もう一度 Gemini で実行するか、編集画面から手入力してください。',
   },
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /**
  * BottleRecord から相場目安再推定に必要な公開情報のみを切り出す純粋関数
@@ -173,40 +176,6 @@ ${REFERENCE_PRICE_PROMPT_RULES}
 ※errorCode は次から選択: "INSUFFICIENT_INFO"（根拠不足で推定不可）, "ESTIMATION_FAILED"（その他の推定失敗）`;
 }
 
-function normalizeErrorCode(rawCode: unknown): ReferencePriceEstimateErrorCode {
-  if (typeof rawCode === 'string') {
-    const upper = rawCode.trim().toUpperCase();
-    if (
-      (REFERENCE_PRICE_ESTIMATE_ERROR_CODES as readonly string[]).includes(upper)
-    ) {
-      return upper as ReferencePriceEstimateErrorCode;
-    }
-  }
-  return 'ESTIMATION_FAILED';
-}
-
-function buildGeminiReportedFailure(
-  obj: Record<string, unknown>
-): ReferencePriceEstimateFailure {
-  const errorCode = normalizeErrorCode(obj['errorCode']);
-  const meta = ERROR_CODE_METADATA[errorCode];
-
-  const reasonCandidates = [obj['reason'], obj['message'], obj['error']]
-    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-    .map((v) => v.trim());
-
-  const reasons =
-    reasonCandidates.length > 0 ? [reasonCandidates[0]!] : [meta.defaultReason];
-
-  return {
-    kind: 'gemini_reported',
-    errorCode,
-    title: meta.title,
-    reasons,
-    hint: meta.hint,
-  };
-}
-
 /**
  * Gemini から返された相場目安再推定結果 JSON を厳密に検証・正規化する純粋関数
  * 失敗や根拠不足 null の場合は現在値を変更せず、失敗種別・理由・ヒントを返す
@@ -216,81 +185,25 @@ export function parseAndValidateReferencePriceEstimateJson(
   options: { todayDate?: string } = {}
 ): ReferencePriceEstimateValidationResult {
   const today = options.todayDate ?? getTodayDateString();
-  let parsed: unknown = rawInput;
-
-  if (typeof rawInput === 'string') {
-    const trimmed = rawInput.trim();
-    if (!trimmed) {
-      return {
-        success: false,
-        failure: {
-          kind: 'invalid_json',
-          title: 'Gemini の回答が入力されていません',
-          reasons: ['Gemini から返された JSON テキストを貼り付けてください。'],
-          hint: 'ステップ1でコピーしたプロンプトを Gemini に送信し、返された JSON をそのまま貼り付けてください。',
-        },
-      };
+  const envelope = parseGeminiResponseEnvelope<ReferencePriceEstimateErrorCode>(
+    rawInput,
+    {
+      allowedErrorCodes: REFERENCE_PRICE_ESTIMATE_ERROR_CODES,
+      fallbackErrorCode: 'ESTIMATION_FAILED',
+      errorMetadata: ERROR_CODE_METADATA,
+      invalidStatusHint:
+        '成功時は status: "ok"、推定不可時は status: "error" の JSON を出力させてください。',
     }
+  );
 
-    const jsonStr = extractJsonFromText(trimmed);
-    try {
-      parsed = JSON.parse(jsonStr);
-    } catch {
-      return {
-        success: false,
-        failure: {
-          kind: 'invalid_json',
-          title: 'JSON として読み取れませんでした',
-          reasons: [
-            'JSON 形式が正しくないか、Gemini の出力が途中で切れている可能性があります。',
-          ],
-          hint: 'Gemini の回答全文（```json ... ```）をそのまま貼り付けて再度お試しください。',
-        },
-      };
-    }
-  }
-
-  if (!isRecord(parsed)) {
+  if (!envelope.ok) {
     return {
       success: false,
-      failure: {
-        kind: 'invalid_schema',
-        title: '取り込みデータの形式が不正です',
-        reasons: ['回答は JSON オブジェクト（{ ... }）形式である必要があります。'],
-        hint: 'プロンプトで指定した JSON フォーマットの出力を貼り付けてください。',
-      },
+      failure: envelope.failure,
     };
   }
 
-  // 1. 明示的失敗 JSON の判定（fail-closed: referencePrice が同居してもエラー優先）
-  const hasErrorStatus = parsed['status'] === 'error';
-  const hasNonEmptyErrorCode =
-    typeof parsed['errorCode'] === 'string' && parsed['errorCode'].trim().length > 0;
-  const hasNonEmptyError =
-    typeof parsed['error'] === 'string' && parsed['error'].trim().length > 0;
-
-  if (hasErrorStatus || hasNonEmptyErrorCode || hasNonEmptyError) {
-    return {
-      success: false,
-      failure: buildGeminiReportedFailure(parsed),
-    };
-  }
-
-  if (
-    'status' in parsed &&
-    parsed['status'] !== undefined &&
-    parsed['status'] !== 'ok'
-  ) {
-    return {
-      success: false,
-      failure: {
-        kind: 'invalid_schema',
-        title: '回答データのステータスが不正です',
-        reasons: [`未対応の status 値です: ${String(parsed['status'])}`],
-        hint: '成功時は status: "ok"、推定不可時は status: "error" の JSON を出力させてください。',
-      },
-    };
-  }
+  const parsed = envelope.data;
 
   // 2. referencePrice オブジェクトの存在チェック（他フィールドは無視）
   const rawRefPrice = parsed['referencePrice'];
@@ -419,13 +332,7 @@ export function advanceToPasteJsonStep(
   state: ReferencePriceEstimateFlowState,
   generatedPrompt?: string
 ): ReferencePriceEstimateFlowState {
-  return {
-    step: 'paste_json',
-    generatedPrompt: generatedPrompt ?? state.generatedPrompt,
-    jsonText: '',
-    parseFailure: null,
-    proposal: null,
-  };
+  return advanceStepFlowToPasteJson(state, generatedPrompt);
 }
 
 /**
@@ -435,11 +342,7 @@ export function updateReferencePriceJsonText(
   state: ReferencePriceEstimateFlowState,
   jsonText: string
 ): ReferencePriceEstimateFlowState {
-  return {
-    ...state,
-    jsonText,
-    parseFailure: null,
-  };
+  return updateStepFlowJsonText(state, jsonText);
 }
 
 /**
@@ -450,21 +353,7 @@ export function applyJsonParseResultToFlowState(
   options: { todayDate?: string } = {}
 ): ReferencePriceEstimateFlowState {
   const result = parseAndValidateReferencePriceEstimateJson(state.jsonText, options);
-
-  if (!result.success) {
-    return {
-      ...state,
-      parseFailure: result.failure,
-      proposal: null,
-    };
-  }
-
-  return {
-    ...state,
-    step: 'compare',
-    parseFailure: null,
-    proposal: result.proposal,
-  };
+  return applyStepFlowValidationResult(state, result);
 }
 
 /**
@@ -473,13 +362,7 @@ export function applyJsonParseResultToFlowState(
 export function returnToPromptStep(
   state: ReferencePriceEstimateFlowState
 ): ReferencePriceEstimateFlowState {
-  return {
-    ...state,
-    step: 'prompt',
-    jsonText: '',
-    parseFailure: null,
-    proposal: null,
-  };
+  return returnStepFlowToFirstStep(state, 'prompt');
 }
 
 /**
@@ -488,9 +371,5 @@ export function returnToPromptStep(
 export function returnToPasteJsonStep(
   state: ReferencePriceEstimateFlowState
 ): ReferencePriceEstimateFlowState {
-  return {
-    ...state,
-    step: 'paste_json',
-    parseFailure: null,
-  };
+  return returnStepFlowToPasteJson(state, { clearParseFailure: true });
 }
