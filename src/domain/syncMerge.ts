@@ -105,8 +105,8 @@ export function mergePhotoSyncMetas(local: PhotoSyncMeta, remote: PhotoSyncMeta)
     throw new Error(`ID が一致しない写真はマージできません (local: ${local.id}, remote: ${remote.id})`);
   }
 
-  // driveFileId の引き継ぎ（一方が driveFileId を持っていれば維持）
-  const resolvedDriveFileId = local.driveFileId ?? remote.driveFileId ?? null;
+  // driveFileId の引き継ぎ（両方にある場合はリモート優先、リモートが null ならローカルを維持）
+  const resolvedDriveFileId = remote.driveFileId ?? local.driveFileId ?? null;
 
   let winningMeta: PhotoSyncMeta;
   if (local.updatedAt > remote.updatedAt) {
@@ -260,23 +260,34 @@ export function reconcilePhotosWithBottles(options: ReconcilePhotosOptions): Rec
   };
 
   const knownHashToDriveId = new Map<string, string>();
-  for (const meta of rawMergedMetas) {
+  const registerKnownHash = (
+    photoId: string,
+    bottleId: string,
+    isDeleted: boolean,
+    contentHash: string,
+    driveFileId: string | null
+  ): void => {
     if (
-      meta.driveFileId &&
-      meta.contentHash &&
-      isPhotoActiveAndBelongsToParent(meta.id, meta.bottleId, meta.deleted)
+      driveFileId &&
+      contentHash &&
+      !knownHashToDriveId.has(contentHash) &&
+      isPhotoActiveAndBelongsToParent(photoId, bottleId, isDeleted)
     ) {
-      knownHashToDriveId.set(meta.contentHash, meta.driveFileId);
+      knownHashToDriveId.set(contentHash, driveFileId);
+    }
+  };
+
+  // リモート優先の原則に従い、リモート由来の driveFileId を先に登録し、未登録のハッシュのみローカルで補完する
+  for (const meta of rawMergedMetas) {
+    if (remoteMetaMap.get(meta.id)?.driveFileId) {
+      registerKnownHash(meta.id, meta.bottleId, meta.deleted, meta.contentHash, meta.driveFileId);
     }
   }
+  for (const meta of rawMergedMetas) {
+    registerKnownHash(meta.id, meta.bottleId, meta.deleted, meta.contentHash, meta.driveFileId);
+  }
   for (const lp of localPhotos) {
-    if (
-      lp.driveFileId &&
-      lp.contentHash &&
-      isPhotoActiveAndBelongsToParent(lp.id, lp.bottleId, lp.deleted)
-    ) {
-      knownHashToDriveId.set(lp.contentHash, lp.driveFileId);
-    }
+    registerKnownHash(lp.id, lp.bottleId, lp.deleted, lp.contentHash, lp.driveFileId);
   }
 
   // 4. 親ボトル photoIds による正規化と重複排除適用
