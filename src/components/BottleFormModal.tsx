@@ -34,6 +34,7 @@ import {
   replacePhotoInDraft,
 } from '../domain/photoUtils';
 import { generateUuid } from '../domain/uuid';
+import { getPhotosByIds } from '../storage/db';
 import {
   GeminiImportPayload,
   GeminiBatchValidationResult,
@@ -62,7 +63,7 @@ import { PricingAndNoteSection } from './bottle-form/PricingAndNoteSection';
 export interface BottleFormModalProps {
   initialBottle?: BottleRecord | null;
   allBottles?: BottleRecord[];
-  photos?: PhotoRecord[];
+  primaryPhotoMap?: ReadonlyMap<string, PhotoRecord>;
   isOpen: boolean;
   onClose: () => void;
   onSubmit: (
@@ -78,10 +79,12 @@ export interface BottleFormModalProps {
   ) => Promise<void>;
 }
 
+const EMPTY_PHOTO_MAP: ReadonlyMap<string, PhotoRecord> = new Map();
+
 export const BottleFormModal: React.FC<BottleFormModalProps> = ({
   initialBottle,
   allBottles = [],
-  photos = [],
+  primaryPhotoMap = EMPTY_PHOTO_MAP,
   isOpen,
   onClose,
   onSubmit,
@@ -113,6 +116,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     initialBottle?.primaryPhotoId ?? null
   );
   const [isProcessingPhotos, setIsProcessingPhotos] = useState<boolean>(false);
+  const [isLoadingExistingPhotos, setIsLoadingExistingPhotos] = useState<boolean>(false);
 
   // ユーザーが手動編集した項目名の集合（Gemini JSON 再取り込み時の上書き保護）
   const [userEditedFields, setUserEditedFields] = useState<Set<string>>(
@@ -127,34 +131,62 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     setUserEditedFields((prev) => new Set(prev).add(fieldKey));
   };
 
-  // 開いている間に photos 等の親参照が変わっても編集中フォームがリセットされないよう最新値を ref で保持
-  const latestPhotosRef = useRef<PhotoRecord[]>(photos);
-  latestPhotosRef.current = photos;
+  // 開いている間に primaryPhotoMap 等の親参照が変わっても編集中フォームがリセットされないよう最新値を ref で保持
+  const latestPrimaryPhotoMapRef =
+    useRef<ReadonlyMap<string, PhotoRecord>>(primaryPhotoMap);
+  latestPrimaryPhotoMapRef.current = primaryPhotoMap;
   const latestInitialBottleRef = useRef<BottleRecord | null | undefined>(initialBottle);
   latestInitialBottleRef.current = initialBottle;
   const activeInitKey = isOpen ? (initialBottle?.id ?? '__create__') : null;
+  const reuseSeqRef = useRef<number>(0);
 
   // モーダルが開かれた時（または対象ボトルが切り替わった時）のみ初期データをセット
   useEffect(() => {
     if (activeInitKey === null) return;
 
+    let cancelled = false;
+    reuseSeqRef.current++;
+
     const targetBottle = latestInitialBottleRef.current;
-    const currentPhotos = latestPhotosRef.current;
+    const currentPhotoMap = latestPrimaryPhotoMapRef.current;
 
     setFormValues(createInitialBottleFormValues(targetBottle));
     setFormResetSignal((seq) => seq + 1);
+    setIsProcessingPhotos(false);
 
     if (targetBottle) {
-      const existingPhotos = targetBottle.photoIds
-        .map((pid) => currentPhotos.find((p) => p.id === pid))
+      const cachedPhotos = targetBottle.photoIds
+        .map((pid) => currentPhotoMap.get(pid))
         .filter((p): p is PhotoRecord => Boolean(p));
-      setDraftPhotos(existingPhotos);
+      setDraftPhotos(cachedPhotos);
       setPhotoIds(targetBottle.photoIds);
       setPrimaryPhotoId(targetBottle.primaryPhotoId ?? targetBottle.photoIds[0] ?? null);
+
+      if (cachedPhotos.length < targetBottle.photoIds.length) {
+        setIsLoadingExistingPhotos(true);
+        void getPhotosByIds(targetBottle.photoIds, false)
+          .then((loadedPhotos) => {
+            if (!cancelled) {
+              setDraftPhotos(loadedPhotos);
+              setIsLoadingExistingPhotos(false);
+            }
+          })
+          .catch((err) => {
+            if (!cancelled) {
+              setIsLoadingExistingPhotos(false);
+              setErrorMessage(
+                `既存写真の読み込みに失敗しました: ${err instanceof Error ? err.message : String(err)}`
+              );
+            }
+          });
+      } else {
+        setIsLoadingExistingPhotos(false);
+      }
     } else {
       setDraftPhotos([]);
       setPhotoIds([]);
       setPrimaryPhotoId(null);
+      setIsLoadingExistingPhotos(false);
     }
 
     setUserEditedFields(new Set(targetBottle?.userEditedFields ?? []));
@@ -164,6 +196,10 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     setExplanationAppliedNotice(null);
     setIsReferencePriceEstimateOpen(false);
     setReferencePriceAppliedNotice(null);
+
+    return () => {
+      cancelled = true;
+    };
   }, [activeInitKey]);
 
   const explanationCorrectionTarget = useMemo<ExplanationCorrectionTarget>(
@@ -298,29 +334,71 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
   };
 
   // 既存銘柄からの流用
-  const handleSelectReuse = (sourceBottle: BottleRecord, copyPhotos: boolean) => {
+  const handleSelectReuse = async (sourceBottle: BottleRecord, copyPhotos: boolean) => {
+    const seq = ++reuseSeqRef.current;
     const { values: reusedValues, draft, photosToClone } = applyReuseDraftToFormValues(
       sourceBottle,
       { copyPhotos }
     );
     setFormValues(reusedValues);
+    setUserEditedFields(new Set());
+    setIsReuseModalOpen(false);
+    setErrorMessage(null);
 
-    if (copyPhotos && photosToClone.length > 0) {
-      setDraftPhotos(clonePhotosForBottle(photos, photosToClone, tempBottleId));
-      setPhotoIds(draft.photoIds ?? []);
-      setPrimaryPhotoId(draft.primaryPhotoId ?? null);
-    } else {
+    if (!copyPhotos || photosToClone.length === 0) {
       setDraftPhotos([]);
       setPhotoIds([]);
       setPrimaryPhotoId(null);
+      return;
     }
 
-    setUserEditedFields(new Set());
-    setIsReuseModalOpen(false);
+    const sourceIds = photosToClone.map((ptc) => ptc.sourcePhotoId);
+    const cachedSourcePhotos = sourceIds
+      .map((id) => primaryPhotoMap.get(id))
+      .filter((p): p is PhotoRecord => Boolean(p));
+
+    if (cachedSourcePhotos.length === sourceIds.length) {
+      setDraftPhotos(clonePhotosForBottle(cachedSourcePhotos, photosToClone, tempBottleId));
+      setPhotoIds(draft.photoIds ?? []);
+      setPrimaryPhotoId(draft.primaryPhotoId ?? null);
+      return;
+    }
+
+    setDraftPhotos([]);
+    setPhotoIds([]);
+    setPrimaryPhotoId(null);
+    setIsProcessingPhotos(true);
+    try {
+      const loadedSourcePhotos = await getPhotosByIds(sourceIds, false);
+      if (reuseSeqRef.current !== seq) return;
+
+      const cloned = clonePhotosForBottle(loadedSourcePhotos, photosToClone, tempBottleId);
+      const clonedIdSet = new Set(cloned.map((p) => p.id));
+      const validPhotoIds = (draft.photoIds ?? []).filter((id) => clonedIdSet.has(id));
+      const validPrimary =
+        draft.primaryPhotoId && clonedIdSet.has(draft.primaryPhotoId)
+          ? draft.primaryPhotoId
+          : validPhotoIds[0] ?? null;
+
+      setDraftPhotos(cloned);
+      setPhotoIds(validPhotoIds);
+      setPrimaryPhotoId(validPrimary);
+    } catch (err) {
+      if (reuseSeqRef.current === seq) {
+        setErrorMessage(
+          `流用元の写真読み込みに失敗しました: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    } finally {
+      if (reuseSeqRef.current === seq) {
+        setIsProcessingPhotos(false);
+      }
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoadingExistingPhotos || isProcessingPhotos) return;
     setErrorMessage(null);
 
     const validation = validateAndBuildBottleSubmission(formValues, {
@@ -423,6 +501,11 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
 
           {/* ① 写真を選ぶセクション */}
           <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200 space-y-3">
+            {isLoadingExistingPhotos && (
+              <p className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                登録済みの写真を読み込み中...（読み込み完了まで写真編集と保存はできません）
+              </p>
+            )}
             <PhotoManagerSection
               photos={draftPhotos}
               primaryPhotoId={primaryPhotoId}
@@ -431,7 +514,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
               onRemovePhoto={handleRemovePhoto}
               onSetPrimaryPhoto={setPrimaryPhotoId}
               onReplaceFile={handleReplacePhoto}
-              disabled={isSubmitting}
+              disabled={isSubmitting || isLoadingExistingPhotos}
             />
           </div>
 
@@ -600,8 +683,8 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || isProcessingPhotos}
-              className="w-2/3 md:w-auto md:min-w-[200px] md:px-6 min-h-touch bg-stone-900 hover:bg-stone-800 text-white font-bold text-sm rounded-xl transition shadow-sm flex items-center justify-center gap-2"
+              disabled={isSubmitting || isProcessingPhotos || isLoadingExistingPhotos}
+              className="w-2/3 md:w-auto md:min-w-[200px] md:px-6 min-h-touch bg-stone-900 hover:bg-stone-800 disabled:bg-stone-400 text-white font-bold text-sm rounded-xl transition shadow-sm flex items-center justify-center gap-2"
             >
               {isSubmitting ? (
                 <span>保存中...</span>
@@ -622,7 +705,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
         <ReuseBottlePickerModal
           isOpen={isReuseModalOpen}
           allBottles={allBottles}
-          photos={photos}
+          primaryPhotoMap={primaryPhotoMap}
           onClose={() => setIsReuseModalOpen(false)}
           onSelectBottle={handleSelectReuse}
         />

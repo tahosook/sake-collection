@@ -12,6 +12,7 @@ import {
 import { SAMPLE_BOTTLES } from '../src/data/sampleData';
 import { WineAttributes, SparklingWineAttributes } from '../src/types/sake';
 import { createNewBottle } from '../src/domain/bottleUtils';
+import { collectListPrimaryPhotoIds } from '../src/domain/photoUtils';
 
 describe('sortAndGroup ドメインロジックテスト', () => {
   describe('normalizeSakeName', () => {
@@ -560,6 +561,36 @@ describe('sortAndGroup ドメインロジックテスト', () => {
 
       const sorted = sortHistoryBottles([older, undatedNew, middle], 'disposed');
       expect(sorted.map((b) => b.id)).toEqual([undatedNew.id, middle.id, older.id]);
+    });
+  });
+
+  describe('collectListPrimaryPhotoIds との不変一致', () => {
+    it('groupBottlesForDisplay が選ぶ全グループの primaryPhotoId が collectListPrimaryPhotoIds の結果集合に必ず含まれること', () => {
+      const bHeadNoPhoto = createNewBottle({
+        name: '代表フォールバック銘柄',
+        category: '日本酒',
+        status: 'opened',
+        openedDate: '2026-11-01',
+        photoIds: [],
+        primaryPhotoId: null,
+      });
+      const bSecondWithPhoto = createNewBottle({
+        name: '代表フォールバック銘柄',
+        category: '日本酒',
+        status: 'unopened',
+        photoIds: ['p-sub-1', 'p-sub-2'],
+        primaryPhotoId: 'p-sub-2',
+      });
+      const combined = [...SAMPLE_BOTTLES, bHeadNoPhoto, bSecondWithPhoto];
+
+      const groups = groupBottlesForDisplay(combined);
+      const listPrimarySet = new Set(collectListPrimaryPhotoIds(combined));
+
+      for (const group of groups) {
+        if (group.primaryPhotoId !== null) {
+          expect(listPrimarySet.has(group.primaryPhotoId)).toBe(true);
+        }
+      }
     });
   });
 });

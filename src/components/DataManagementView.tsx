@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { BackupData, BottleRecord, PhotoRecord } from '../types/sake';
+import { BackupData, BottleRecord } from '../types/sake';
 import { ExportBackupBlobResult, ImportBackupResult } from '../storage/db';
 import { validateBackupData } from '../domain/validation';
 import { getTodayDateString } from '../domain/bottleUtils';
@@ -12,7 +12,7 @@ import { SyncSection } from './SyncSection';
 export interface DataManagementViewProps {
   bottles: BottleRecord[];
   allBottles: BottleRecord[];
-  photos: PhotoRecord[];
+  photoCount: number;
   onExportBackup: () => Promise<BackupData>;
   onExportBackupBlob?: () => Promise<ExportBackupBlobResult>;
   onImportBackup: (raw: unknown) => Promise<ImportBackupResult>;
@@ -32,7 +32,7 @@ interface PendingBackupImport {
 export const DataManagementView: React.FC<DataManagementViewProps> = ({
   bottles,
   allBottles,
-  photos,
+  photoCount,
   onExportBackup,
   onExportBackupBlob,
   onImportBackup,
@@ -346,7 +346,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
           </div>
           <div className="bg-stone-50 p-3 rounded-xl border border-stone-200">
             <span className="text-xs text-stone-500 block">登録写真</span>
-            <span className="text-lg font-bold text-stone-900">{photos.length}枚</span>
+            <span className="text-lg font-bold text-stone-900">{photoCount}枚</span>
           </div>
         </div>
         <p className="text-[11px] text-stone-400 text-right">
@@ -395,7 +395,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
               </p>
               <p>
                 <span className="font-bold text-stone-900">現在の端末データ:</span> 有効ボトル{' '}
-                {bottles.length}本、写真 {photos.length}枚
+                {bottles.length}本、写真 {photoCount}枚
               </p>
             </div>
 

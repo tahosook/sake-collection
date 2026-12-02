@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { BottleRecord, PhotoRecord, BottleStatus } from '../types/sake';
+import { BottleRecord, BottleStatus } from '../types/sake';
+import { PhotoRecord } from '../types/sake';
 import { StatusBadge, CategoryBadge } from './Badge';
 import { STATUS_LABELS } from '../domain/status';
 import { CATEGORY_ATTRIBUTE_LABELS, hasVintageYearCategory } from '../domain/categories';
 import { calculateOpenedDays, getTodayDateString } from '../domain/bottleUtils';
+import { resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
+import { useBottlePhotos } from '../storage/useBottlePhotos';
 import { DESCRIPTION_SECTION_DEFS, formatYen } from '../utils/format';
 import {
   CloseIcon,
@@ -19,7 +22,7 @@ import { ReferencePriceDisplay } from './ReferencePriceDisplay';
 
 export interface BottleDetailModalProps {
   bottle: BottleRecord | null;
-  photos: PhotoRecord[];
+  primaryPhotoMap: ReadonlyMap<string, PhotoRecord>;
   onClose: () => void;
   onEdit: (bottle: BottleRecord) => void;
   onDelete: (bottleId: string) => Promise<void>;
@@ -47,7 +50,7 @@ export interface BottleDetailModalProps {
 
 export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
   bottle,
-  photos,
+  primaryPhotoMap,
   onClose,
   onEdit,
   onDelete,
@@ -78,14 +81,15 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
     setStatusDateInput(getTodayDateString());
   }, [bottle?.id]);
 
-  // 写真の解決
-  const bottlePhotos = bottle
-    ? bottle.photoIds
-        .map((id) => photos.find((p) => p.id === id))
-        .filter((p): p is PhotoRecord => p !== undefined)
-    : [];
+  // 写真の解決（0〜1枚はキャッシュ即時解決、複数枚はバックグラウンド補完）
+  const { photos: bottlePhotos, isLoading: isLoadingPhotos } = useBottlePhotos(
+    bottle,
+    primaryPhotoMap
+  );
 
-  const primaryPhotoId = bottle ? bottle.primaryPhotoId ?? bottle.photoIds[0] : null;
+  const primaryPhotoId = bottle
+    ? resolveEffectivePrimaryPhotoId(bottle.photoIds, bottle.primaryPhotoId)
+    : null;
   const activePhoto = bottlePhotos[activePhotoIndex] ?? bottlePhotos[0];
 
   // 開封日数の計算
@@ -200,6 +204,10 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
                   alt={bottle.name}
                   className="w-full h-full object-contain bg-stone-900/5"
                 />
+              ) : isLoadingPhotos ? (
+                <div className="flex flex-col items-center justify-center text-stone-400">
+                  <span className="text-xs font-medium">写真を読み込み中...</span>
+                </div>
               ) : (
                 <div className="flex flex-col items-center justify-center text-stone-300">
                   <BottlePlaceholderIcon className="w-20 h-20" />
@@ -214,6 +222,10 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
                 </div>
               )}
             </div>
+
+            {isLoadingPhotos && (bottle?.photoIds.length ?? 0) > 1 && (
+              <p className="text-[11px] text-stone-500">残りの写真を読み込み中...</p>
+            )}
 
             {/* サムネイル一覧（複数枚ある場合） */}
             {bottlePhotos.length > 1 && (

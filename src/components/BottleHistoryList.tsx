@@ -1,12 +1,13 @@
 import React from 'react';
 import { BottleRecord, PhotoRecord } from '../types/sake';
 import { sortHistoryBottles } from '../domain/sortAndGroup';
+import { resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
 import { StatusBadge, CategoryBadge } from './Badge';
 import { BottlePlaceholderIcon, HeartIcon, ChevronRightIcon } from './Icons';
 
 export interface BottleHistoryListProps {
   bottles: BottleRecord[];
-  photos: PhotoRecord[];
+  primaryPhotoMap: ReadonlyMap<string, PhotoRecord>;
   onSelectBottle: (bottle: BottleRecord) => void;
   emptyMessage?: string;
   type: 'finished' | 'disposed';
@@ -14,13 +15,11 @@ export interface BottleHistoryListProps {
 
 export const BottleHistoryList: React.FC<BottleHistoryListProps> = ({
   bottles,
-  photos,
+  primaryPhotoMap,
   onSelectBottle,
   emptyMessage = '記録がありません',
   type,
 }) => {
-  const photoMap = new Map(photos.map((p) => [p.id, p]));
-
   // 日付の降順でソート
   const sortedBottles = sortHistoryBottles(bottles, type);
 
@@ -35,8 +34,11 @@ export const BottleHistoryList: React.FC<BottleHistoryListProps> = ({
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3.5">
       {sortedBottles.map((bottle) => {
-        const primaryPhotoId = bottle.primaryPhotoId ?? bottle.photoIds[0];
-        const photo = primaryPhotoId ? photoMap.get(primaryPhotoId) : undefined;
+        const primaryPhotoId = resolveEffectivePrimaryPhotoId(
+          bottle.photoIds,
+          bottle.primaryPhotoId
+        );
+        const photo = primaryPhotoId ? primaryPhotoMap.get(primaryPhotoId) : undefined;
         const displayDate =
           type === 'finished' ? bottle.finishedDate : bottle.disposedDate;
 
