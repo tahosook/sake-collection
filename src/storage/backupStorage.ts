@@ -311,12 +311,26 @@ export async function importBackupData(
     const importedBottleIdSet = new Set(bottles.map((b) => b.id));
     const importedPhotoIdSet = new Set(activePhotos.map((p) => p.id));
 
-    const bottlesToPut: BottleRecord[] = bottles.map((b) =>
-      sanitizeDeletedBottle({
+    const bottlesToPut: BottleRecord[] = bottles.map((b) => {
+      const sanitized = sanitizeDeletedBottle({
         ...b,
         updatedAt: restoredAt,
-      })
-    );
+      });
+      if (sanitized.deleted) {
+        return sanitized;
+      }
+      const cleanedPhotoIds = sanitized.photoIds.filter((pid) =>
+        importedPhotoIdSet.has(pid)
+      );
+      return {
+        ...sanitized,
+        photoIds: cleanedPhotoIds,
+        primaryPhotoId: resolveEffectivePrimaryPhotoId(
+          cleanedPhotoIds,
+          sanitized.primaryPhotoId
+        ),
+      };
+    });
 
     // 復元前にこの端末に存在したバックアップ外ボトルをトームストーンとして残す
     for (const eb of existingBottles) {
