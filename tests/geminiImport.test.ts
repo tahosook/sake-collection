@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
+  MAX_GEMINI_BATCH_SIZE,
   CATEGORY_DESCRIPTION_AXES,
   REFERENCE_PRICE_PROMPT_RULES,
   buildCategoryAttributesPromptGuide,
   buildGeminiConsultationPrompt,
   extractJsonFromText,
+  parseEstimatedPriceYen,
   parseAndValidateGeminiJson,
   mergeGeminiPayloadIntoBottle,
   GeminiImportPayload,
@@ -36,40 +38,66 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       }
     });
 
-    it('相談用プロンプトに正確さの原則、固定12種・全属性キー、分類ガイド、4部構成、相場目安ルール、中立な種類判定指示が含まれること', () => {
-      const prompt = buildGeminiConsultationPrompt({
+    it('相談用プロンプトが構造・必須JSONキー・全12種・全属性キー・相場ルール・単体/一括モード切替と文字数上限を満たすこと', () => {
+      const singlePrompt = buildGeminiConsultationPrompt({
         todayDate: '2026-11-09',
       });
+      const batchPrompt = buildGeminiConsultationPrompt({
+        todayDate: '2026-11-09',
+        allowBatch: true,
+      });
 
-      expect(prompt).toContain('【厳守する正確さの原則】');
-      expect(prompt).toContain('確実に裏付けが取れた事実のみ');
-      expect(prompt).toContain('「不明」と明記');
-      expect(prompt).toContain('宣伝文句や誇張は禁止');
-      expect(prompt).toContain('300〜500字を目安');
-      expect(prompt).toContain('相場目安（referencePrice）のみ');
-      expect(prompt).toContain('銘柄名・属性・解説本文（description）には推測を持ち込まず、原則1〜4を厳守');
-      expect(prompt).toContain(REFERENCE_PRICE_PROMPT_RULES);
-      expect(prompt).toContain('日本円のみ');
-      expect(prompt).toContain('容量（volumeMl）が異なる商品の相場は絶対に混ぜない');
-      expect(prompt).toContain('"market"');
-      expect(prompt).toContain('"inferred"');
-      expect(prompt).toContain('メーカー希望小売価格');
-      expect(prompt).toContain('別容量価格からの容量換算');
-      expect(prompt).toContain('類似銘柄の国内相場');
-      expect(prompt).toContain('海外公式価格');
-      expect(prompt).toContain('estimatedPriceYen を null');
-      expect(prompt).toContain('解説本文（description）には書かないでください');
-      expect(prompt).toContain('特定の種類を前提にせず');
-      expect(prompt).toContain(`次の${SAKE_CATEGORIES.length}種類`);
-      expect(prompt).toContain('2026-11-09');
-      expect(prompt).toContain('スパークリングワイン');
-      expect(prompt).toContain('梅酒・果実酒');
+      // 軽量化目標文字数に収まっていること（単体 <= 2400字、一括 <= 2700字）
+      expect(singlePrompt.length).toBeLessThanOrEqual(2400);
+      expect(batchPrompt.length).toBeLessThanOrEqual(2700);
+
+      // 相場ルールの単一正本と不変条件（4根拠 (a)〜(d)・"market"/"inferred"/null・description非記述）
+      expect(singlePrompt).toContain(REFERENCE_PRICE_PROMPT_RULES);
+      expect(REFERENCE_PRICE_PROMPT_RULES).not.toContain('description');
+      for (const token of ['"market"', '"inferred"', '(a)', '(b)', '(c)', '(d)', 'estimatedPriceYen: null']) {
+        expect(REFERENCE_PRICE_PROMPT_RULES).toContain(token);
+      }
+
+      // 必須 JSON スキーマキーと正確さ・分類の不変条件
+      for (const key of [
+        '"name"',
+        '"category"',
+        '"abv"',
+        '"volumeMl"',
+        '"categoryAttributes"',
+        '"description"',
+        '"summary"',
+        '"tasteProfile"',
+        '"background"',
+        '"servingSuggestion"',
+        '"sources"',
+        '"referencePrice"',
+        '"estimatedPriceYen"',
+        '"estimationBasis"',
+        '"note"',
+      ]) {
+        expect(singlePrompt).toContain(key);
+        expect(batchPrompt).toContain(key);
+      }
+
+      expect(singlePrompt).toContain('「不明」');
+      expect(singlePrompt).toContain('300〜500');
+      expect(singlePrompt).toContain(`${SAKE_CATEGORIES.length}種類`);
+      expect(singlePrompt).toContain('スパークリングワイン');
+      expect(singlePrompt).toContain('梅酒・果実酒');
+      expect(singlePrompt).toContain('その他');
+
       for (const cat of SAKE_CATEGORIES) {
-        expect(prompt).toContain(`"${cat}"`);
+        expect(singlePrompt).toContain(cat);
         for (const attrKey of Object.keys(CATEGORY_ATTRIBUTE_LABELS[cat])) {
-          expect(prompt).toContain(attrKey);
+          expect(singlePrompt).toContain(attrKey);
         }
       }
+
+      // 単体モード (既定 allowBatch: false) は cropBox を含まず、一括モードのみ含むこと
+      expect(singlePrompt).not.toContain('cropBox');
+      expect(batchPrompt).toContain('cropBox');
+      expect(batchPrompt).toContain(`最大${MAX_GEMINI_BATCH_SIZE}本`);
     });
 
     it('buildCategoryAttributesPromptGuide が固定12種の順序と CATEGORY_ATTRIBUTE_DEFS の全属性キーを過不足なく含み相談プロンプトへ組み込まれること', () => {
@@ -108,46 +136,27 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       }
     });
 
-    it('種類横断の4部記述方針と判定種類準拠・他種類混入禁止の指示が含まれること', () => {
+    it('見本 JSON にコメントが含まれず、そのまま JSON.parse・取り込み検証を警告0件で通過し fetchedDate が当日補完されること', () => {
       for (const prompt of [
-        buildGeminiConsultationPrompt(),
-        buildGeminiConsultationPrompt({ todayDate: '2026-11-29' }),
+        buildGeminiConsultationPrompt({ todayDate: '2026-11-19' }),
+        buildGeminiConsultationPrompt({ todayDate: '2026-11-19', allowBatch: true }),
       ]) {
-        expect(prompt).toContain('【解説（description）の記述方針】');
-        expect(prompt).toContain('判定した category にふさわしい専門的な観点');
-        expect(prompt).toContain('判定した種類以外の観点や用語は混ぜないでください');
-        expect(prompt).toContain('1本ごとに判定した種類に応じた観点');
-        expect(prompt).toContain('①ひとことで:');
-        expect(prompt).toContain('②味わい:');
-        expect(prompt).toContain('③背景:');
-        expect(prompt).toContain('④飲み方:');
+        const extracted = extractJsonFromText(prompt);
+        expect(extracted).not.toContain('/*');
+        expect(extracted).not.toContain('*/');
+        expect(() => JSON.parse(extracted) as unknown).not.toThrow();
+
+        const validated = parseAndValidateGeminiJson(extracted, { todayDate: '2026-11-19' });
+        expect(validated.success).toBe(true);
+        if (validated.success) {
+          expect(validated.warnings).toHaveLength(0);
+          expect(validated.data.referencePrice?.fetchedDate).toBe('2026-11-19');
+          expect(validated.data.referencePrice?.estimationBasis).toBe('market');
+        }
+
+        expect(prompt).toContain('vintageYear');
+        expect(prompt).toContain('sherryType');
       }
-    });
-
-    it('AI-2: 相談プロンプト内の見本 JSON に /* */ コメントが含まれず、そのまま JSON.parse および取り込み検証に通り、見本注記があること', () => {
-      const prompt = buildGeminiConsultationPrompt({
-        todayDate: '2026-11-19',
-      });
-
-      expect(prompt).toContain('出力形式の見本（1例）');
-      expect(prompt).toContain('写真から判定したお酒の内容に置き換えてください');
-
-      const extracted = extractJsonFromText(prompt);
-      expect(extracted).not.toContain('/*');
-      expect(extracted).not.toContain('*/');
-      expect(() => JSON.parse(extracted) as unknown).not.toThrow();
-
-      const validated = parseAndValidateGeminiJson(extracted, { todayDate: '2026-11-19' });
-      expect(validated.success).toBe(true);
-      if (validated.success) {
-        expect(validated.warnings).toHaveLength(0);
-        expect(validated.data.referencePrice?.estimationBasis).toBe('market');
-      }
-
-      // 種類別属性キー案内がコードブロック外に残っていること
-      expect(prompt).toContain('【categoryAttributes（種類別の主要属性キー）】');
-      expect(prompt).toContain('vintageYear');
-      expect(prompt).toContain('sherryType');
     });
   });
 
@@ -319,23 +328,104 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       }
     });
 
-    it('度数・容量・相場目安に文字列や真偽値など数値型以外が渡された場合は暗黙変換せずエラーとなること', () => {
-      const stringNumbers = JSON.stringify({
-        name: '文字列数値酒',
+    it('度数・容量・相場目安の単一数値文字列を警告付きで正規化受理し、真偽値や曖昧文字列等は拒否すること', () => {
+      const normalizedRes = parseAndValidateGeminiJson({
+        name: '単位付き正規化テスト酒',
         category: '日本酒',
-        abv: "15.0", // 文字列
-        volumeMl: "720", // 文字列
+        abv: '15%',
+        volumeMl: '720ml',
         referencePrice: {
-          estimatedPriceYen: true, // 真偽値
+          estimatedPriceYen: '¥3,500円',
+          estimationBasis: 'market',
+          note: '720ml 実売目安',
         },
       });
-      const res = parseAndValidateGeminiJson(stringNumbers);
-      expect(res.success).toBe(false);
-      if (!res.success) {
-        expect(res.errors.some((e) => e.includes('度数（abv）は 0〜100 の数値または null'))).toBe(true);
-        expect(res.errors.some((e) => e.includes('容量（volumeMl）は正の数値または null'))).toBe(true);
-        expect(res.errors.some((e) => e.includes('相場目安（estimatedPriceYen）は 0 以上の数値または null'))).toBe(true);
+      expect(normalizedRes.success).toBe(true);
+      if (normalizedRes.success) {
+        expect(normalizedRes.data.abv).toBe(15);
+        expect(normalizedRes.data.volumeMl).toBe(720);
+        expect(normalizedRes.data.referencePrice?.estimatedPriceYen).toBe(3500);
+        expect(normalizedRes.warnings.some((w) => w.includes('abv'))).toBe(true);
+        expect(normalizedRes.warnings.some((w) => w.includes('volumeMl'))).toBe(true);
+        expect(normalizedRes.warnings.some((w) => w.includes('estimatedPriceYen'))).toBe(true);
       }
+
+      const normalizedCommaVol = parseAndValidateGeminiJson({
+        name: '一升瓶テスト',
+        category: '焼酎',
+        abv: '25.0度',
+        volumeMl: '1,800ML',
+        referencePrice: {
+          estimatedPriceYen: '2,400',
+        },
+      });
+      expect(normalizedCommaVol.success).toBe(true);
+      if (normalizedCommaVol.success) {
+        expect(normalizedCommaVol.data.abv).toBe(25);
+        expect(normalizedCommaVol.data.volumeMl).toBe(1800);
+        expect(normalizedCommaVol.data.referencePrice?.estimatedPriceYen).toBe(2400);
+      }
+
+      // 厳格エラー拒否ケース: 真偽値・レンジ・外貨・別単位・曖昧文字・負数・範囲外
+      const rejectedInputs = [
+        { abv: true, volumeMl: false, estimatedPriceYen: true },
+        { abv: '不明', volumeMl: 'abc', estimatedPriceYen: '約3500円' },
+        { abv: '15-16%', volumeMl: '720-750ml', estimatedPriceYen: '3000〜4000' },
+        { abv: '120%', volumeMl: '1.8L', estimatedPriceYen: '$50' },
+        { abv: '-5%', volumeMl: '0.4ml', estimatedPriceYen: '-100' },
+        { abv: '', volumeMl: '', estimatedPriceYen: '' },
+      ];
+      for (const bad of rejectedInputs) {
+        const res = parseAndValidateGeminiJson({
+          name: '厳格拒否テスト酒',
+          category: '日本酒',
+          abv: bad.abv,
+          volumeMl: bad.volumeMl,
+          referencePrice: {
+            estimatedPriceYen: bad.estimatedPriceYen,
+          },
+        });
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.errors.some((e) => e.includes('abv'))).toBe(true);
+          expect(res.errors.some((e) => e.includes('volumeMl'))).toBe(true);
+          expect(res.errors.some((e) => e.includes('estimatedPriceYen'))).toBe(true);
+        }
+      }
+
+      const priceDirectOk = parseEstimatedPriceYen('3,500', { allowStringNormalization: true });
+      expect(priceDirectOk.valid).toBe(true);
+      if (priceDirectOk.valid) {
+        expect(priceDirectOk.value).toBe(3500);
+        expect(priceDirectOk.warning).toBeTruthy();
+      }
+      expect(parseEstimatedPriceYen('$50', { allowStringNormalization: true }).valid).toBe(false);
+    });
+
+    it('C-S2: 本文中の脚注 [1]・複数コードブロック・配列末尾脚注でも本体 JSON を正しく抽出できること', () => {
+      const proseWithFootnote =
+        '参照元 [1] をもとに確認しました。\n{\n  "name": "脚注混在テスト酒",\n  "category": "日本酒",\n  "sources": [{"title": "公式", "url": "https://example.com/1"}]\n}\n注記 [2]';
+      const footnoteRes = parseAndValidateGeminiJson(proseWithFootnote);
+      expect(footnoteRes.success).toBe(true);
+      if (footnoteRes.success) {
+        expect(footnoteRes.data.name).toBe('脚注混在テスト酒');
+        expect(footnoteRes.data.sources).toHaveLength(1);
+      }
+
+      const multiBlocks = [
+        '思考メモ:',
+        '```text\n確認メモ: 表ラベルを参照\n```',
+        '```json\n{"name": "複数ブロック酒", "category": "ワイン"}\n```',
+      ].join('\n');
+      const multiBlockRes = parseAndValidateGeminiJson(multiBlocks);
+      expect(multiBlockRes.success).toBe(true);
+      if (multiBlockRes.success) {
+        expect(multiBlockRes.data.name).toBe('複数ブロック酒');
+        expect(multiBlockRes.data.category).toBe('ワイン');
+      }
+
+      expect(extractJsonFromText('結果:\n[{"name":"A"}]\n出典 [1]')).toBe('[{"name":"A"}]');
+      expect(extractJsonFromText('[]')).toBe('[]');
     });
 
     it('容量が正の小数であっても四捨五入後に1未満（0）になる場合はエラーとなり、1以上なら正の整数に丸められること', () => {
@@ -360,6 +450,28 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       expect(resValid.success).toBe(true);
       if (resValid.success) {
         expect(resValid.data.volumeMl).toBe(1);
+      }
+    });
+
+    it('容量に 1e309（JSON.parse で Infinity）・Infinity・-Infinity・NaN が渡された場合はエラー拒否されること', () => {
+      const overflowJsonRes = parseAndValidateGeminiJson(
+        '{"name":"オーバーフロー酒","category":"日本酒","volumeMl":1e309}'
+      );
+      expect(overflowJsonRes.success).toBe(false);
+      if (!overflowJsonRes.success) {
+        expect(overflowJsonRes.errors.some((e) => e.includes('volumeMl'))).toBe(true);
+      }
+
+      for (const nonFinite of [Infinity, -Infinity, NaN]) {
+        const res = parseAndValidateGeminiJson({
+          name: '非有限容量テスト酒',
+          category: '日本酒',
+          volumeMl: nonFinite,
+        });
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.errors.some((e) => e.includes('volumeMl'))).toBe(true);
+        }
       }
     });
 
@@ -412,7 +524,7 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       }
     });
 
-    it('相場目安の取得日がない場合は当日の日付で補完され警告が出ること', () => {
+    it('相場目安の取得日がない場合は警告なしで当日補完し、不正日付時は警告付きで当日補完すること', () => {
       const noFetchedDate = JSON.stringify({
         name: 'ウイスキー',
         category: 'ウイスキー',
@@ -420,12 +532,27 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
           estimatedPriceYen: 5000,
         },
       });
-      const res = parseAndValidateGeminiJson(noFetchedDate, { todayDate: '2026-11-09' });
-      expect(res.success).toBe(true);
-      if (res.success) {
-        expect(res.data.referencePrice?.estimatedPriceYen).toBe(5000);
-        expect(res.data.referencePrice?.fetchedDate).toBe('2026-11-09');
-        expect(res.warnings.some((w) => w.includes('相場目安の取得日を本日の日付'))).toBe(true);
+      const resOmitted = parseAndValidateGeminiJson(noFetchedDate, { todayDate: '2026-11-09' });
+      expect(resOmitted.success).toBe(true);
+      if (resOmitted.success) {
+        expect(resOmitted.data.referencePrice?.estimatedPriceYen).toBe(5000);
+        expect(resOmitted.data.referencePrice?.fetchedDate).toBe('2026-11-09');
+        expect(resOmitted.warnings).toHaveLength(0);
+      }
+
+      const invalidFetchedDate = JSON.stringify({
+        name: 'ウイスキー',
+        category: 'ウイスキー',
+        referencePrice: {
+          estimatedPriceYen: 5000,
+          fetchedDate: '2026-99-99',
+        },
+      });
+      const resInvalid = parseAndValidateGeminiJson(invalidFetchedDate, { todayDate: '2026-11-09' });
+      expect(resInvalid.success).toBe(true);
+      if (resInvalid.success) {
+        expect(resInvalid.data.referencePrice?.fetchedDate).toBe('2026-11-09');
+        expect(resInvalid.warnings.some((w) => w.includes('2026-11-09'))).toBe(true);
       }
     });
 

@@ -248,6 +248,20 @@ export const GeminiBatchImportModal: React.FC<GeminiBatchImportModalProps> = ({
             </div>
           )}
 
+          {/* 全体警告表示（例: 7本以上検出時に先頭6本のみ対象にした旨） */}
+          {batchResult.globalWarnings.length > 0 && (
+            <div
+              role="alert"
+              className="p-3 bg-amber-50 border border-amber-300 text-amber-950 text-xs rounded-xl space-y-1 font-medium"
+            >
+              <ul className="list-disc list-inside space-y-0.5">
+                {batchResult.globalWarnings.map((warning, i) => (
+                  <li key={i}>{warning}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {/* 添付写真複数時の切り抜き元選択バー */}
           {draftPhotos.length >= 2 && (
             <div className="p-3.5 bg-stone-50 rounded-2xl border border-stone-200 space-y-2">
