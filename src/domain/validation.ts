@@ -16,6 +16,34 @@ const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const HASH_HEX_REGEX = /^[0-9a-f]{64}$/i;
 
 /**
+ * ISO 8601 UTC 日時文字列（YYYY-MM-DDTHH:mm:ss(.sss)Z）が実在する日時か判定する
+ */
+export function isValidIsoUtc(val: unknown): val is string {
+  if (typeof val !== 'string' || !ISO_DATE_REGEX.test(val)) {
+    return false;
+  }
+  const ms = Date.parse(val);
+  if (!Number.isFinite(ms)) {
+    return false;
+  }
+  const d = new Date(ms);
+  const year = Number(val.slice(0, 4));
+  const month = Number(val.slice(5, 7));
+  const day = Number(val.slice(8, 10));
+  const hour = Number(val.slice(11, 13));
+  const minute = Number(val.slice(14, 16));
+  const second = Number(val.slice(17, 19));
+  return (
+    d.getUTCFullYear() === year &&
+    d.getUTCMonth() + 1 === month &&
+    d.getUTCDate() === day &&
+    d.getUTCHours() === hour &&
+    d.getUTCMinutes() === minute &&
+    d.getUTCSeconds() === second
+  );
+}
+
+/**
  * 出典 URL が http または https の有効な URL であるか判定する
  */
 export function isValidHttpUrl(rawUrl: unknown): boolean {
@@ -106,10 +134,10 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
   const status = b['status'] as BottleStatus;
 
   // 日時 (ISO 8601 UTC)
-  if (typeof b['createdAt'] !== 'string' || !ISO_DATE_REGEX.test(b['createdAt'])) {
+  if (!isValidIsoUtc(b['createdAt'])) {
     return { success: false, error: `${prefix}createdAt が有効な ISO 8601 UTC 日時ではありません: ${String(b['createdAt'])}` };
   }
-  if (typeof b['updatedAt'] !== 'string' || !ISO_DATE_REGEX.test(b['updatedAt'])) {
+  if (!isValidIsoUtc(b['updatedAt'])) {
     return { success: false, error: `${prefix}updatedAt が有効な ISO 8601 UTC 日時ではありません: ${String(b['updatedAt'])}` };
   }
   if (typeof b['deleted'] !== 'boolean') {
@@ -150,18 +178,25 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
   }
 
   // 度数・容量 (数値または null)
-  if (b['abv'] !== null && (typeof b['abv'] !== 'number' || b['abv'] < 0 || b['abv'] > 100)) {
+  if (
+    b['abv'] !== null &&
+    (typeof b['abv'] !== 'number' || !Number.isFinite(b['abv']) || b['abv'] < 0 || b['abv'] > 100)
+  ) {
     return { success: false, error: `${prefix}度数 (abv) は 0〜100 の数値または null である必要があります。` };
   }
-  if (b['volumeMl'] !== null && (typeof b['volumeMl'] !== 'number' || b['volumeMl'] <= 0)) {
+  if (
+    b['volumeMl'] !== null &&
+    (typeof b['volumeMl'] !== 'number' || !Number.isFinite(b['volumeMl']) || b['volumeMl'] <= 0)
+  ) {
     return { success: false, error: `${prefix}容量 (volumeMl) は正の数値または null である必要があります。` };
   }
 
   // 種類別属性 (categoryAttributes)
-  if (typeof b['categoryAttributes'] !== 'object' || b['categoryAttributes'] === null) {
+  if (typeof b['categoryAttributes'] !== 'object' || b['categoryAttributes'] === null || Array.isArray(b['categoryAttributes'])) {
     return { success: false, error: `${prefix}categoryAttributes がオブジェクトではありません。` };
   }
-  const actualKeys = Object.keys(b['categoryAttributes']);
+  const attrsObj = b['categoryAttributes'] as Record<string, unknown>;
+  const actualKeys = Object.keys(attrsObj);
   for (const k of actualKeys) {
     if (!isAllowedCategoryAttributeKey(category, k)) {
       return {
@@ -169,10 +204,28 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
         error: `${prefix}種類 '${category}' に許可されていない属性キー '${k}' が含まれています。`,
       };
     }
+    const attrVal = attrsObj[k];
+    if (k === 'vintageYear') {
+      if (
+        attrVal !== undefined &&
+        attrVal !== null &&
+        (typeof attrVal !== 'number' || !Number.isInteger(attrVal))
+      ) {
+        return {
+          success: false,
+          error: `${prefix}種類 '${category}' の属性 '${k}' は整数または null である必要があります。`,
+        };
+      }
+    } else if (attrVal !== undefined && typeof attrVal !== 'string') {
+      return {
+        success: false,
+        error: `${prefix}種類 '${category}' の属性 '${k}' は文字列である必要があります。`,
+      };
+    }
   }
 
   // 購入情報 (purchaseInfo)
-  if (typeof b['purchaseInfo'] !== 'object' || b['purchaseInfo'] === null) {
+  if (typeof b['purchaseInfo'] !== 'object' || b['purchaseInfo'] === null || Array.isArray(b['purchaseInfo'])) {
     return { success: false, error: `${prefix}purchaseInfo がオブジェクトではありません。` };
   }
   const pInfo = b['purchaseInfo'] as Record<string, unknown>;
@@ -182,7 +235,12 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
   if (typeof pInfo['purchasePlace'] !== 'string') {
     return { success: false, error: `${prefix}購入場所 (purchasePlace) は文字列である必要があります。` };
   }
-  if (pInfo['purchasePriceYen'] !== null && (typeof pInfo['purchasePriceYen'] !== 'number' || pInfo['purchasePriceYen'] < 0)) {
+  if (
+    pInfo['purchasePriceYen'] !== null &&
+    (typeof pInfo['purchasePriceYen'] !== 'number' ||
+      !Number.isFinite(pInfo['purchasePriceYen']) ||
+      pInfo['purchasePriceYen'] < 0)
+  ) {
     return { success: false, error: `${prefix}購入価格 (purchasePriceYen) は 0 以上の数値または null である必要があります。` };
   }
 
@@ -255,6 +313,11 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
   }
   if (!Array.isArray(b['userEditedFields'])) {
     return { success: false, error: `${prefix}userEditedFields は配列である必要があります。` };
+  }
+  for (const field of b['userEditedFields']) {
+    if (typeof field !== 'string') {
+      return { success: false, error: `${prefix}userEditedFields の各要素は文字列である必要があります。` };
+    }
   }
 
   // 解説・出典 (description, sources)
@@ -332,10 +395,10 @@ export function validatePhotoRecord(raw: unknown, indexHint?: number | string): 
   if (p['driveFileId'] !== null && (typeof p['driveFileId'] !== 'string' || (p['driveFileId'] as string).trim() === '')) {
     return { success: false, error: `${prefix}写真の driveFileId は非空の文字列または null である必要があります: ${String(p['driveFileId'])}` };
   }
-  if (typeof p['createdAt'] !== 'string' || !ISO_DATE_REGEX.test(p['createdAt'])) {
+  if (!isValidIsoUtc(p['createdAt'])) {
     return { success: false, error: `${prefix}写真の createdAt が有効な ISO 8601 UTC 日時ではありません。` };
   }
-  if (typeof p['updatedAt'] !== 'string' || !ISO_DATE_REGEX.test(p['updatedAt'])) {
+  if (!isValidIsoUtc(p['updatedAt'])) {
     return { success: false, error: `${prefix}写真の updatedAt が有効な ISO 8601 UTC 日時ではありません。` };
   }
   if (typeof p['deleted'] !== 'boolean') {
@@ -376,9 +439,11 @@ export function validateBackupData(input: unknown): ValidationResult<BackupData>
   }
 
   // exportedAt
-  if (typeof root['exportedAt'] !== 'string' || !ISO_DATE_REGEX.test(root['exportedAt'])) {
+  if (!isValidIsoUtc(root['exportedAt'])) {
     return { success: false, error: '出力日時 (exportedAt) が有効な ISO 8601 UTC 形式ではありません。' };
   }
+
+  const exportedAt = root['exportedAt'];
 
   // 配列の存在確認
   if (!Array.isArray(root['bottles'])) {
@@ -459,7 +524,7 @@ export function validateBackupData(input: unknown): ValidationResult<BackupData>
     success: true,
     data: {
       schemaVersion: 1,
-      exportedAt: root['exportedAt'],
+      exportedAt,
       bottles: validatedBottles,
       photos: validatedPhotos,
     },

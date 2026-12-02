@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   isValidCalendarDate,
+  isValidIsoUtc,
   validateBackupData,
   validateBottleRecord,
   validateImportBottleJson,
@@ -37,6 +38,16 @@ describe('validation ドメインロジックテスト', () => {
       expect(isValidCalendarDate('2026-05-32')).toBe(false); // 32日
       expect(isValidCalendarDate('invalid-date')).toBe(false);
       expect(isValidCalendarDate('2026/05/10')).toBe(false);
+    });
+  });
+
+  describe('isValidIsoUtc', () => {
+    it('実在する ISO 8601 UTC 日時を受け入れ、2月30日や範囲外時刻を拒否すること', () => {
+      expect(isValidIsoUtc('2026-11-29T12:34:56.789Z')).toBe(true);
+      expect(isValidIsoUtc('2024-02-29T00:00:00Z')).toBe(true);
+      expect(isValidIsoUtc('2026-02-30T00:00:00.000Z')).toBe(false);
+      expect(isValidIsoUtc('2026-99-99T99:99:99Z')).toBe(false);
+      expect(isValidIsoUtc('2026-01-01T25:00:00Z')).toBe(false);
     });
   });
 
@@ -487,6 +498,45 @@ describe('validation ドメインロジックテスト', () => {
         expect(resSeparated.data.referencePrice?.estimatedPriceYen).toBe(4800);
         expect(resSeparated.data.referencePrice?.estimationBasis).toBe('inferred');
       }
+    });
+
+    it('NaN/Infinity・配列偽装・属性値型不正・userEditedFields要素不正・実在しないISO日時を拒否すること', () => {
+      expect(validateBottleRecord({ ...SAMPLE_BOTTLES[0], abv: Number.NaN }).success).toBe(false);
+      expect(validateBottleRecord({ ...SAMPLE_BOTTLES[0], volumeMl: Number.POSITIVE_INFINITY }).success).toBe(false);
+      expect(
+        validateBottleRecord({
+          ...SAMPLE_BOTTLES[0],
+          purchaseInfo: { ...SAMPLE_BOTTLES[0]!.purchaseInfo, purchasePriceYen: Number.NaN },
+        }).success
+      ).toBe(false);
+      expect(validateBottleRecord({ ...SAMPLE_BOTTLES[0], categoryAttributes: [] }).success).toBe(false);
+      expect(validateBottleRecord({ ...SAMPLE_BOTTLES[0], purchaseInfo: [] }).success).toBe(false);
+      expect(
+        validateBottleRecord({
+          ...SAMPLE_BOTTLES[0],
+          categoryAttributes: { brewery: 123 },
+        }).success
+      ).toBe(false);
+
+      const wine = SAMPLE_BOTTLES.find((b) => b.category === 'ワイン')!;
+      expect(
+        validateBottleRecord({
+          ...wine,
+          categoryAttributes: { vintageYear: '2020' },
+        }).success
+      ).toBe(false);
+      expect(
+        validateBottleRecord({
+          ...SAMPLE_BOTTLES[0],
+          userEditedFields: [123],
+        }).success
+      ).toBe(false);
+      expect(
+        validateBottleRecord({
+          ...SAMPLE_BOTTLES[0],
+          createdAt: '2026-02-30T00:00:00.000Z',
+        }).success
+      ).toBe(false);
     });
   });
 

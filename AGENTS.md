@@ -11,8 +11,8 @@
 
 ## 2. 完了条件
 
-- 変更の完了条件は、リポジトリの標準検証コマンド `npm run verify` の exit 0（`verify:data` → `verify:types` → `verify:lint` → `verify:test` → `verify:build` の 5 ステップ。内訳の正本は [docs/architecture.md](docs/architecture.md)）。
-- 「データ検証（`verify:data`）」では、サンプルデータ・スキーマ整合性に加え、許可された静的アセット・JSON 以外の混入防止、外部 LLM API 直呼び出し禁止、秘密情報・他アプリ識別子の混入防止、GAS `VALID_CATEGORIES` と `SAKE_CATEGORIES` の一致を検査する。
+- 変更の完了条件は、リポジトリの標準検証コマンド `npm run verify` の exit 0（`verify:data` → `verify:types` → `verify:lint` → `verify:test` → `verify:build` → `verify:dist` の 6 ステップ。内訳の正本は [docs/architecture.md](docs/architecture.md)）。
+- 「データ検証（`verify:data` / `verify:dist`）」では、サンプルデータ・スキーマ整合性に加え、リポジトリ内およびビルド成果物 `dist/` への許可された静的アセット・JSON 以外の混入防止、外部 LLM API 直呼び出し禁止、秘密情報・他アプリ識別子の混入防止、GAS `VALID_CATEGORIES` / `VALID_STATUSES` と型定義の一致を検査する。
 - `@ts-ignore`・`@ts-expect-error`・`@ts-nocheck`・`eslint-disable` や安易な `any` で検証を逃げない。抑制コメント（`@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` / `eslint-disable`）は `verify:data` で検出し（TS 抑制コメントは `verify:lint` でも禁止）、明示的 `any` は `verify:lint`（`@typescript-eslint/no-explicit-any`）でエラーにする。
 
 ## 3. テスト方針

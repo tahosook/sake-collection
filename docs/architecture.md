@@ -40,7 +40,7 @@ export const SAKE_CATEGORIES = [
   'その他',
 ] as const;
 ```
-※ `gas/Code.gs` の `VALID_CATEGORIES` も同一 12 種・同一順序で同期しており、`npm run verify:data` で一致を強制検査しています。
+※ `gas/Code.gs` の `VALID_CATEGORIES` / `VALID_STATUSES` も `SAKE_CATEGORIES` / `BOTTLE_STATUSES` と同一順序で同期しており、`npm run verify:data` で一致を強制検査しています。
 
 ### 状態（`BOTTLE_STATUSES`）
 ```ts
@@ -229,15 +229,16 @@ sake-collection/
 ```
 
 ### 標準検証コマンド（`npm run verify`）
-以下の 5 ステップを直列実行し、すべて exit 0 の場合のみ完了とみなします：
+以下の 6 ステップを直列実行し、すべて exit 0 の場合のみ完了とみなします：
 1. `verify:data`（`tsx scripts/verify-data.ts`）：
-   - サンプルデータ整合性・双方向参照整合性（全 12 種・全 4 状態・SHA-256/byteSize）
-   - 禁止コメント検査（`@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` / `eslint-disable`）
+   - サンプルデータ整合性・双方向参照整合性（`validateBackupData` 委譲＋全 12 種・全 4 状態・SHA-256/byteSize）
+   - 禁止コメント検査（`public/` を含む対象全体で `@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` / `eslint-disable` を検出）
    - 許可外 JSON・画像ファイル混入防止（ホワイトリスト方式＋`local-data/` Git 未追跡検査）
-   - 外部 LLM API 直呼び出し・SDK 参照禁止検査
+   - 外部 LLM API 直呼び出し・SDK 参照禁止検査（`public/`・`scripts/` を含む）
    - 秘密情報（実 GAS URL・`VITE_GAS_`）および他アプリ識別子混入防止検査
-   - `gas/Code.gs` の `VALID_CATEGORIES` と `SAKE_CATEGORIES` の 12 種・順序一致検査
+   - `gas/Code.gs` の `VALID_CATEGORIES` / `VALID_STATUSES` と `src/types/sake.ts` の完全一致検査
 2. `verify:types`（`tsc --noEmit`）
 3. `verify:lint`（`eslint . --max-warnings 0`：`no-explicit-any`・`ban-ts-comment` 強制）
 4. `verify:test`（`vitest run`：ロジック・ストレージ・PWA ポリシー・GAS `node:vm` 結合テスト）
 5. `verify:build`（`vite build`：本番ビルド＋SW プリキャッシュ注入）
+6. `verify:dist`（`tsx scripts/verify-data.ts --dist`：ビルド後の `dist/` に対する許可外画像・JSON・LLM API 参照・秘密情報・`VITE_GAS_`・他アプリ識別子の混入検査）

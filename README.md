@@ -38,4 +38,4 @@ https://sake-collection-cs2.pages.dev/ （Cloudflare Pages で公開中。利用
 
 ## 検証
 
-標準検証コマンドは `npm run verify`（データ検証＋型チェック＋lint＋テスト＋ビルド）。内訳の正本は [docs/architecture.md](docs/architecture.md) §6 を参照。
+標準検証コマンドは `npm run verify`（データ検証＋型チェック＋lint＋テスト＋ビルド＋成果物検査）。内訳の正本は [docs/architecture.md](docs/architecture.md) §6 を参照。
