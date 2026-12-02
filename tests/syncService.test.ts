@@ -1434,5 +1434,66 @@ describe('同期クライアントサービス統合テスト (PR #13)', () => {
         vi.useRealTimers();
       }
     });
+
+    it('R-M3: sync_metadata 送信時の photoMetas に dataUrl や hasLocalData 等のローカル補助キーが混入しないこと', async () => {
+      await saveSyncConfig(dummyConfig);
+
+      const b1 = createTestBottle({
+        id: '00000000-0000-4000-8000-000000000201',
+        photoIds: ['11111111-0000-4000-8000-000000000201'],
+      });
+      const p1 = createTestPhotoRecord({
+        id: '11111111-0000-4000-8000-000000000201',
+        bottleId: b1.id,
+        driveFileId: 'drive-existing-201',
+      });
+      await saveBottleWithPhotos(b1, [p1]);
+
+      let capturedPhotoMetas: Array<Record<string, unknown>> = [];
+
+      globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        const body = JSON.parse(init?.body as string) as {
+          action: string;
+          photoMetas?: Array<Record<string, unknown>>;
+        };
+
+        if (body.action === 'sync_metadata') {
+          capturedPhotoMetas = body.photoMetas ?? [];
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              bottles: [b1],
+              photoMetas: capturedPhotoMetas,
+              photosToUpload: [],
+              syncedAt: '2026-12-02T12:00:00.000Z',
+            }),
+          } as Response);
+        }
+
+        return Promise.reject(new Error(`Unexpected action: ${body.action}`));
+      });
+
+      const res = await executeFullSync({ config: dummyConfig });
+      expect(res.success).toBe(true);
+      expect(capturedPhotoMetas).toHaveLength(1);
+      const sentMeta = capturedPhotoMetas[0]!;
+      expect('dataUrl' in sentMeta).toBe(false);
+      expect('hasLocalData' in sentMeta).toBe(false);
+      expect(Object.keys(sentMeta).sort()).toEqual([
+        'bottleId',
+        'byteSize',
+        'contentHash',
+        'createdAt',
+        'deleted',
+        'driveFileId',
+        'height',
+        'id',
+        'mimeType',
+        'updatedAt',
+        'width',
+      ]);
+    });
   });
 });

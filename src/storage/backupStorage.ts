@@ -398,11 +398,15 @@ export async function importBackupData(
       value: !isSample,
       updatedAt: restoredAt,
     });
-    await metaStore.put({
-      key: 'pendingBackupRestoreAt',
-      value: restoredAt,
-      updatedAt: restoredAt,
-    });
+    if (isSample) {
+      await metaStore.delete('pendingBackupRestoreAt');
+    } else {
+      await metaStore.put({
+        key: 'pendingBackupRestoreAt',
+        value: restoredAt,
+        updatedAt: restoredAt,
+      });
+    }
     await metaStore.put({
       key: 'lastImportAt',
       value: restoredAt,

@@ -1,6 +1,6 @@
 import { IDBPObjectStore } from 'idb';
 import { PhotoRecord, PhotoSyncMeta } from '../types/sake';
-import { toPhotoSyncMeta } from '../domain/syncMerge';
+import { LocalPhotoSyncEntry, toPhotoSyncMeta } from '../domain/syncMerge';
 import { getDb, SakeCollectionDBSchema } from './dbConnection';
 import { markSyncDirtyInTx } from './syncStorage';
 
@@ -32,6 +32,35 @@ export async function getAllPhotos(includeDeleted: boolean = false): Promise<Pho
     return all;
   }
   return all.filter((p) => !p.deleted);
+}
+
+/**
+ * 全写真の同期用メタデータとローカル画像有無をカーソル逐次走査で取得する
+ * （全件分の dataUrl を同時にヒープへ保持しない省メモリ取得）
+ */
+export async function getAllPhotoSyncEntries(
+  includeDeleted: boolean = false
+): Promise<LocalPhotoSyncEntry[]> {
+  const db = await getDb();
+  const tx = db.transaction('photos', 'readonly');
+  const store = tx.objectStore('photos');
+  const entries: LocalPhotoSyncEntry[] = [];
+
+  let cursor = await store.openCursor();
+  while (cursor) {
+    const record = cursor.value;
+    if (includeDeleted || !record.deleted) {
+      const hasLocalData = typeof record.dataUrl === 'string' && record.dataUrl.length > 0;
+      entries.push({
+        ...toPhotoSyncMeta(record),
+        hasLocalData,
+      });
+    }
+    cursor = await cursor.continue();
+  }
+
+  await tx.done;
+  return entries;
 }
 
 /**
