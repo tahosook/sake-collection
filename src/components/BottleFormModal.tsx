@@ -3,29 +3,30 @@ import {
   BottleRecord,
   PhotoRecord,
   SakeCategory,
-  SAKE_CATEGORIES,
   BottleStatus,
-  BOTTLE_STATUSES,
-  CategoryAttributes,
-  SakeDescription,
   DescriptionSource,
   ReferencePriceBasis,
-  ReferencePriceInfo,
+  SakeDescription,
 } from '../types/sake';
 import {
   CreateBottleInput,
   findDuplicateBottles,
-  createReuseDraftFromBottle,
   createBottlesFromGeminiBatch,
 } from '../domain/bottleUtils';
 import {
-  CATEGORY_ATTRIBUTE_LABELS,
-  hasVintageYearCategory,
-  isAllowedCategoryAttributeKey,
-  migrateCategoryAttributesOnChange,
-} from '../domain/categories';
-import { isValidCalendarDate } from '../domain/validation';
-import { STATUS_LABELS } from '../domain/status';
+  BottleFormValues,
+  applyExplanationCorrectionToFormValues,
+  applyGeminiPayloadToFormValues,
+  applyReferencePriceToFormValues,
+  applyReuseDraftToFormValues,
+  buildDuplicateCheckTargetFromForm,
+  buildExplanationCorrectionTargetFromForm,
+  buildReferencePriceEstimateTargetFromForm,
+  changeFormCategory,
+  clonePhotosForBottle,
+  createInitialBottleFormValues,
+  validateAndBuildBottleSubmission,
+} from '../domain/bottleForm';
 import {
   processImageFileToPhotoRecord,
   addPhotoToDraft,
@@ -34,7 +35,6 @@ import {
 } from '../domain/photoUtils';
 import { generateUuid } from '../domain/uuid';
 import {
-  mergeGeminiPayloadIntoBottle,
   GeminiImportPayload,
   GeminiBatchValidationResult,
 } from '../domain/geminiPrompt';
@@ -46,16 +46,18 @@ import {
   ReferencePriceEstimateTarget,
   ReferencePriceEstimateProposal,
 } from '../domain/referencePriceEstimate';
-import { CloseIcon, PlusIcon, TrashIcon, ArrowPathIcon, SparklesIcon } from './Icons';
-import { DismissibleBanner } from './DismissibleBanner';
+import { CloseIcon, ArrowPathIcon } from './Icons';
 import { ModalShell } from './ModalShell';
-import { DESCRIPTION_SECTION_DEFS } from '../utils/format';
 import { PhotoManagerSection } from './PhotoManagerSection';
 import { GeminiConsultSection } from './GeminiConsultSection';
 import { ReuseBottlePickerModal } from './ReuseBottlePickerModal';
 import { GeminiBatchImportModal } from './GeminiBatchImportModal';
 import { ExplanationCorrectionModal } from './ExplanationCorrectionModal';
 import { ReferencePriceEstimateModal } from './ReferencePriceEstimateModal';
+import { BasicInfoSection } from './bottle-form/BasicInfoSection';
+import { CategoryAttributesSection } from './bottle-form/CategoryAttributesSection';
+import { DescriptionSourcesSection } from './bottle-form/DescriptionSourcesSection';
+import { PricingAndNoteSection } from './bottle-form/PricingAndNoteSection';
 
 export interface BottleFormModalProps {
   initialBottle?: BottleRecord | null;
@@ -89,7 +91,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
   // 一時的なボトルID（新規登録時の写真の関連付け用）
   const tempBottleId = useMemo(() => initialBottle?.id ?? generateUuid(), [initialBottle?.id]);
 
-  // モーダル管理（流用ピッカー・Gemini一括取り込み・説明修正）
+  // モーダル管理（流用ピッカー・Gemini一括取り込み・説明修正・相場再推定）
   const [isReuseModalOpen, setIsReuseModalOpen] = useState<boolean>(false);
   const [batchImportResult, setBatchImportResult] = useState<GeminiBatchValidationResult | null>(null);
   const [isBatchModalOpen, setIsBatchModalOpen] = useState<boolean>(false);
@@ -97,6 +99,96 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
   const [explanationAppliedNotice, setExplanationAppliedNotice] = useState<string | null>(null);
   const [isReferencePriceEstimateOpen, setIsReferencePriceEstimateOpen] = useState<boolean>(false);
   const [referencePriceAppliedNotice, setReferencePriceAppliedNotice] = useState<string | null>(null);
+
+  // フォーム入力状態（24 フィールドを単一状態へ統合）
+  const [formValues, setFormValues] = useState<BottleFormValues>(() =>
+    createInitialBottleFormValues(initialBottle)
+  );
+  const [formResetSignal, setFormResetSignal] = useState<number>(0);
+
+  // 写真管理
+  const [draftPhotos, setDraftPhotos] = useState<PhotoRecord[]>([]);
+  const [photoIds, setPhotoIds] = useState<string[]>(initialBottle?.photoIds ?? []);
+  const [primaryPhotoId, setPrimaryPhotoId] = useState<string | null>(
+    initialBottle?.primaryPhotoId ?? null
+  );
+  const [isProcessingPhotos, setIsProcessingPhotos] = useState<boolean>(false);
+
+  // ユーザーが手動編集した項目名の集合（Gemini JSON 再取り込み時の上書き保護）
+  const [userEditedFields, setUserEditedFields] = useState<Set<string>>(
+    () => new Set(initialBottle?.userEditedFields ?? [])
+  );
+
+  // エラー・送信状態
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+
+  const markUserEdited = (fieldKey: string) => {
+    setUserEditedFields((prev) => new Set(prev).add(fieldKey));
+  };
+
+  // 開いている間に photos 等の親参照が変わっても編集中フォームがリセットされないよう最新値を ref で保持
+  const latestPhotosRef = useRef<PhotoRecord[]>(photos);
+  latestPhotosRef.current = photos;
+  const latestInitialBottleRef = useRef<BottleRecord | null | undefined>(initialBottle);
+  latestInitialBottleRef.current = initialBottle;
+  const activeInitKey = isOpen ? (initialBottle?.id ?? '__create__') : null;
+
+  // モーダルが開かれた時（または対象ボトルが切り替わった時）のみ初期データをセット
+  useEffect(() => {
+    if (activeInitKey === null) return;
+
+    const targetBottle = latestInitialBottleRef.current;
+    const currentPhotos = latestPhotosRef.current;
+
+    setFormValues(createInitialBottleFormValues(targetBottle));
+    setFormResetSignal((seq) => seq + 1);
+
+    if (targetBottle) {
+      const existingPhotos = targetBottle.photoIds
+        .map((pid) => currentPhotos.find((p) => p.id === pid))
+        .filter((p): p is PhotoRecord => Boolean(p));
+      setDraftPhotos(existingPhotos);
+      setPhotoIds(targetBottle.photoIds);
+      setPrimaryPhotoId(targetBottle.primaryPhotoId ?? targetBottle.photoIds[0] ?? null);
+    } else {
+      setDraftPhotos([]);
+      setPhotoIds([]);
+      setPrimaryPhotoId(null);
+    }
+
+    setUserEditedFields(new Set(targetBottle?.userEditedFields ?? []));
+    setErrorMessage(null);
+    setIsSubmitting(false);
+    setIsExplanationCorrectionOpen(false);
+    setExplanationAppliedNotice(null);
+    setIsReferencePriceEstimateOpen(false);
+    setReferencePriceAppliedNotice(null);
+  }, [activeInitKey]);
+
+  const explanationCorrectionTarget = useMemo<ExplanationCorrectionTarget>(
+    () => buildExplanationCorrectionTargetFromForm(formValues),
+    [formValues]
+  );
+
+  const referencePriceEstimateTarget = useMemo<ReferencePriceEstimateTarget>(
+    () => buildReferencePriceEstimateTargetFromForm(formValues),
+    [formValues]
+  );
+
+  const duplicateInfo = useMemo(() => {
+    if (!formValues.name.trim() || isEditing) {
+      return { hasDuplicate: false, breakdown: { inventory: 0, finished: 0, disposed: 0 }, matches: [] };
+    }
+    const target = buildDuplicateCheckTargetFromForm(formValues);
+    const res = findDuplicateBottles(allBottles, target);
+    const matches = res.exactMatches.length > 0 ? res.exactMatches : res.nameMatches;
+    return {
+      hasDuplicate: res.hasDuplicate,
+      breakdown: res.breakdown,
+      matches,
+    };
+  }, [formValues, allBottles, isEditing]);
 
   const handleImportBatch = (batchResult: GeminiBatchValidationResult) => {
     setBatchImportResult(batchResult);
@@ -142,299 +234,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     onClose();
   };
 
-  // フォーム状態の初期化
-  const [name, setName] = useState<string>(initialBottle?.name ?? '');
-  const [category, setCategory] = useState<SakeCategory>(initialBottle?.category ?? '日本酒');
-  const [status, setStatus] = useState<BottleStatus>(initialBottle?.status ?? 'unopened');
-  const [volumeMl, setVolumeMl] = useState<string>(
-    initialBottle?.volumeMl !== null && initialBottle?.volumeMl !== undefined
-      ? String(initialBottle.volumeMl)
-      : ''
-  );
-  const [abv, setAbv] = useState<string>(
-    initialBottle?.abv !== null && initialBottle?.abv !== undefined
-      ? String(initialBottle.abv)
-      : ''
-  );
-
-  // 日付フィールド
-  const [openedDate, setOpenedDate] = useState<string>(initialBottle?.openedDate ?? '');
-  const [finishedDate, setFinishedDate] = useState<string>(initialBottle?.finishedDate ?? '');
-  const [disposedDate, setDisposedDate] = useState<string>(initialBottle?.disposedDate ?? '');
-
-  // 種類別属性
-  const [attributes, setAttributes] = useState<Record<string, string | number>>(
-    (initialBottle?.categoryAttributes as Record<string, string | number>) ?? {}
-  );
-
-  // 写真管理
-  const [draftPhotos, setDraftPhotos] = useState<PhotoRecord[]>([]);
-  const [photoIds, setPhotoIds] = useState<string[]>(initialBottle?.photoIds ?? []);
-  const [primaryPhotoId, setPrimaryPhotoId] = useState<string | null>(initialBottle?.primaryPhotoId ?? null);
-  const [isProcessingPhotos, setIsProcessingPhotos] = useState<boolean>(false);
-
-  // 解説（4部構成）
-  const [summary, setSummary] = useState<string>(initialBottle?.description?.summary ?? '');
-  const [tasteProfile, setTasteProfile] = useState<string>(initialBottle?.description?.tasteProfile ?? '');
-  const [background, setBackground] = useState<string>(initialBottle?.description?.background ?? '');
-  const [servingSuggestion, setServingSuggestion] = useState<string>(initialBottle?.description?.servingSuggestion ?? '');
-
-  // 出典
-  const [sources, setSources] = useState<DescriptionSource[]>(initialBottle?.sources ?? []);
-  const [newSourceUrl, setNewSourceUrl] = useState<string>('');
-  const [newSourceTitle, setNewSourceTitle] = useState<string>('');
-
-  // 相場目安（購入価格とは分離）
-  const [estimatedPriceYen, setEstimatedPriceYen] = useState<string>(
-    initialBottle?.referencePrice?.estimatedPriceYen !== null &&
-    initialBottle?.referencePrice?.estimatedPriceYen !== undefined
-      ? String(initialBottle.referencePrice.estimatedPriceYen)
-      : ''
-  );
-  const [fetchedDate, setFetchedDate] = useState<string>(
-    initialBottle?.referencePrice?.fetchedDate ?? ''
-  );
-  const [estimationBasis, setEstimationBasis] = useState<ReferencePriceBasis | ''>(
-    initialBottle?.referencePrice?.estimationBasis ?? ''
-  );
-  const [referencePriceNote, setReferencePriceNote] = useState<string>(
-    initialBottle?.referencePrice?.note ?? ''
-  );
-
-  // 購入情報
-  const [purchaseDate, setPurchaseDate] = useState<string>(
-    initialBottle?.purchaseInfo.purchaseDate ?? ''
-  );
-  const [purchasePlace, setPurchasePlace] = useState<string>(
-    initialBottle?.purchaseInfo.purchasePlace ?? ''
-  );
-  const [purchasePriceYen, setPurchasePriceYen] = useState<string>(
-    initialBottle?.purchaseInfo.purchasePriceYen !== null &&
-      initialBottle?.purchaseInfo.purchasePriceYen !== undefined
-      ? String(initialBottle.purchaseInfo.purchasePriceYen)
-      : ''
-  );
-
-  // メモとまた買いたい
-  const [tastingNote, setTastingNote] = useState<string>(initialBottle?.tastingNote ?? '');
-  const [wantToBuyAgain, setWantToBuyAgain] = useState<boolean>(
-    initialBottle?.wantToBuyAgain ?? false
-  );
-
-  // 複数本一括登録（新規のみ、1〜10本）
-  const [quantity, setQuantity] = useState<number>(1);
-
-  // ユーザーが手動編集した項目名の集合（Gemini JSON 再取り込み時の上書き保護）
-  const [userEditedFields, setUserEditedFields] = useState<Set<string>>(
-    new Set(initialBottle?.userEditedFields ?? [])
-  );
-
-  // エラー・送信状態
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-
-  // 手動編集を記録するヘルパー
-  const markUserEdited = (fieldKey: string) => {
-    setUserEditedFields((prev) => new Set(prev).add(fieldKey));
-  };
-
-  // 開いている間に photos 等の親参照が変わっても編集中フォームがリセットされないよう最新値を ref で保持
-  const latestPhotosRef = useRef<PhotoRecord[]>(photos);
-  latestPhotosRef.current = photos;
-  const latestInitialBottleRef = useRef<BottleRecord | null | undefined>(initialBottle);
-  latestInitialBottleRef.current = initialBottle;
-  const activeInitKey = isOpen ? (initialBottle?.id ?? '__create__') : null;
-
-  // モーダルが開かれた時（または対象ボトルが切り替わった時）のみ初期データをセット
-  useEffect(() => {
-    if (activeInitKey === null) return;
-
-    const targetBottle = latestInitialBottleRef.current;
-    const currentPhotos = latestPhotosRef.current;
-
-    setName(targetBottle?.name ?? '');
-    setCategory(targetBottle?.category ?? '日本酒');
-    setStatus(targetBottle?.status ?? 'unopened');
-    setVolumeMl(
-      targetBottle?.volumeMl !== null && targetBottle?.volumeMl !== undefined
-        ? String(targetBottle.volumeMl)
-        : ''
-    );
-    setAbv(
-      targetBottle?.abv !== null && targetBottle?.abv !== undefined
-        ? String(targetBottle.abv)
-        : ''
-    );
-    setOpenedDate(targetBottle?.openedDate ?? '');
-    setFinishedDate(targetBottle?.finishedDate ?? '');
-    setDisposedDate(targetBottle?.disposedDate ?? '');
-    setAttributes(
-      (targetBottle?.categoryAttributes as Record<string, string | number>) ?? {}
-    );
-
-    // 写真の初期化
-    if (targetBottle) {
-      const existingPhotos = targetBottle.photoIds
-        .map((pid) => currentPhotos.find((p) => p.id === pid))
-        .filter((p): p is PhotoRecord => Boolean(p));
-      setDraftPhotos(existingPhotos);
-      setPhotoIds(targetBottle.photoIds);
-      setPrimaryPhotoId(targetBottle.primaryPhotoId ?? targetBottle.photoIds[0] ?? null);
-    } else {
-      setDraftPhotos([]);
-      setPhotoIds([]);
-      setPrimaryPhotoId(null);
-    }
-
-    // 解説・出典
-    setSummary(targetBottle?.description?.summary ?? '');
-    setTasteProfile(targetBottle?.description?.tasteProfile ?? '');
-    setBackground(targetBottle?.description?.background ?? '');
-    setServingSuggestion(targetBottle?.description?.servingSuggestion ?? '');
-    setSources(targetBottle?.sources ? [...targetBottle.sources] : []);
-    setNewSourceUrl('');
-    setNewSourceTitle('');
-
-    // 相場目安
-    setEstimatedPriceYen(
-      targetBottle?.referencePrice?.estimatedPriceYen !== null &&
-      targetBottle?.referencePrice?.estimatedPriceYen !== undefined
-        ? String(targetBottle.referencePrice.estimatedPriceYen)
-        : ''
-    );
-    setFetchedDate(targetBottle?.referencePrice?.fetchedDate ?? '');
-    setEstimationBasis(targetBottle?.referencePrice?.estimationBasis ?? '');
-    setReferencePriceNote(targetBottle?.referencePrice?.note ?? '');
-
-    // 購入情報
-    setPurchaseDate(targetBottle?.purchaseInfo.purchaseDate ?? '');
-    setPurchasePlace(targetBottle?.purchaseInfo.purchasePlace ?? '');
-    setPurchasePriceYen(
-      targetBottle?.purchaseInfo.purchasePriceYen !== null &&
-        targetBottle?.purchaseInfo.purchasePriceYen !== undefined
-        ? String(targetBottle.purchaseInfo.purchasePriceYen)
-        : ''
-    );
-
-    setTastingNote(targetBottle?.tastingNote ?? '');
-    setWantToBuyAgain(targetBottle?.wantToBuyAgain ?? false);
-    setQuantity(1);
-    setUserEditedFields(new Set(targetBottle?.userEditedFields ?? []));
-    setErrorMessage(null);
-    setIsSubmitting(false);
-    setIsExplanationCorrectionOpen(false);
-    setExplanationAppliedNotice(null);
-    setIsReferencePriceEstimateOpen(false);
-    setReferencePriceAppliedNotice(null);
-  }, [activeInitKey]);
-
-  const explanationCorrectionTarget = useMemo<ExplanationCorrectionTarget>(() => {
-    const numVol = volumeMl.trim() ? Number(volumeMl) : null;
-    const numAbv = abv.trim() ? Number(abv) : null;
-    const cleanAttributes: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(attributes)) {
-      if (val !== undefined && val !== null && val !== '') {
-        cleanAttributes[key] = key === 'vintageYear' && typeof val !== 'number' ? Number(val) : val;
-      }
-    }
-    const hasDesc =
-      summary.trim() || tasteProfile.trim() || background.trim() || servingSuggestion.trim();
-    return {
-      name: name.trim(),
-      category,
-      abv: numAbv !== null && !isNaN(numAbv) ? numAbv : null,
-      volumeMl: numVol !== null && !isNaN(numVol) ? numVol : null,
-      categoryAttributes: cleanAttributes as CategoryAttributes,
-      description: hasDesc
-        ? {
-            summary: summary.trim(),
-            tasteProfile: tasteProfile.trim(),
-            background: background.trim(),
-            servingSuggestion: servingSuggestion.trim(),
-          }
-        : null,
-      sources,
-    };
-  }, [
-    name,
-    category,
-    abv,
-    volumeMl,
-    attributes,
-    summary,
-    tasteProfile,
-    background,
-    servingSuggestion,
-    sources,
-  ]);
-
-  const referencePriceEstimateTarget = useMemo<ReferencePriceEstimateTarget>(() => {
-    const numVol = volumeMl.trim() ? Number(volumeMl) : null;
-    const numAbv = abv.trim() ? Number(abv) : null;
-    const numRef = estimatedPriceYen.trim() ? Number(estimatedPriceYen) : null;
-    const validRef = numRef !== null && !isNaN(numRef) ? numRef : null;
-    const cleanAttributes: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(attributes)) {
-      if (val !== undefined && val !== null && val !== '') {
-        cleanAttributes[key] = key === 'vintageYear' && typeof val !== 'number' ? Number(val) : val;
-      }
-    }
-    const hasCurrentRef =
-      validRef !== null || fetchedDate.trim() || referencePriceNote.trim();
-    return {
-      name: name.trim(),
-      category,
-      abv: numAbv !== null && !isNaN(numAbv) ? numAbv : null,
-      volumeMl: numVol !== null && !isNaN(numVol) ? numVol : null,
-      categoryAttributes: cleanAttributes as CategoryAttributes,
-      currentReferencePrice: hasCurrentRef
-        ? {
-            estimatedPriceYen: validRef,
-            fetchedDate: fetchedDate.trim() || null,
-            ...(validRef !== null && estimationBasis !== '' ? { estimationBasis } : {}),
-            ...(referencePriceNote.trim() ? { note: referencePriceNote.trim() } : {}),
-          }
-        : null,
-    };
-  }, [
-    name,
-    category,
-    abv,
-    volumeMl,
-    attributes,
-    estimatedPriceYen,
-    fetchedDate,
-    estimationBasis,
-    referencePriceNote,
-  ]);
-
-  // 重複チェック
-  const duplicateInfo = useMemo(() => {
-    const trimmed = name.trim();
-    if (!trimmed || isEditing) {
-      return { hasDuplicate: false, breakdown: { inventory: 0, finished: 0, disposed: 0 }, matches: [] };
-    }
-    const numVol = volumeMl.trim() ? Number(volumeMl) : null;
-    const rawVintage = hasVintageYearCategory(category) ? attributes['vintageYear'] : undefined;
-    const numVintage =
-      rawVintage !== undefined && rawVintage !== null && String(rawVintage).trim() !== ''
-        ? Number(rawVintage)
-        : null;
-    const res = findDuplicateBottles(allBottles, {
-      name: trimmed,
-      category,
-      volumeMl: numVol && !isNaN(numVol) ? numVol : null,
-      vintageYear: numVintage && !isNaN(numVintage) ? numVintage : null,
-    });
-    const matches = res.exactMatches.length > 0 ? res.exactMatches : res.nameMatches;
-    return {
-      hasDuplicate: res.hasDuplicate,
-      breakdown: res.breakdown,
-      matches,
-    };
-  }, [name, category, volumeMl, attributes, allBottles, isEditing]);
-
-  // 写真追加ハンドラー
+  // 写真操作ハンドラー
   const handleAddPhotos = async (files: File[]) => {
     setIsProcessingPhotos(true);
     setErrorMessage(null);
@@ -461,7 +261,6 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     }
   };
 
-  // 写真削除ハンドラー
   const handleRemovePhoto = (photoId: string) => {
     const res = removePhotoFromDraft(photoIds, photoId, primaryPhotoId);
     setPhotoIds(res.photoIds);
@@ -469,12 +268,6 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     setDraftPhotos((prev) => prev.filter((p) => p.id !== photoId));
   };
 
-  // 代表写真の変更
-  const handleSetPrimaryPhoto = (photoId: string) => {
-    setPrimaryPhotoId(photoId);
-  };
-
-  // 写真の差し替え
   const handleReplacePhoto = async (photoId: string, file: File) => {
     setIsProcessingPhotos(true);
     setErrorMessage(null);
@@ -493,139 +286,27 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     }
   };
 
-  // Gemini JSON 取り込みハンドラー（手編集項目の上書き保護つき）
+  // Gemini JSON 取り込み（手編集項目の上書き保護つき）
   const handleImportGeminiPayload = (payload: GeminiImportPayload) => {
-    const numVol = volumeMl.trim() ? Number(volumeMl) : null;
-    const numAb = abv.trim() ? Number(abv) : null;
-    const numRef = estimatedPriceYen.trim() ? Number(estimatedPriceYen) : null;
-
-    const currentDraft = {
-      name,
-      category,
-      volumeMl: numVol && !isNaN(numVol) ? numVol : null,
-      abv: numAb && !isNaN(numAb) ? numAb : null,
-      categoryAttributes: attributes as CategoryAttributes,
-      description:
-        summary || tasteProfile || background || servingSuggestion
-          ? ({
-              summary,
-              tasteProfile,
-              background,
-              servingSuggestion,
-            } as SakeDescription)
-          : null,
-      sources,
-      referencePrice:
-        numRef !== null || fetchedDate || referencePriceNote
-          ? ({
-              estimatedPriceYen: numRef,
-              fetchedDate: fetchedDate || null,
-              ...(numRef !== null && estimationBasis !== '' ? { estimationBasis } : {}),
-              note: referencePriceNote || undefined,
-            } as ReferencePriceInfo)
-          : null,
-    };
-
-    const { merged, skippedFields } = mergeGeminiPayloadIntoBottle(
-      currentDraft,
-      payload,
-      Array.from(userEditedFields)
+    const { values: nextValues, skippedFields } = applyGeminiPayloadToFormValues(
+      formValues,
+      userEditedFields,
+      payload
     );
-
-    // フォームへ反映（取り込み・マージ結果が null の項目は入力欄を空にする）
-    setName(merged.name);
-    setCategory(merged.category);
-    setVolumeMl(merged.volumeMl !== null ? String(merged.volumeMl) : '');
-    setAbv(merged.abv !== null ? String(merged.abv) : '');
-    setAttributes((merged.categoryAttributes as Record<string, string | number>) ?? {});
-
-    setSummary(merged.description?.summary ?? '');
-    setTasteProfile(merged.description?.tasteProfile ?? '');
-    setBackground(merged.description?.background ?? '');
-    setServingSuggestion(merged.description?.servingSuggestion ?? '');
-
-    setSources(merged.sources ? [...merged.sources] : []);
-
-    setEstimatedPriceYen(
-      merged.referencePrice?.estimatedPriceYen !== null &&
-      merged.referencePrice?.estimatedPriceYen !== undefined
-        ? String(merged.referencePrice.estimatedPriceYen)
-        : ''
-    );
-    setFetchedDate(merged.referencePrice?.fetchedDate ?? '');
-    setEstimationBasis(
-      merged.referencePrice?.estimatedPriceYen !== null &&
-      merged.referencePrice?.estimatedPriceYen !== undefined
-        ? (merged.referencePrice.estimationBasis ?? '')
-        : ''
-    );
-    setReferencePriceNote(merged.referencePrice?.note ?? '');
-
+    setFormValues(nextValues);
     return { skippedFields };
   };
 
-  // 既存銘柄からの流用ハンドラー
+  // 既存銘柄からの流用
   const handleSelectReuse = (sourceBottle: BottleRecord, copyPhotos: boolean) => {
-    const { draft, photosToClone } = createReuseDraftFromBottle(sourceBottle, {
-      copyPhotos,
-    });
-
-    setName(draft.name);
-    setCategory(draft.category);
-    setVolumeMl(draft.volumeMl !== null && draft.volumeMl !== undefined ? String(draft.volumeMl) : '');
-    setAbv(draft.abv !== null && draft.abv !== undefined ? String(draft.abv) : '');
-    setStatus('unopened');
-    setOpenedDate('');
-    setFinishedDate('');
-    setDisposedDate('');
-    setAttributes((draft.categoryAttributes as Record<string, string | number>) ?? {});
-
-    // 購入情報はリセット
-    setPurchaseDate('');
-    setPurchasePlace('');
-    setPurchasePriceYen('');
-    setTastingNote('');
-    setWantToBuyAgain(false);
-
-    // 解説・出典・相場目安
-    setSummary(draft.description?.summary ?? '');
-    setTasteProfile(draft.description?.tasteProfile ?? '');
-    setBackground(draft.description?.background ?? '');
-    setServingSuggestion(draft.description?.servingSuggestion ?? '');
-    setSources(draft.sources ? [...draft.sources] : []);
-    setEstimatedPriceYen(
-      draft.referencePrice?.estimatedPriceYen !== null &&
-      draft.referencePrice?.estimatedPriceYen !== undefined
-        ? String(draft.referencePrice.estimatedPriceYen)
-        : ''
+    const { values: reusedValues, draft, photosToClone } = applyReuseDraftToFormValues(
+      sourceBottle,
+      { copyPhotos }
     );
-    setFetchedDate(draft.referencePrice?.fetchedDate ?? '');
-    setEstimationBasis(
-      draft.referencePrice?.estimatedPriceYen !== null &&
-      draft.referencePrice?.estimatedPriceYen !== undefined
-        ? (draft.referencePrice.estimationBasis ?? '')
-        : ''
-    );
-    setReferencePriceNote(draft.referencePrice?.note ?? '');
+    setFormValues(reusedValues);
 
-    // 写真の引き継ぎ
     if (copyPhotos && photosToClone.length > 0) {
-      const clonedRecords: PhotoRecord[] = [];
-      for (const ptc of photosToClone) {
-        const srcPhoto = photos.find((p) => p.id === ptc.sourcePhotoId);
-        if (srcPhoto) {
-          clonedRecords.push({
-            ...srcPhoto,
-            id: ptc.newPhotoId,
-            bottleId: tempBottleId,
-            driveFileId: null,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            deleted: false,
-          });
-        }
-      }
-      setDraftPhotos(clonedRecords);
+      setDraftPhotos(clonePhotosForBottle(photos, photosToClone, tempBottleId));
       setPhotoIds(draft.photoIds ?? []);
       setPrimaryPhotoId(draft.primaryPhotoId ?? null);
     } else {
@@ -634,235 +315,32 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
       setPrimaryPhotoId(null);
     }
 
-    // 手動編集フラグはリセット
     setUserEditedFields(new Set());
     setIsReuseModalOpen(false);
   };
 
-  // 出典追加
-  const handleAddSource = () => {
-    const trimmedUrl = newSourceUrl.trim();
-    if (!trimmedUrl) return;
-
-    if (!trimmedUrl.startsWith('http://') && !trimmedUrl.startsWith('https://')) {
-      setErrorMessage('出典URLは http:// または https:// から始まる必要があります');
-      return;
-    }
-
-    setSources((prev) => [
-      ...prev,
-      {
-        url: trimmedUrl,
-        ...(newSourceTitle.trim() ? { title: newSourceTitle.trim() } : {}),
-      },
-    ]);
-    setNewSourceUrl('');
-    setNewSourceTitle('');
-    markUserEdited('sources');
-    setErrorMessage(null);
-  };
-
-  // 出典削除
-  const handleRemoveSource = (index: number) => {
-    setSources((prev) => prev.filter((_, i) => i !== index));
-    markUserEdited('sources');
-  };
-
-  const currentAttributeLabels = CATEGORY_ATTRIBUTE_LABELS[category] ?? {};
-
-  // フォーム送信
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
 
-    // 1. 名前チェック
-    const trimmedName = name.trim();
-    if (!trimmedName) {
-      setErrorMessage('お酒の名前（銘柄名）を入力してください');
+    const validation = validateAndBuildBottleSubmission(formValues, {
+      initialBottle,
+      photoIds,
+      primaryPhotoId,
+      userEditedFields,
+    });
+
+    if (!validation.ok) {
+      setErrorMessage(validation.error);
       return;
     }
-
-    // 2. 日付チェック
-    const validateDate = (d: string, label: string): string | null => {
-      const trimmed = d.trim();
-      if (!trimmed) return null;
-      if (!isValidCalendarDate(trimmed)) {
-        return `${label}に実在する有効な日付（YYYY-MM-DD）を入力してください`;
-      }
-      return null;
-    };
-
-    if (purchaseDate) {
-      const err = validateDate(purchaseDate, '購入日');
-      if (err) {
-        setErrorMessage(err);
-        return;
-      }
-    }
-    if (fetchedDate) {
-      const err = validateDate(fetchedDate, '相場目安の取得日');
-      if (err) {
-        setErrorMessage(err);
-        return;
-      }
-    }
-    if (status !== 'unopened') {
-      if (openedDate) {
-        const err = validateDate(openedDate, '開封日');
-        if (err) {
-          setErrorMessage(err);
-          return;
-        }
-      }
-      if (status === 'finished' && finishedDate) {
-        const err = validateDate(finishedDate, '飲み切り日');
-        if (err) {
-          setErrorMessage(err);
-          return;
-        }
-      }
-      if (status === 'disposed' && disposedDate) {
-        const err = validateDate(disposedDate, '手放した日');
-        if (err) {
-          setErrorMessage(err);
-          return;
-        }
-      }
-    }
-
-    // 3. 数値チェック
-    const numVolume = volumeMl.trim() ? Number(volumeMl) : null;
-    if (numVolume !== null && (isNaN(numVolume) || numVolume <= 0)) {
-      setErrorMessage('容量は正の数値を入力してください');
-      return;
-    }
-
-    const numAbv = abv.trim() ? Number(abv) : null;
-    if (numAbv !== null && (isNaN(numAbv) || numAbv < 0 || numAbv > 100)) {
-      setErrorMessage('度数は0から100の間の数値を入力してください');
-      return;
-    }
-
-    const numPrice = purchasePriceYen.trim() ? Number(purchasePriceYen) : null;
-    if (numPrice !== null && (isNaN(numPrice) || numPrice < 0)) {
-      setErrorMessage('購入価格は0以上の数値を入力してください');
-      return;
-    }
-
-    const numRefPrice = estimatedPriceYen.trim() ? Number(estimatedPriceYen) : null;
-    if (numRefPrice !== null && (isNaN(numRefPrice) || numRefPrice < 0)) {
-      setErrorMessage('相場目安の推定価格は0以上の数値を入力してください');
-      return;
-    }
-
-    // 4. 日付正規化
-    let finalOpenedDate: string | null = null;
-    let finalFinishedDate: string | null = null;
-    let finalDisposedDate: string | null = null;
-
-    if (status === 'opened') {
-      finalOpenedDate = openedDate.trim() || null;
-    } else if (status === 'finished') {
-      finalOpenedDate = openedDate.trim() || null;
-      finalFinishedDate = finishedDate.trim() || null;
-    } else if (status === 'disposed') {
-      finalOpenedDate = openedDate.trim() || null;
-      finalDisposedDate = disposedDate.trim() || null;
-    }
-
-    // 5. 属性整理（現在の種類で許可された属性キーのみ保持）
-    const cleanAttributes: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(attributes)) {
-      if (!isAllowedCategoryAttributeKey(category, key)) continue;
-      if (val !== undefined && val !== null && val !== '') {
-        if (key === 'vintageYear') {
-          cleanAttributes[key] = typeof val === 'number' ? val : Number(val);
-        } else {
-          cleanAttributes[key] = val;
-        }
-      }
-    }
-
-    // 6. 解説
-    const hasDesc = summary.trim() || tasteProfile.trim() || background.trim() || servingSuggestion.trim();
-    const finalDescription: SakeDescription | null = hasDesc
-      ? {
-          summary: summary.trim(),
-          tasteProfile: tasteProfile.trim(),
-          background: background.trim(),
-          servingSuggestion: servingSuggestion.trim(),
-        }
-      : null;
-
-    // 7. 相場目安
-    const hasRef = numRefPrice !== null || fetchedDate.trim() || referencePriceNote.trim();
-    const finalReferencePrice: ReferencePriceInfo | null = hasRef
-      ? {
-          estimatedPriceYen: numRefPrice,
-          fetchedDate: fetchedDate.trim() || null,
-          ...(numRefPrice !== null && estimationBasis !== '' ? { estimationBasis } : {}),
-          ...(referencePriceNote.trim() ? { note: referencePriceNote.trim() } : {}),
-        }
-      : null;
 
     setIsSubmitting(true);
     try {
       if (isEditing && initialBottle) {
-        // 既存編集
-        const updatedBottle: BottleRecord = {
-          ...initialBottle,
-          name: trimmedName,
-          category,
-          status,
-          volumeMl: numVolume,
-          abv: numAbv,
-          openedDate: finalOpenedDate,
-          finishedDate: finalFinishedDate,
-          disposedDate: finalDisposedDate,
-          categoryAttributes: cleanAttributes as CategoryAttributes,
-          purchaseInfo: {
-            purchaseDate: purchaseDate.trim() || null,
-            purchasePlace: purchasePlace.trim(),
-            purchasePriceYen: numPrice,
-          },
-          tastingNote: tastingNote.trim(),
-          wantToBuyAgain,
-          description: finalDescription,
-          sources: sources.filter((s) => s.url.trim().length > 0),
-          referencePrice: finalReferencePrice,
-          photoIds,
-          primaryPhotoId,
-          userEditedFields: Array.from(userEditedFields),
-          updatedAt: new Date().toISOString(),
-        } as BottleRecord;
-        await onSubmit(updatedBottle, { draftPhotos });
+        await onSubmit(validation.payload, { draftPhotos });
       } else {
-        // 新規登録
-        const createInput = {
-          name: trimmedName,
-          category,
-          status,
-          volumeMl: numVolume,
-          abv: numAbv,
-          openedDate: finalOpenedDate,
-          finishedDate: finalFinishedDate,
-          disposedDate: finalDisposedDate,
-          categoryAttributes: cleanAttributes as CategoryAttributes,
-          purchaseInfo: {
-            purchaseDate: purchaseDate.trim() || null,
-            purchasePlace: purchasePlace.trim(),
-            purchasePriceYen: numPrice,
-          },
-          tastingNote: tastingNote.trim(),
-          wantToBuyAgain,
-          description: finalDescription,
-          sources: sources.filter((s) => s.url.trim().length > 0),
-          referencePrice: finalReferencePrice,
-          photoIds,
-          primaryPhotoId,
-          userEditedFields: Array.from(userEditedFields),
-        } as CreateBottleInput;
-        await onSubmit(createInput, { quantity, draftPhotos });
+        await onSubmit(validation.payload, { quantity: formValues.quantity, draftPhotos });
       }
       onClose();
     } catch (err) {
@@ -882,722 +360,261 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
         closeDisabled={isSubmitting}
         panelClassName="bg-white w-full max-w-lg md:max-w-2xl lg:max-w-3xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[92vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden"
       >
-          {/* ヘッダー */}
-          <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-200 px-4 py-3 flex items-center justify-between shrink-0">
-            <div className="flex items-center gap-2">
-              <h2 className="text-base sm:text-lg font-bold text-stone-900">
-                {isEditing ? 'お酒を編集' : 'お酒を登録'}
-              </h2>
-              {!isEditing && (
-                <button
-                  type="button"
-                  onClick={() => setIsReuseModalOpen(true)}
-                  className="min-h-touch px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold flex items-center gap-1 transition shadow-sm"
-                >
-                  <ArrowPathIcon className="w-3.5 h-3.5" />
-                  <span>既存銘柄から流用</span>
-                </button>
-              )}
+        {/* ヘッダー */}
+        <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-200 px-4 py-3 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2">
+            <h2 className="text-base sm:text-lg font-bold text-stone-900">
+              {isEditing ? 'お酒を編集' : 'お酒を登録'}
+            </h2>
+            {!isEditing && (
+              <button
+                type="button"
+                onClick={() => setIsReuseModalOpen(true)}
+                className="min-h-touch px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold flex items-center gap-1 transition shadow-sm"
+              >
+                <ArrowPathIcon className="w-3.5 h-3.5" />
+                <span>既存銘柄から流用</span>
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="閉じる"
+            className="min-h-touch min-w-touch p-2 -mr-2 text-stone-400 hover:text-stone-700 hover:bg-stone-100 rounded-full transition flex items-center justify-center"
+          >
+            <CloseIcon className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* フォーム入力部 */}
+        <form onSubmit={handleSubmit} className="p-4 sm:p-6 pb-8 sm:pb-6 space-y-5 overflow-y-auto flex-1">
+          {errorMessage && (
+            <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl font-medium">
+              {errorMessage}
             </div>
+          )}
+
+          {duplicateInfo.hasDuplicate && (
+            <div className="p-3.5 bg-amber-50 border border-amber-200 text-amber-950 rounded-2xl space-y-2 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="space-y-1">
+                  <span className="font-bold block">
+                    同じ銘柄『{duplicateInfo.matches[0]?.name}』が既に登録されています
+                  </span>
+                  <p className="text-[11px] text-amber-800">
+                    家にある酒: <strong>{duplicateInfo.breakdown.inventory}本</strong> /
+                    飲んだ記録: <strong>{duplicateInfo.breakdown.finished}本</strong> /
+                    手放した酒: <strong>{duplicateInfo.breakdown.disposed}本</strong>
+                  </p>
+                </div>
+                {duplicateInfo.matches[0] && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectReuse(duplicateInfo.matches[0]!, true)}
+                    className="min-h-touch px-3 py-1.5 bg-amber-900 hover:bg-amber-800 text-white font-bold text-xs rounded-xl whitespace-nowrap transition shadow-sm flex-shrink-0"
+                  >
+                    この銘柄から流用する
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ① 写真を選ぶセクション */}
+          <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200 space-y-3">
+            <PhotoManagerSection
+              photos={draftPhotos}
+              primaryPhotoId={primaryPhotoId}
+              isProcessing={isProcessingPhotos}
+              onAddFiles={handleAddPhotos}
+              onRemovePhoto={handleRemovePhoto}
+              onSetPrimaryPhoto={setPrimaryPhotoId}
+              onReplaceFile={handleReplacePhoto}
+              disabled={isSubmitting}
+            />
+          </div>
+
+          {/* ②・③ Gemini 相談・取り込みセクション */}
+          <GeminiConsultSection
+            onImportPayload={handleImportGeminiPayload}
+            onImportBatch={handleImportBatch}
+            currentCategory={formValues.category}
+            isEditing={isEditing}
+            disabled={isSubmitting}
+          />
+
+          {/* ④ 基本情報・状態別日付 */}
+          <BasicInfoSection
+            name={formValues.name}
+            category={formValues.category}
+            status={formValues.status}
+            volumeMl={formValues.volumeMl}
+            abv={formValues.abv}
+            openedDate={formValues.openedDate}
+            finishedDate={formValues.finishedDate}
+            disposedDate={formValues.disposedDate}
+            onNameChange={(name) => {
+              setFormValues((prev) => ({ ...prev, name }));
+              markUserEdited('name');
+            }}
+            onCategoryChange={(nextCategory: SakeCategory) => {
+              const migrated = changeFormCategory(formValues, userEditedFields, nextCategory);
+              setFormValues(migrated.values);
+              setUserEditedFields(migrated.userEditedFields);
+            }}
+            onStatusChange={(status: BottleStatus) =>
+              setFormValues((prev) => ({ ...prev, status }))
+            }
+            onVolumeMlChange={(volumeMl) => {
+              setFormValues((prev) => ({ ...prev, volumeMl }));
+              markUserEdited('volumeMl');
+            }}
+            onAbvChange={(abv) => {
+              setFormValues((prev) => ({ ...prev, abv }));
+              markUserEdited('abv');
+            }}
+            onOpenedDateChange={(openedDate) =>
+              setFormValues((prev) => ({ ...prev, openedDate }))
+            }
+            onFinishedDateChange={(finishedDate) =>
+              setFormValues((prev) => ({ ...prev, finishedDate }))
+            }
+            onDisposedDateChange={(disposedDate) =>
+              setFormValues((prev) => ({ ...prev, disposedDate }))
+            }
+          />
+
+          {/* ⑤ 種類別属性 */}
+          <CategoryAttributesSection
+            category={formValues.category}
+            attributes={formValues.attributes}
+            onAttributeChange={(attrKey, value) => {
+              setFormValues((prev) => ({
+                ...prev,
+                attributes: { ...prev.attributes, [attrKey]: value },
+              }));
+              markUserEdited(`categoryAttributes.${attrKey}`);
+            }}
+          />
+
+          {/* ⑥ お酒の解説・出典 */}
+          <DescriptionSourcesSection
+            summary={formValues.summary}
+            tasteProfile={formValues.tasteProfile}
+            background={formValues.background}
+            servingSuggestion={formValues.servingSuggestion}
+            sources={formValues.sources}
+            isEditing={isEditing}
+            disabled={isSubmitting}
+            appliedNotice={explanationAppliedNotice}
+            resetSignal={formResetSignal}
+            onDismissAppliedNotice={() => setExplanationAppliedNotice(null)}
+            onOpenExplanationCorrection={() => setIsExplanationCorrectionOpen(true)}
+            onDescriptionChange={(field: keyof SakeDescription, value: string) => {
+              setFormValues((prev) => ({ ...prev, [field]: value }));
+              markUserEdited(`description.${field}`);
+            }}
+            onAddSource={(source: DescriptionSource) => {
+              setFormValues((prev) => ({ ...prev, sources: [...prev.sources, source] }));
+              markUserEdited('sources');
+            }}
+            onRemoveSource={(index: number) => {
+              setFormValues((prev) => ({
+                ...prev,
+                sources: prev.sources.filter((_, i) => i !== index),
+              }));
+              markUserEdited('sources');
+            }}
+            onValidationError={setErrorMessage}
+          />
+
+          {/* ⑦ 相場目安・購入情報・メモ・また買いたい・登録本数 */}
+          <PricingAndNoteSection
+            estimatedPriceYen={formValues.estimatedPriceYen}
+            fetchedDate={formValues.fetchedDate}
+            estimationBasis={formValues.estimationBasis}
+            referencePriceNote={formValues.referencePriceNote}
+            purchaseDate={formValues.purchaseDate}
+            purchasePlace={formValues.purchasePlace}
+            purchasePriceYen={formValues.purchasePriceYen}
+            tastingNote={formValues.tastingNote}
+            wantToBuyAgain={formValues.wantToBuyAgain}
+            quantity={formValues.quantity}
+            isEditing={isEditing}
+            appliedNotice={referencePriceAppliedNotice}
+            onDismissAppliedNotice={() => setReferencePriceAppliedNotice(null)}
+            onOpenReferencePriceEstimate={() => {
+              setReferencePriceAppliedNotice(null);
+              setIsReferencePriceEstimateOpen(true);
+            }}
+            onEstimatedPriceYenChange={(nextVal) => {
+              setFormValues((prev) => ({
+                ...prev,
+                estimatedPriceYen: nextVal,
+                ...(nextVal.trim() === '' ? { estimationBasis: '' as const } : {}),
+              }));
+              markUserEdited('referencePrice');
+            }}
+            onFetchedDateChange={(fetchedDate) => {
+              setFormValues((prev) => ({ ...prev, fetchedDate }));
+              markUserEdited('referencePrice');
+            }}
+            onEstimationBasisChange={(estimationBasis: ReferencePriceBasis | '') => {
+              setFormValues((prev) => ({ ...prev, estimationBasis }));
+              markUserEdited('referencePrice');
+            }}
+            onReferencePriceNoteChange={(referencePriceNote) => {
+              setFormValues((prev) => ({ ...prev, referencePriceNote }));
+              markUserEdited('referencePrice');
+            }}
+            onPurchaseDateChange={(purchaseDate) =>
+              setFormValues((prev) => ({ ...prev, purchaseDate }))
+            }
+            onPurchasePlaceChange={(purchasePlace) =>
+              setFormValues((prev) => ({ ...prev, purchasePlace }))
+            }
+            onPurchasePriceYenChange={(purchasePriceYen) =>
+              setFormValues((prev) => ({ ...prev, purchasePriceYen }))
+            }
+            onTastingNoteChange={(tastingNote) =>
+              setFormValues((prev) => ({ ...prev, tastingNote }))
+            }
+            onWantToBuyAgainChange={(wantToBuyAgain) =>
+              setFormValues((prev) => ({ ...prev, wantToBuyAgain }))
+            }
+            onQuantityChange={(quantity) =>
+              setFormValues((prev) => ({ ...prev, quantity }))
+            }
+          />
+
+          {/* 送信ボタン */}
+          <div className="pt-2 flex gap-3 md:justify-end">
             <button
               type="button"
               onClick={onClose}
-              aria-label="閉じる"
-              className="min-h-touch min-w-touch p-2 -mr-2 text-stone-400 hover:text-stone-700 hover:bg-stone-100 rounded-full transition flex items-center justify-center"
+              disabled={isSubmitting}
+              className="w-1/3 md:w-auto md:px-6 min-h-touch bg-stone-200 hover:bg-stone-300 text-stone-800 font-semibold text-sm rounded-xl transition"
             >
-              <CloseIcon className="w-5 h-5" />
+              キャンセル
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting || isProcessingPhotos}
+              className="w-2/3 md:w-auto md:min-w-[200px] md:px-6 min-h-touch bg-stone-900 hover:bg-stone-800 text-white font-bold text-sm rounded-xl transition shadow-sm flex items-center justify-center gap-2"
+            >
+              {isSubmitting ? (
+                <span>保存中...</span>
+              ) : isEditing ? (
+                <span>更新を保存</span>
+              ) : formValues.quantity > 1 ? (
+                <span>{formValues.quantity}本まとめて登録する</span>
+              ) : (
+                <span>登録する</span>
+              )}
             </button>
           </div>
-
-          {/* フォーム入力部 */}
-          <form onSubmit={handleSubmit} className="p-4 sm:p-6 pb-8 sm:pb-6 space-y-5 overflow-y-auto flex-1">
-            {/* エラー表示 */}
-            {errorMessage && (
-              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl font-medium">
-                {errorMessage}
-              </div>
-            )}
-
-            {/* 重複警告バナー */}
-            {duplicateInfo.hasDuplicate && (
-              <div className="p-3.5 bg-amber-50 border border-amber-200 text-amber-950 rounded-2xl space-y-2 text-xs">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="space-y-1">
-                    <span className="font-bold block">
-                      同じ銘柄『{duplicateInfo.matches[0]?.name}』が既に登録されています
-                    </span>
-                    <p className="text-[11px] text-amber-800">
-                      家にある酒: <strong>{duplicateInfo.breakdown.inventory}本</strong> /
-                      飲んだ記録: <strong>{duplicateInfo.breakdown.finished}本</strong> /
-                      手放した酒: <strong>{duplicateInfo.breakdown.disposed}本</strong>
-                    </p>
-                  </div>
-                  {duplicateInfo.matches[0] && (
-                    <button
-                      type="button"
-                      onClick={() => handleSelectReuse(duplicateInfo.matches[0]!, true)}
-                      className="min-h-touch px-3 py-1.5 bg-amber-900 hover:bg-amber-800 text-white font-bold text-xs rounded-xl whitespace-nowrap transition shadow-sm flex-shrink-0"
-                    >
-                      この銘柄から流用する
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* ① 写真を選ぶセクション */}
-            <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200 space-y-3">
-              <PhotoManagerSection
-                photos={draftPhotos}
-                primaryPhotoId={primaryPhotoId}
-                isProcessing={isProcessingPhotos}
-                onAddFiles={handleAddPhotos}
-                onRemovePhoto={handleRemovePhoto}
-                onSetPrimaryPhoto={handleSetPrimaryPhoto}
-                onReplaceFile={handleReplacePhoto}
-                disabled={isSubmitting}
-              />
-            </div>
-
-            {/* ②・③ Gemini 相談・取り込みセクション */}
-            <GeminiConsultSection
-              onImportPayload={handleImportGeminiPayload}
-              onImportBatch={handleImportBatch}
-              currentCategory={category}
-              isEditing={isEditing}
-              disabled={isSubmitting}
-            />
-
-            {/* ④ 確認・修正：基本情報 */}
-            <div className="space-y-3">
-              <h3 className="text-xs font-bold text-stone-700">基本スペック</h3>
-              <div>
-                <label className="block text-xs font-bold text-stone-700 mb-1">
-                  名前・銘柄名 <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    markUserEdited('name');
-                  }}
-                  placeholder="例: 獺祭 純米大吟醸45"
-                  required
-                  className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-stone-700 mb-1">
-                    種類 <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={category}
-                    onChange={(e) => {
-                      const newCat = e.target.value as SakeCategory;
-                      const nextAttrs = migrateCategoryAttributesOnChange(
-                        category,
-                        newCat,
-                        attributes
-                      );
-                      setCategory(newCat);
-                      setAttributes(nextAttrs);
-                      setUserEditedFields((prev) => {
-                        const next = new Set<string>();
-                        for (const field of prev) {
-                          if (field.startsWith('categoryAttributes.')) {
-                            const attrKey = field.slice('categoryAttributes.'.length);
-                            if (isAllowedCategoryAttributeKey(newCat, attrKey)) {
-                              next.add(field);
-                            }
-                          } else {
-                            next.add(field);
-                          }
-                        }
-                        if (
-                          category === 'ワイン' &&
-                          newCat === 'スパークリングワイン' &&
-                          prev.has('categoryAttributes.wineType') &&
-                          Object.hasOwn(nextAttrs, 'sparklingType')
-                        ) {
-                          next.add('categoryAttributes.sparklingType');
-                        }
-                        next.add('category');
-                        return next;
-                      });
-                    }}
-                    className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
-                  >
-                    {SAKE_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-stone-700 mb-1">
-                    状態 <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value as BottleStatus)}
-                    className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
-                  >
-                    {BOTTLE_STATUSES.map((st) => (
-                      <option key={st} value={st}>
-                        {STATUS_LABELS[st]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-stone-600 mb-1">
-                    容量（ml）
-                  </label>
-                  <input
-                    type="number"
-                    value={volumeMl}
-                    onChange={(e) => {
-                      setVolumeMl(e.target.value);
-                      markUserEdited('volumeMl');
-                    }}
-                    placeholder="例: 720"
-                    min="1"
-                    className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-stone-600 mb-1">
-                    度数（%）
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={abv}
-                    onChange={(e) => {
-                      setAbv(e.target.value);
-                      markUserEdited('abv');
-                    }}
-                    placeholder="例: 15.5"
-                    min="0"
-                    max="100"
-                    className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* 状態連動の日付欄 */}
-            {status !== 'unopened' && (
-              <div className="p-3.5 bg-stone-50 rounded-2xl border border-stone-200 space-y-3">
-                <h3 className="text-xs font-bold text-stone-700">状態に関する日付</h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-stone-600 mb-1">
-                      開封日（任意）
-                    </label>
-                    <input
-                      type="date"
-                      value={openedDate}
-                      onChange={(e) => setOpenedDate(e.target.value)}
-                      className="w-full min-h-touch px-3 py-2 bg-white border border-stone-300 rounded-xl text-sm"
-                    />
-                  </div>
-
-                  {status === 'finished' && (
-                    <div>
-                      <label className="block text-xs font-medium text-stone-600 mb-1">
-                        飲み切り日（任意）
-                      </label>
-                      <input
-                        type="date"
-                        value={finishedDate}
-                        onChange={(e) => setFinishedDate(e.target.value)}
-                        className="w-full min-h-touch px-3 py-2 bg-white border border-stone-300 rounded-xl text-sm"
-                      />
-                    </div>
-                  )}
-
-                  {status === 'disposed' && (
-                    <div>
-                      <label className="block text-xs font-medium text-stone-600 mb-1">
-                        手放した日（任意）
-                      </label>
-                      <input
-                        type="date"
-                        value={disposedDate}
-                        onChange={(e) => setDisposedDate(e.target.value)}
-                        className="w-full min-h-touch px-3 py-2 bg-white border border-stone-300 rounded-xl text-sm"
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* 種類別属性入力欄 */}
-            {Object.keys(currentAttributeLabels).length > 0 && (
-              <div className="p-3.5 bg-stone-50 rounded-2xl border border-stone-200 space-y-3">
-                <h3 className="text-xs font-bold text-stone-700">
-                  {category}の追加属性（任意）
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {Object.entries(currentAttributeLabels).map(([attrKey, label]) => {
-                    const val = attributes[attrKey] ?? '';
-                    const isNumber = attrKey === 'vintageYear';
-                    return (
-                      <div key={attrKey}>
-                        <label className="block text-xs font-medium text-stone-600 mb-1">
-                          {label}
-                        </label>
-                        <input
-                          type={isNumber ? 'number' : 'text'}
-                          value={val}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            setAttributes((prev) => ({
-                              ...prev,
-                              [attrKey]: isNumber ? (v ? Number(v) : '') : v,
-                            }));
-                            markUserEdited(`categoryAttributes.${attrKey}`);
-                          }}
-                          placeholder={`例: ${label}`}
-                          className="w-full min-h-touch px-3 py-2 bg-white border border-stone-300 rounded-xl text-sm outline-none"
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* お酒の解説（4部構成） */}
-            <div className="p-3.5 bg-stone-50 rounded-2xl border border-stone-200 space-y-3">
-              <div className="flex items-start justify-between gap-2 flex-wrap">
-                <div>
-                  <h3 className="text-xs font-bold text-stone-700">お酒の解説（4部構成・任意）</h3>
-                  <p className="text-[11px] text-stone-500">
-                    目安300〜500字。Gemini 相談で自動入力、または手入力・修正できます。
-                  </p>
-                </div>
-                {isEditing && (
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => setIsExplanationCorrectionOpen(true)}
-                    className="min-h-touch px-3 py-1.5 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-300 text-stone-800 text-xs font-bold rounded-xl transition inline-flex items-center gap-1.5 shrink-0"
-                  >
-                    <SparklesIcon className="w-3.5 h-3.5 text-amber-600" />
-                    <span>URLから説明を修正</span>
-                  </button>
-                )}
-              </div>
-
-              {isEditing && explanationAppliedNotice && (
-                <DismissibleBanner
-                  message={explanationAppliedNotice}
-                  onDismiss={() => setExplanationAppliedNotice(null)}
-                  dismissAriaLabel="反映通知を閉じる"
-                />
-              )}
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">
-                    {DESCRIPTION_SECTION_DEFS[0]?.title}
-                  </label>
-                  <textarea
-                    value={summary}
-                    onChange={(e) => {
-                      setSummary(e.target.value);
-                      markUserEdited('description.summary');
-                    }}
-                    placeholder="例: 洋梨のような華やかな香りと透明感のあるキレが際立つ一本"
-                    rows={2}
-                    className="w-full px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">
-                    {DESCRIPTION_SECTION_DEFS[1]?.title}
-                  </label>
-                  <textarea
-                    value={tasteProfile}
-                    onChange={(e) => {
-                      setTasteProfile(e.target.value);
-                      markUserEdited('description.tasteProfile');
-                    }}
-                    placeholder="例: 上品な甘みと爽やかな酸味が調和し、口に含むと心地よい余韻が続きます"
-                    rows={2}
-                    className="w-full px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">
-                    {DESCRIPTION_SECTION_DEFS[2]?.title}
-                  </label>
-                  <textarea
-                    value={background}
-                    onChange={(e) => {
-                      setBackground(e.target.value);
-                      markUserEdited('description.background');
-                    }}
-                    placeholder="例: 山口県岩国市の旭酒造が手掛ける純米大吟醸。山田錦を45%まで磨き上げて仕込んでいます"
-                    rows={2}
-                    className="w-full px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">
-                    {DESCRIPTION_SECTION_DEFS[3]?.title}
-                  </label>
-                  <textarea
-                    value={servingSuggestion}
-                    onChange={(e) => {
-                      setServingSuggestion(e.target.value);
-                      markUserEdited('description.servingSuggestion');
-                    }}
-                    placeholder="例: 10〜12℃に冷やしてワイングラスで楽しむのがおすすめ。白身魚の刺身やカルパッチョと好相性"
-                    rows={2}
-                    className="w-full px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* 出典 URL リスト */}
-              <div className="pt-2 border-t border-stone-200 space-y-2">
-                <label className="block text-xs font-bold text-stone-700">出典（任意）</label>
-                {sources.length > 0 && (
-                  <ul className="space-y-1.5">
-                    {sources.map((src, i) => (
-                      <li
-                        key={i}
-                        className="p-2 bg-white rounded-xl border border-stone-200 flex items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="min-w-0 flex-1">
-                          {src.title && <span className="font-bold block truncate">{src.title}</span>}
-                          <a
-                            href={src.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-stone-500 hover:text-stone-900 underline truncate block"
-                          >
-                            {src.url}
-                          </a>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveSource(i)}
-                          className="min-h-touch min-w-touch p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg flex items-center justify-center flex-shrink-0"
-                          aria-label="出典を削除"
-                        >
-                          <TrashIcon className="w-4 h-4" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                <div className="space-y-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input
-                      type="url"
-                      value={newSourceUrl}
-                      onChange={(e) => setNewSourceUrl(e.target.value)}
-                      placeholder="出典URL (https://...)"
-                      className="w-full min-h-touch px-3 py-1.5 bg-white border border-stone-300 rounded-xl text-xs outline-none"
-                    />
-                    <input
-                      type="text"
-                      value={newSourceTitle}
-                      onChange={(e) => setNewSourceTitle(e.target.value)}
-                      placeholder="出典タイトル（任意）"
-                      className="w-full min-h-touch px-3 py-1.5 bg-white border border-stone-300 rounded-xl text-xs outline-none"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleAddSource}
-                    disabled={!newSourceUrl.trim()}
-                    className="min-h-touch px-3 py-1.5 bg-stone-200 hover:bg-stone-300 disabled:opacity-50 text-stone-800 font-bold text-xs rounded-xl transition flex items-center justify-center gap-1"
-                  >
-                    <PlusIcon className="w-3.5 h-3.5" />
-                    <span>出典を追加</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* 相場目安（購入価格とは分離） */}
-            <div className="p-3.5 bg-amber-50/70 rounded-2xl border border-amber-200 space-y-3">
-              <div className="flex items-start justify-between gap-2 flex-wrap">
-                <div>
-                  <h3 className="text-xs font-bold text-amber-900">相場目安（市場参考値・任意）</h3>
-                  <p className="text-[11px] text-amber-800">
-                    ※購入価格とは構造上完全に分離されています。Gemini 相談で取得または手入力可能。
-                  </p>
-                </div>
-                {isEditing && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReferencePriceAppliedNotice(null);
-                      setIsReferencePriceEstimateOpen(true);
-                    }}
-                    className="min-h-touch px-3 py-1.5 bg-white hover:bg-amber-100/70 border border-amber-300 text-amber-900 text-xs font-bold rounded-xl transition inline-flex items-center gap-1.5 shrink-0"
-                  >
-                    <SparklesIcon className="w-3.5 h-3.5 text-amber-600" />
-                    <span>
-                      {estimatedPriceYen.trim() === '' ? '相場目安を調べる' : '相場目安を再推定'}
-                    </span>
-                  </button>
-                )}
-              </div>
-
-              {referencePriceAppliedNotice && (
-                <DismissibleBanner
-                  message={referencePriceAppliedNotice}
-                  onDismiss={() => setReferencePriceAppliedNotice(null)}
-                  dismissAriaLabel="相場目安反映の通知を閉じる"
-                />
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-amber-900 mb-1">
-                    推定相場（円・税込目安）
-                  </label>
-                  <input
-                    type="number"
-                    value={estimatedPriceYen}
-                    onChange={(e) => {
-                      const nextVal = e.target.value;
-                      setEstimatedPriceYen(nextVal);
-                      if (nextVal.trim() === '') {
-                        setEstimationBasis('');
-                      }
-                      markUserEdited('referencePrice');
-                    }}
-                    placeholder="例: 1800"
-                    min="0"
-                    className="w-full min-h-touch px-3 py-2 bg-white border border-amber-300 rounded-xl text-sm outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-amber-900 mb-1">
-                    取得日
-                  </label>
-                  <input
-                    type="date"
-                    value={fetchedDate}
-                    onChange={(e) => {
-                      setFetchedDate(e.target.value);
-                      markUserEdited('referencePrice');
-                    }}
-                    className="w-full min-h-touch px-3 py-2 bg-white border border-amber-300 rounded-xl text-sm"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-amber-900 mb-1">
-                  推定の根拠区分
-                </label>
-                <select
-                  value={estimationBasis}
-                  disabled={estimatedPriceYen.trim() === ''}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setEstimationBasis(
-                      val === 'market' || val === 'inferred' ? val : ''
-                    );
-                    markUserEdited('referencePrice');
-                  }}
-                  className="w-full min-h-touch px-3 py-2 bg-white border border-amber-300 rounded-xl text-sm outline-none disabled:bg-amber-50/50 disabled:text-stone-400 disabled:cursor-not-allowed"
-                >
-                  <option value="">未指定</option>
-                  <option value="market">販売情報ベース（国内販売価格より）</option>
-                  <option value="inferred">根拠から推測（定価・類似銘柄等）</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-amber-900 mb-1">
-                  {estimationBasis === 'inferred' ? '推測の根拠（一言）' : '相場の補足メモ'}
-                </label>
-                <input
-                  type="text"
-                  value={referencePriceNote}
-                  onChange={(e) => {
-                    setReferencePriceNote(e.target.value);
-                    markUserEdited('referencePrice');
-                  }}
-                  placeholder={
-                    estimationBasis === 'inferred'
-                      ? '例: 720ml メーカー希望小売価格（税込定価）から推測'
-                      : '例: 720ml 国内酒販店の税込実売目安、公式通販価格など'
-                  }
-                  className="w-full min-h-touch px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs outline-none"
-                />
-              </div>
-            </div>
-
-            {/* 購入情報 */}
-            <div className="p-3.5 bg-stone-50 rounded-2xl border border-stone-200 space-y-3">
-              <h3 className="text-xs font-bold text-stone-700">購入情報（任意）</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-stone-600 mb-1">
-                    購入日
-                  </label>
-                  <input
-                    type="date"
-                    value={purchaseDate}
-                    onChange={(e) => setPurchaseDate(e.target.value)}
-                    className="w-full min-h-touch px-3 py-2 bg-white border border-stone-300 rounded-xl text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-stone-600 mb-1">
-                    購入価格（円）
-                  </label>
-                  <input
-                    type="number"
-                    value={purchasePriceYen}
-                    onChange={(e) => setPurchasePriceYen(e.target.value)}
-                    placeholder="例: 3500"
-                    min="0"
-                    className="w-full min-h-touch px-3 py-2 bg-white border border-stone-300 rounded-xl text-sm"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-stone-600 mb-1">
-                  購入場所・店舗
-                </label>
-                <input
-                  type="text"
-                  value={purchasePlace}
-                  onChange={(e) => setPurchasePlace(e.target.value)}
-                  placeholder="例: 地元の酒販店、やまや"
-                  className="w-full min-h-touch px-3 py-2 bg-white border border-stone-300 rounded-xl text-sm"
-                />
-              </div>
-            </div>
-
-            {/* 感想メモとまた買いたい */}
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-bold text-stone-700 mb-1">
-                  感想・メモ（任意）
-                </label>
-                <textarea
-                  value={tastingNote}
-                  onChange={(e) => setTastingNote(e.target.value)}
-                  placeholder="味わいや飲んだ際の感想、合わせたい料理など"
-                  rows={2}
-                  className="w-full px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <label className="min-h-touch flex items-center gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={wantToBuyAgain}
-                    onChange={(e) => setWantToBuyAgain(e.target.checked)}
-                    className="w-5 h-5 rounded text-stone-900 focus:ring-0 border-stone-300 cursor-pointer"
-                  />
-                  <span className="text-sm font-semibold text-stone-800">
-                    また買いたい（お気に入りに登録）
-                  </span>
-                </label>
-              </div>
-            </div>
-
-            {/* 新規登録時のみ: 登録本数（1〜10本） */}
-            {!isEditing && (
-              <div className="p-3.5 bg-stone-50 rounded-2xl border border-stone-200 space-y-2">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-xs font-bold text-stone-700">登録本数</h3>
-                    <p className="text-[11px] text-stone-500">
-                      同じ銘柄を複数本同時に登録できます（各ボトル独立管理）
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={quantity <= 1}
-                      onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                      className="min-h-touch min-w-touch p-2 bg-white border border-stone-300 hover:bg-stone-100 disabled:opacity-40 rounded-xl font-bold text-sm flex items-center justify-center transition"
-                      aria-label="本数を1減らす"
-                    >
-                      −
-                    </button>
-                    <span className="w-8 text-center text-sm font-bold text-stone-900">
-                      {quantity}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={quantity >= 10}
-                      onClick={() => setQuantity((q) => Math.min(10, q + 1))}
-                      className="min-h-touch min-w-touch p-2 bg-white border border-stone-300 hover:bg-stone-100 disabled:opacity-40 rounded-xl font-bold text-sm flex items-center justify-center transition"
-                      aria-label="本数を1増やす"
-                    >
-                      ＋
-                    </button>
-                  </div>
-                </div>
-                {quantity > 1 && (
-                  <p className="text-[11px] text-amber-800 bg-amber-50 p-2 rounded-lg font-medium">
-                    ※同じ内容で {quantity} 本のボトルを一括登録します。写真は各ボトルに個別に複製されます。
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* 送信ボタン */}
-            <div className="pt-2 flex gap-3 md:justify-end">
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={isSubmitting}
-                className="w-1/3 md:w-auto md:px-6 min-h-touch bg-stone-200 hover:bg-stone-300 text-stone-800 font-semibold text-sm rounded-xl transition"
-              >
-                キャンセル
-              </button>
-              <button
-                type="submit"
-                disabled={isSubmitting || isProcessingPhotos}
-                className="w-2/3 md:w-auto md:min-w-[200px] md:px-6 min-h-touch bg-stone-900 hover:bg-stone-800 text-white font-bold text-sm rounded-xl transition shadow-sm flex items-center justify-center gap-2"
-              >
-                {isSubmitting ? (
-                  <span>保存中...</span>
-                ) : isEditing ? (
-                  <span>更新を保存</span>
-                ) : quantity > 1 ? (
-                  <span>{quantity}本まとめて登録する</span>
-                ) : (
-                  <span>登録する</span>
-                )}
-              </button>
-            </div>
-          </form>
+        </form>
       </ModalShell>
 
       {/* 流用銘柄ピッカーモーダル */}
@@ -1635,20 +652,13 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
           mode="applyToForm"
           onClose={() => setIsExplanationCorrectionOpen(false)}
           onConfirm={(proposal: ExplanationCorrectionProposal) => {
-            setSummary(proposal.description.summary);
-            setTasteProfile(proposal.description.tasteProfile);
-            setBackground(proposal.description.background);
-            setServingSuggestion(proposal.description.servingSuggestion);
-            setSources(proposal.sources);
-            setUserEditedFields((prev) => {
-              const next = new Set(prev);
-              next.add('description.summary');
-              next.add('description.tasteProfile');
-              next.add('description.background');
-              next.add('description.servingSuggestion');
-              next.add('sources');
-              return next;
-            });
+            const updated = applyExplanationCorrectionToFormValues(
+              formValues,
+              userEditedFields,
+              proposal
+            );
+            setFormValues(updated.values);
+            setUserEditedFields(updated.userEditedFields);
             setExplanationAppliedNotice(
               '修正案をフォームに反映しました。下の「更新を保存」を押すと確定します。'
             );
@@ -1665,14 +675,13 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
           mode="applyToForm"
           onClose={() => setIsReferencePriceEstimateOpen(false)}
           onConfirm={(proposal: ReferencePriceEstimateProposal) => {
-            const ref = proposal.referencePrice;
-            setEstimatedPriceYen(
-              ref.estimatedPriceYen !== null ? String(ref.estimatedPriceYen) : ''
+            const updated = applyReferencePriceToFormValues(
+              formValues,
+              userEditedFields,
+              proposal
             );
-            setFetchedDate(ref.fetchedDate ?? '');
-            setEstimationBasis(ref.estimationBasis ?? '');
-            setReferencePriceNote(ref.note ?? '');
-            markUserEdited('referencePrice');
+            setFormValues(updated.values);
+            setUserEditedFields(updated.userEditedFields);
             setReferencePriceAppliedNotice(
               '新しい相場目安をフォームに反映しました。下の「更新を保存」を押すと確定します。'
             );
