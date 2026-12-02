@@ -668,12 +668,14 @@ describe('Gemini 相談結果の配列一括取り込み (PR 1: ドメインロ�
       expect(batchResult.bottles).toHaveLength(10);
     });
 
-    it('相談プロンプトが allowBatch: true のみ cropBox・最大6本配列を含み、既定では単体専用になること', () => {
+    it('相談プロンプトが allowBatch: true のみ cropBox・ボトル全体範囲指示・最大6本配列を含み、既定では単体専用になること', () => {
       const singlePrompt = buildGeminiConsultationPrompt();
       expect(singlePrompt).not.toContain('cropBox');
 
       const batchPrompt = buildGeminiConsultationPrompt({ allowBatch: true });
       expect(batchPrompt).toContain('cropBox');
+      expect(batchPrompt).toContain('ボトル全体');
+      expect(batchPrompt).toContain('キャップから底まで');
       expect(batchPrompt).toContain(`最大${MAX_GEMINI_BATCH_SIZE}本`);
     });
   });

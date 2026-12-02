@@ -129,7 +129,7 @@ export function buildGeminiConsultationPrompt(options: {
   void options.todayDate;
   const allowBatch = options.allowBatch ?? false;
   const formatInstruction = allowBatch
-    ? `単体は { ... }、複数本写る集合写真は左/上から最大${MAX_GEMINI_BATCH_SIZE}本までのJSON配列 [ {...}, ... ]（7本以上は主要な${MAX_GEMINI_BATCH_SIZE}本のみ）とし、複数本時は各要素に全体写真（左上(0,0)〜右下(1000,1000)整数）の切り抜き座標 "cropBox": [ymin, xmin, ymax, xmax] を付与（インデント省略JSON可）。`
+    ? `単体は { ... }、複数本写る集合写真は左/上から最大${MAX_GEMINI_BATCH_SIZE}本までのJSON配列 [ {...}, ... ]（7本以上は主要な${MAX_GEMINI_BATCH_SIZE}本のみ）とし、複数本時は各要素に全体写真（左上(0,0)〜右下(1000,1000)整数）でボトル全体（キャップから底まで）が収まる矩形の切り抜き座標 "cropBox": [ymin, xmin, ymax, xmax] を付与（インデント省略JSON可）。`
     : '必ず単一JSONオブジェクト { ... } のみ（配列不可）を出力。';
 
   return `添付写真（ラベル等）とWeb検索の裏付けから、挨拶・補足・コメント（/* */・//）なしの純粋なJSONコードブロック1つのみを出力してください。${formatInstruction}
@@ -641,11 +641,11 @@ export function validateSingleGeminiItem(
     errors.push('度数（abv）は 0〜100 の数値または null である必要があります。');
   }
 
-  // 4. 数値項目: volumeMl (容量) - 正の数値型・null、または ml/カンマ付きの単一数値文字列を警告付き正規化
+  // 4. 数値項目: volumeMl (容量) - 正の有限数値型・null、または ml/カンマ付きの単一数値文字列を警告付き正規化
   let volumeMl: number | null = null;
   if (obj['volumeMl'] === undefined || obj['volumeMl'] === null) {
     volumeMl = null;
-  } else if (typeof obj['volumeMl'] === 'number' && !isNaN(obj['volumeMl']) && obj['volumeMl'] > 0) {
+  } else if (isFiniteNumber(obj['volumeMl']) && obj['volumeMl'] > 0) {
     const rounded = Math.round(obj['volumeMl']);
     if (rounded < 1) {
       errors.push('容量（volumeMl）は正の数値または null である必要があります。');

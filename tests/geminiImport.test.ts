@@ -453,6 +453,28 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
       }
     });
 
+    it('容量に 1e309（JSON.parse で Infinity）・Infinity・-Infinity・NaN が渡された場合はエラー拒否されること', () => {
+      const overflowJsonRes = parseAndValidateGeminiJson(
+        '{"name":"オーバーフロー酒","category":"日本酒","volumeMl":1e309}'
+      );
+      expect(overflowJsonRes.success).toBe(false);
+      if (!overflowJsonRes.success) {
+        expect(overflowJsonRes.errors.some((e) => e.includes('volumeMl'))).toBe(true);
+      }
+
+      for (const nonFinite of [Infinity, -Infinity, NaN]) {
+        const res = parseAndValidateGeminiJson({
+          name: '非有限容量テスト酒',
+          category: '日本酒',
+          volumeMl: nonFinite,
+        });
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.errors.some((e) => e.includes('volumeMl'))).toBe(true);
+        }
+      }
+    });
+
     it('種類に未定義の属性キーは除外され警告が出ること', () => {
       const unknownAttrs = JSON.stringify({
         name: '純米酒',

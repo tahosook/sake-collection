@@ -104,7 +104,11 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
         const itemErrors = result.result.items
           .filter((it): it is typeof it & { success: false } => !it.success)
           .flatMap((it) => it.errors.map((e) => `${it.index + 1}本目: ${e}`));
-        setErrors(['登録可能なデータがありません。各要素の内容を確認してください。', ...itemErrors]);
+        setErrors([
+          '登録可能なデータがありません。各要素の内容を確認してください。',
+          ...result.result.globalWarnings,
+          ...itemErrors,
+        ]);
         return;
       }
 
