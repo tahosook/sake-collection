@@ -410,83 +410,56 @@ export function buildExplanationCorrectionPrompt(
   const trimmedNote = options.correctionNote?.trim() ?? '';
   if (trimmedNote.length > 0) {
     const safeNote = trimmedNote.slice(0, MAX_CORRECTION_NOTE_LENGTH);
-    bottleInfoLines.push(`- ユーザーからの修正ポイント: ${safeNote}`);
+    bottleInfoLines.push(`- 修正ポイント: ${safeNote}`);
   }
-
-  const currentDesc = target.description;
-  const currentLines = currentDesc
-    ? [
-        `- ①ひとことで: ${currentDesc.summary || '未登録'}`,
-        `- ②味わい: ${currentDesc.tasteProfile || '未登録'}`,
-        `- ③背景: ${currentDesc.background || '未登録'}`,
-        `- ④飲み方: ${currentDesc.servingSuggestion || '未登録'}`,
-      ]
-    : [
-        '- ①ひとことで: 未登録',
-        '- ②味わい: 未登録',
-        '- ③背景: 未登録',
-        '- ④飲み方: 未登録',
-      ];
 
   const sourceUrlLines = urlValidation.normalizedUrls.map(
     (url, index) => `${index + 1}. ${url}`
   );
 
-  return `登録済みのお酒の解説（4部構成）に誤りがあるため、指定する正しい情報源URLの内容をもとに解説を作り直してください。
-挨拶や補足文は一切含めず、下記のJSON形式のコードブロック1つだけを出力してください。
+  return `指定する情報源URLの内容をもとに、対象のお酒の4部構成解説を作成してください。挨拶・補足・コメント（/* */・//）なしの純粋なJSONコードブロック1つのみを出力してください。
 
 【対象のお酒】
 ${bottleInfoLines.join('\n')}
 
-【現在の解説（誤りが含まれる可能性があるため流用禁止）】
-${currentLines.join('\n')}
-
-【正しい情報源URL（最優先で参照すること）】
+【情報源URL（最優先で参照）】
 ${sourceUrlLines.join('\n')}
 
-【${target.category}の解説（description）の記述軸】
+【${target.category}の記述軸】
 - ②味わい: ${axes.tasteAxis}
 - ③背景: ${axes.backgroundAxis}
 - ④飲み方: ${axes.servingAxis}
 
-【厳守する正確さの原則】
-1. 指定された情報源URLの内容を中心に、信頼できるWeb情報（公式サイト・蔵元/蒸留所・正規輸入元・酒販店等）で裏付けが取れた事実のみを書いてください。
-2. 現在の解説の内容は誤っている前提とし、指定URLで裏が取れない限り引き継がないでください。
-3. 不確かな情報は絶対に推測で埋めず、解説文中に「不明」と明記してください。
-4. 文体は事実ベースで淡々と書き、「至高の」「極上の」「奇跡の」といった宣伝文句や誇張は禁止します。
-5. 解説（description）は4部構成（①ひとことで ②味わい ③背景 ④飲み方）とし、文字数は4部合計で${DESCRIPTION_MIN_GUIDELINE_CHARS}〜${DESCRIPTION_MAX_GUIDELINE_CHARS}字を目安としますが、不明点が多い場合は正確さを最優先して短くなって構いません。
-6. sources 配列には、指定された情報源URLを必ず含め、補足で参照した信頼できるURLがあればあわせて記載してください。
-7. 指定されたURLの内容を取得・閲覧できない場合（404、アクセス制限、ログイン必須、リンク切れ等）、対象のお酒と別の商品のページである場合、または裏付け情報が不足している場合は、推測で説明を作らず必ず【失敗時JSONフォーマット】で出力してください。
-※出力する JSON 内には /* */ や // などのコメントを一切含めないでください（純粋な JSON のみを出力してください）。
+【厳守する原則】
+1. まず指定URLを読み取り、記載された事実のみから記述。指定URLで不足する項目がある場合のみ公式・蔵元/蒸留所・正規輸入元・酒販店等の信頼できるWeb情報で補足（宣伝文句・誇張禁止）。
+2. 不確かな情報は推測で埋めず、解説文中に「不明」と明記。
+3. 4部構成（①ひとことで ②味わい ③背景 ④飲み方）で合計${DESCRIPTION_MIN_GUIDELINE_CHARS}〜${DESCRIPTION_MAX_GUIDELINE_CHARS}字目安（不明が多い場合は正確さ優先で短縮可）。
+4. 指定URLはアプリ側で自動記録するため、sources には補足参照したURLがある場合のみ記載（指定URLのみで足りた場合は空配列 [] 可）。
+5. URL取得不可（404・制限・リンク切れ等）・別銘柄ページ・裏付け情報不足時は推測せず【失敗時JSON】を出力。
 
-【成功時JSONフォーマット】
+【成功時JSON】
 \`\`\`json
 {
   "status": "ok",
   "description": {
-    "summary": "① ひとことで（概要と特徴、1〜2文）",
-    "tasteProfile": "② 味わい（種類に応じた軸で淡々と記述）",
-    "background": "③ 背景・歴史（生産者の所在地や歴史、製法・原材料等）",
-    "servingSuggestion": "④ おすすめの飲み方（適温・グラス・割り方・合う料理等）"
+    "summary": "①ひとことで（1〜2文）",
+    "tasteProfile": "②味わい",
+    "background": "③背景・産地・製法",
+    "servingSuggestion": "④飲み方・適温・料理"
   },
-  "sources": [
-    {
-      "title": "参照元のサイト名またはページタイトル",
-      "url": "https://example.com/..."
-    }
-  ]
+  "sources": []
 }
 \`\`\`
 
-【失敗時JSONフォーマット（URL取得不可・別銘柄・情報不足の場合）】
+【失敗時JSON（取得不可・別商品・情報不足時）】
 \`\`\`json
 {
   "status": "error",
   "errorCode": "URL_FETCH_FAILED",
-  "reason": "指定されたURLの内容を取得できませんでした（具体的な理由）"
+  "reason": "具体的な理由"
 }
 \`\`\`
-※errorCode は次から選択: "URL_FETCH_FAILED"（URL内容を取得できない）, "CONTENT_MISMATCH"（対象のお酒と別商品のページ）, "INSUFFICIENT_INFO"（裏付け情報が不足）, "GENERATION_FAILED"（その他の生成失敗）`;
+※errorCode: "URL_FETCH_FAILED"（取得不可）, "CONTENT_MISMATCH"（別商品）, "INSUFFICIENT_INFO"（情報不足）, "GENERATION_FAILED"（その他）`;
 }
 
 /**
@@ -603,15 +576,21 @@ export function parseAndValidateExplanationCorrectionJson(
     };
   }
 
+  const normalizedFields: Partial<Record<DescriptionFieldKey, string>> = {};
   for (const key of DESCRIPTION_FIELD_KEYS) {
-    if (typeof rawDesc[key] !== 'string') {
+    const rawValue = rawDesc[key];
+    if (typeof rawValue === 'string') {
+      normalizedFields[key] = rawValue.trim();
+    } else if (rawValue === null || rawValue === undefined) {
+      normalizedFields[key] = '';
+    } else {
       return {
         success: false,
         failure: {
           kind: 'invalid_schema',
           title: '解説データの形式が不正です',
           reasons: [
-            `解説の項目「${key}」が文字列ではありません（4部すべて文字列である必要があります）。`,
+            `解説の項目「${key}」の形式が不正です（文字列・null・省略のいずれかである必要があります）。`,
           ],
           hint: 'プロンプトを再送信して、4部構成の JSON が出力されたことを確認してください。',
         },
@@ -620,10 +599,10 @@ export function parseAndValidateExplanationCorrectionJson(
   }
 
   const description: SakeDescription = {
-    summary: (rawDesc['summary'] as string).trim(),
-    tasteProfile: (rawDesc['tasteProfile'] as string).trim(),
-    background: (rawDesc['background'] as string).trim(),
-    servingSuggestion: (rawDesc['servingSuggestion'] as string).trim(),
+    summary: normalizedFields.summary ?? '',
+    tasteProfile: normalizedFields.tasteProfile ?? '',
+    background: normalizedFields.background ?? '',
+    servingSuggestion: normalizedFields.servingSuggestion ?? '',
   };
 
   if (

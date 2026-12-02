@@ -124,7 +124,7 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
               写真なしで、登録済みの銘柄情報から相場目安だけを調べます
             </p>
             <p className="text-[11px] text-amber-900">
-              国内の販売情報を優先し、見つからない場合は定価・別容量換算・同格類似銘柄など筋の通る根拠がある場合のみ推測します。解説や購入価格・感想メモには一切触れません。
+              国内の販売情報を優先し、見つからない場合は定価・別容量換算・同格類似銘柄など筋の通る根拠がある場合のみ推測します。解説や購入価格・感想メモには一切触れず、軽量な調査のため高速モデルでも十分利用できます。
             </p>
           </div>
 
@@ -196,7 +196,7 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
       onChangeJsonText={(nextText) =>
         setFlowState((prev) => updateReferencePriceJsonText(prev, nextText))
       }
-      jsonInputPlaceholder={'```json\n{\n  "status": "ok",\n  "referencePrice": {\n    "estimatedPriceYen": 3500,\n    "fetchedDate": "2026-11-29",\n    "estimationBasis": "inferred",\n    "note": "720ml メーカー希望小売価格（税込定価）から推測"\n  }\n}\n```'}
+      jsonInputPlaceholder={'```json\n{\n  "status": "ok",\n  "referencePrice": {\n    "estimatedPriceYen": 3500,\n    "estimationBasis": "inferred",\n    "note": "720ml メーカー希望小売価格（税込定価）から推測"\n  }\n}\n```'}
       parseFailure={
         parseFailure
           ? {

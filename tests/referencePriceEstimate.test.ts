@@ -77,13 +77,15 @@ describe('referencePriceEstimate ドメインロジックテスト', () => {
   );
 
   describe('1. 公開情報スナップショットとプロンプト生成（プライバシー・アンカリング遮断）', () => {
-    it('対象ボトルの公開情報と共通相場目安ルールを含み、購入情報・感想メモ・既存推定金額を一切含まないこと', () => {
+    it('公開情報・共通ルール・必須JSONキーを含み、無関係ルールや個人情報・既存推定金額を含まず950字以下に軽量化されること', () => {
       const target = toReferencePriceEstimateTarget(sampleBottleWithPrice);
       const prompt = buildReferencePriceEstimatePrompt(target, {
         todayDate: '2026-11-29',
       });
 
-      // 公開情報と共通ルールが含まれること
+      expect(prompt.length).toBeLessThanOrEqual(950);
+
+      // 公開情報と共通ルール・必須JSONキーが含まれること
       expect(prompt).toContain('テスト純米大吟醸 朝日');
       expect(prompt).toContain('日本酒');
       expect(prompt).toContain('720ml');
@@ -91,9 +93,29 @@ describe('referencePriceEstimate ドメインロジックテスト', () => {
       expect(prompt).toContain('蔵元: 朝日酒造');
       expect(prompt).toContain('精米歩合: 45%');
       expect(prompt).toContain(REFERENCE_PRICE_PROMPT_RULES);
-      expect(prompt).toContain('2026-11-29');
-      expect(prompt).toContain('INSUFFICIENT_INFO');
-      expect(prompt).toContain('ESTIMATION_FAILED');
+      for (const key of [
+        '"status"',
+        '"referencePrice"',
+        '"estimatedPriceYen"',
+        '"estimationBasis"',
+        '"note"',
+      ]) {
+        expect(prompt).toContain(key);
+      }
+
+      // 無関係な description 禁止文や fetchedDate エコー要求を含まないこと
+      expect(prompt).not.toContain('description');
+      expect(prompt).not.toContain('"fetchedDate"');
+
+      // 見本 JSON がそのまま検証を警告0件で通過し fetchedDate が当日補完されること
+      const sampleRes = parseAndValidateReferencePriceEstimateJson(prompt, {
+        todayDate: '2026-11-29',
+      });
+      expect(sampleRes.success).toBe(true);
+      if (sampleRes.success) {
+        expect(sampleRes.proposal.referencePrice.fetchedDate).toBe('2026-11-29');
+        expect(sampleRes.proposal.warnings).toHaveLength(0);
+      }
 
       // 購入情報・感想メモ・既存推定金額（アンカリング防止）が含まれないこと
       expect(prompt).not.toContain('秘密の地元酒販店');
@@ -104,16 +126,18 @@ describe('referencePriceEstimate ドメインロジックテスト', () => {
       expect(prompt).not.toContain('720ml 旧市場目安');
     });
 
-    it('volumeMl が null のボトルでも破綻なくプロンプト生成され、容量未登録時の注意指示が含まれること', () => {
+    it('volumeMl が null のボトルでも1000字以下で破綻なくプロンプト生成され、容量未登録・nullフォールバック条件が含まれること', () => {
       const target = toReferencePriceEstimateTarget(sampleBottleWithoutVolumeOrPrice);
       const prompt = buildReferencePriceEstimatePrompt(target, {
         todayDate: '2026-11-29',
       });
 
+      expect(prompt.length).toBeLessThanOrEqual(1000);
       expect(prompt).toContain('テスト限定モルト');
-      expect(prompt).toContain('容量: 未登録');
-      expect(prompt).toContain('note に容量を明記');
-      expect(prompt).toContain('estimatedPriceYen を null');
+      expect(prompt).toContain('未登録');
+      expect(prompt).toContain('note');
+      expect(prompt).toContain('estimatedPriceYen');
+      expect(prompt).toContain('null');
     });
   });
 
@@ -190,11 +214,28 @@ describe('referencePriceEstimate ドメインロジックテスト', () => {
       }
     });
 
-    it('fetchedDate 欠落時の当日補完・inferred の note 空欄・未知 estimationBasis で警告付き正規化されること', () => {
+    it('fetchedDate 省略・null時は無警告で当日補完し、不正日付時・inferred note空欄・未知 estimationBasis で警告付き正規化されること', () => {
+      const resOmittedFetchedDate = parseAndValidateReferencePriceEstimateJson(
+        {
+          referencePrice: {
+            estimatedPriceYen: 3600,
+            estimationBasis: 'market',
+            note: '720ml 実売目安',
+          },
+        },
+        { todayDate: '2026-11-29' }
+      );
+      expect(resOmittedFetchedDate.success).toBe(true);
+      if (resOmittedFetchedDate.success) {
+        expect(resOmittedFetchedDate.proposal.referencePrice.fetchedDate).toBe('2026-11-29');
+        expect(resOmittedFetchedDate.proposal.warnings).toHaveLength(0);
+      }
+
       const res = parseAndValidateReferencePriceEstimateJson(
         {
           referencePrice: {
             estimatedPriceYen: 3600,
+            fetchedDate: '2026-99-99',
             estimationBasis: 'guess',
           },
         },
@@ -279,7 +320,26 @@ describe('referencePriceEstimate ドメインロジックテスト', () => {
       }
     });
 
-    it('空文字・壊れた JSON・自然文のみ・JSON 配列・負数・文字列価格が invalid_json / invalid_schema として弾かれること', () => {
+    it('単一数値文字列価格（"3,500" / "¥3,500円"）は警告合流付きで正規化受理し、空文字・壊れた JSON・自然文のみ・JSON 配列・負数・レンジ・外貨・真偽値は invalid_json / invalid_schema として弾かれること', () => {
+      for (const rawStrPrice of ['3,500', '¥3,500円', '3500']) {
+        const res = parseAndValidateReferencePriceEstimateJson(
+          {
+            status: 'ok',
+            referencePrice: {
+              estimatedPriceYen: rawStrPrice,
+              estimationBasis: 'market',
+              note: '720ml 国内実売目安',
+            },
+          },
+          { todayDate: '2026-11-29' }
+        );
+        expect(res.success).toBe(true);
+        if (res.success) {
+          expect(res.proposal.referencePrice.estimatedPriceYen).toBe(3500);
+          expect(res.proposal.warnings.some((w) => w.includes('estimatedPriceYen'))).toBe(true);
+        }
+      }
+
       const emptyRes = parseAndValidateReferencePriceEstimateJson('   ');
       expect(emptyRes.success).toBe(false);
       if (!emptyRes.success) expect(emptyRes.failure.kind).toBe('invalid_json');
@@ -300,17 +360,19 @@ describe('referencePriceEstimate ドメインロジックテスト', () => {
       expect(missingRefRes.success).toBe(false);
       if (!missingRefRes.success) expect(missingRefRes.failure.kind).toBe('invalid_schema');
 
-      const negativeRes = parseAndValidateReferencePriceEstimateJson({
-        referencePrice: { estimatedPriceYen: -100 },
-      });
-      expect(negativeRes.success).toBe(false);
-      if (!negativeRes.success) expect(negativeRes.failure.kind).toBe('invalid_schema');
+      for (const invalidPrice of [-100, true, false, '不明', '3000〜4000', '$50', '-100', '']) {
+        const invalidRes = parseAndValidateReferencePriceEstimateJson({
+          referencePrice: { estimatedPriceYen: invalidPrice },
+        });
+        expect(invalidRes.success).toBe(false);
+        if (!invalidRes.success) expect(invalidRes.failure.kind).toBe('invalid_schema');
+      }
 
-      const stringPriceRes = parseAndValidateReferencePriceEstimateJson({
-        referencePrice: { estimatedPriceYen: '3500' },
-      });
-      expect(stringPriceRes.success).toBe(false);
-      if (!stringPriceRes.success) expect(stringPriceRes.failure.kind).toBe('invalid_schema');
+      const overflowRes = parseAndValidateReferencePriceEstimateJson(
+        '{"status":"ok","referencePrice":{"estimatedPriceYen":1e309}}'
+      );
+      expect(overflowRes.success).toBe(false);
+      if (!overflowRes.success) expect(overflowRes.failure.kind).toBe('invalid_schema');
     });
 
     it('estimatedPriceYen キーが欠落または undefined の場合は unestimable_null ではなく invalid_schema となること', () => {
