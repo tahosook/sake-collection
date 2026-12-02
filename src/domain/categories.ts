@@ -1,7 +1,16 @@
-import { SAKE_CATEGORIES, SakeCategory } from '../types/sake';
+import { CategoryAttributes, SAKE_CATEGORIES, SakeCategory } from '../types/sake';
 
 export { SAKE_CATEGORIES };
 export type { SakeCategory };
+
+export type CategoryAttributeInputType = 'text' | 'number';
+
+export interface CategoryAttributeFieldDef {
+  key: string;
+  label: string;
+  inputType: CategoryAttributeInputType;
+  promptHint?: string;
+}
 
 /**
  * 種類の固定順序マップ（配列の記載順）
@@ -16,63 +25,121 @@ export const CATEGORY_ORDER: Record<SakeCategory, number> = SAKE_CATEGORIES.redu
 );
 
 /**
+ * 種類別属性のメタデータ定義（単一正本）
+ */
+export const CATEGORY_ATTRIBUTE_DEFS: Record<
+  SakeCategory,
+  readonly CategoryAttributeFieldDef[]
+> = {
+  '日本酒': [
+    { key: 'brewery', label: '蔵元', inputType: 'text', promptHint: '蔵元' },
+    {
+      key: 'ricePolishingRatio',
+      label: '精米歩合',
+      inputType: 'text',
+      promptHint: '精米歩合、例: "50%"',
+    },
+    {
+      key: 'specificName',
+      label: '特定名称',
+      inputType: 'text',
+      promptHint: '特定名称、例: "純米大吟醸"',
+    },
+  ],
+  'ワイン': [
+    { key: 'grapeVarieties', label: '品種', inputType: 'text', promptHint: '品種' },
+    { key: 'region', label: '産地', inputType: 'text', promptHint: '産地' },
+    { key: 'wineType', label: 'タイプ', inputType: 'text', promptHint: '赤/白/ロゼ/オレンジ等' },
+    {
+      key: 'vintageYear',
+      label: '年（ヴィンテージ）',
+      inputType: 'number',
+      promptHint: '年、西暦数値またはnull',
+    },
+  ],
+  'スパークリングワイン': [
+    { key: 'grapeVarieties', label: '品種', inputType: 'text', promptHint: '品種' },
+    { key: 'region', label: '産地', inputType: 'text', promptHint: '産地' },
+    {
+      key: 'sparklingType',
+      label: 'タイプ・製法',
+      inputType: 'text',
+      promptHint: 'タイプ・製法、例: "白・ブリュット（瓶内二次発酵）"',
+    },
+    {
+      key: 'vintageYear',
+      label: '年（ヴィンテージ）',
+      inputType: 'number',
+      promptHint: '年、西暦数値またはnull。NVはnull',
+    },
+  ],
+  'ウイスキー': [
+    { key: 'distillery', label: '蒸留所', inputType: 'text', promptHint: '蒸留所' },
+    {
+      key: 'ageStatement',
+      label: '熟成年数',
+      inputType: 'text',
+      promptHint: '熟成年数、例: "12年"',
+    },
+  ],
+  'ジン': [
+    { key: 'distillery', label: '蒸留所', inputType: 'text', promptHint: '蒸留所' },
+    { key: 'botanicals', label: '主なボタニカル', inputType: 'text', promptHint: '主なボタニカル' },
+  ],
+  '焼酎': [
+    { key: 'ingredients', label: '原材料', inputType: 'text', promptHint: '原材料' },
+    { key: 'brewery', label: '蔵元', inputType: 'text', promptHint: '蔵元' },
+  ],
+  'ビール': [
+    { key: 'beerStyle', label: 'スタイル', inputType: 'text', promptHint: 'スタイル' },
+    { key: 'brewery', label: '醸造所', inputType: 'text', promptHint: '醸造所' },
+  ],
+  'ブランデー': [
+    { key: 'region', label: '産地', inputType: 'text', promptHint: '産地' },
+    { key: 'grade', label: '等級', inputType: 'text', promptHint: '等級、例: "XO"' },
+  ],
+  'シェリー': [
+    { key: 'sherryType', label: 'タイプ', inputType: 'text', promptHint: 'タイプ、例: "Fino"' },
+    { key: 'bodega', label: 'ボデガ', inputType: 'text', promptHint: 'ボデガ' },
+  ],
+  'ウォッカ': [
+    { key: 'ingredients', label: '原料', inputType: 'text', promptHint: '原料' },
+    { key: 'region', label: '産地', inputType: 'text', promptHint: '産地' },
+  ],
+  '梅酒・果実酒': [
+    { key: 'fruit', label: '主な果実', inputType: 'text', promptHint: '主な果実、例: "南高梅"' },
+    { key: 'baseLiquor', label: 'ベース酒', inputType: 'text', promptHint: 'ベース酒、例: "日本酒"' },
+    { key: 'producer', label: '生産者・蔵元', inputType: 'text', promptHint: '生産者・蔵元' },
+  ],
+  'その他': [],
+};
+
+/**
  * 種類別属性の表示ラベル定義（日本語）
+ * CATEGORY_ATTRIBUTE_DEFS から自動導出し、既存参照との互換性を保つ
  */
 export const CATEGORY_ATTRIBUTE_LABELS: {
   [K in SakeCategory]: Record<string, string>;
-} = {
-  '日本酒': {
-    brewery: '蔵元',
-    ricePolishingRatio: '精米歩合',
-    specificName: '特定名称',
+} = SAKE_CATEGORIES.reduce(
+  (acc, category) => {
+    const labelMap: Record<string, string> = {};
+    for (const def of CATEGORY_ATTRIBUTE_DEFS[category]) {
+      labelMap[def.key] = def.label;
+    }
+    acc[category] = labelMap;
+    return acc;
   },
-  'ワイン': {
-    grapeVarieties: '品種',
-    region: '産地',
-    wineType: 'タイプ',
-    vintageYear: '年（ヴィンテージ）',
-  },
-  'スパークリングワイン': {
-    grapeVarieties: '品種',
-    region: '産地',
-    sparklingType: 'タイプ・製法',
-    vintageYear: '年（ヴィンテージ）',
-  },
-  'ウイスキー': {
-    distillery: '蒸留所',
-    ageStatement: '熟成年数',
-  },
-  'ジン': {
-    distillery: '蒸留所',
-    botanicals: '主なボタニカル',
-  },
-  '焼酎': {
-    ingredients: '原材料',
-    brewery: '蔵元',
-  },
-  'ビール': {
-    beerStyle: 'スタイル',
-    brewery: '醸造所',
-  },
-  'ブランデー': {
-    region: '産地',
-    grade: '等級',
-  },
-  'シェリー': {
-    sherryType: 'タイプ',
-    bodega: 'ボデガ',
-  },
-  'ウォッカ': {
-    ingredients: '原料',
-    region: '産地',
-  },
-  '梅酒・果実酒': {
-    fruit: '主な果実',
-    baseLiquor: 'ベース酒',
-    producer: '生産者・蔵元',
-  },
-  'その他': {},
-};
+  {} as { [K in SakeCategory]: Record<string, string> }
+);
+
+/**
+ * 指定種類の属性メタデータ定義一覧を取得する
+ */
+export function getCategoryAttributeDefs(
+  category: SakeCategory
+): readonly CategoryAttributeFieldDef[] {
+  return CATEGORY_ATTRIBUTE_DEFS[category] ?? [];
+}
 
 /**
  * 渡された文字列が有効な SakeCategory か判定するガード関数
@@ -100,6 +167,37 @@ export function hasVintageYearCategory(
   category: SakeCategory
 ): category is 'ワイン' | 'スパークリングワイン' {
   return category === 'ワイン' || category === 'スパークリングワイン';
+}
+
+/**
+ * 種類別属性をメタデータ定義に沿ってサニタイズ・型正規化する純粋関数
+ * - 許可されたキーのみ保持
+ * - 空文字・null・undefined を除外
+ * - inputType === 'number' の項目は有限数値へ正規化
+ */
+export function sanitizeCategoryAttributes(
+  category: SakeCategory,
+  rawAttributes: Record<string, unknown>
+): CategoryAttributes {
+  const defs = getCategoryAttributeDefs(category);
+  const clean: Record<string, string | number> = {};
+
+  for (const def of defs) {
+    if (!Object.hasOwn(rawAttributes, def.key)) continue;
+    const val = rawAttributes[def.key];
+    if (val === undefined || val === null || val === '') continue;
+
+    if (def.inputType === 'number') {
+      const num = typeof val === 'number' ? val : Number(val);
+      if (Number.isFinite(num)) {
+        clean[def.key] = num;
+      }
+    } else {
+      clean[def.key] = typeof val === 'string' ? val : String(val);
+    }
+  }
+
+  return clean as CategoryAttributes;
 }
 
 /**
@@ -143,4 +241,43 @@ export function migrateCategoryAttributesOnChange(
   }
 
   return nextAttributes;
+}
+
+/**
+ * 種類変更時に userEditedFields を移行する純粋関数
+ * - 新しい種類で無効になる categoryAttributes.* キーを除去
+ * - ワイン → スパークリングワインで wineType が引き継がれた場合は sparklingType 保護を引き継ぐ
+ * - 'category' を手編集済みとして付与
+ */
+export function migrateUserEditedFieldsOnCategoryChange(
+  prevCategory: SakeCategory,
+  nextCategory: SakeCategory,
+  prevFields: Iterable<string>,
+  nextAttributes: Record<string, string | number>
+): Set<string> {
+  const prevSet = new Set(prevFields);
+  const next = new Set<string>();
+
+  for (const field of prevSet) {
+    if (field.startsWith('categoryAttributes.')) {
+      const attrKey = field.slice('categoryAttributes.'.length);
+      if (isAllowedCategoryAttributeKey(nextCategory, attrKey)) {
+        next.add(field);
+      }
+    } else {
+      next.add(field);
+    }
+  }
+
+  if (
+    prevCategory === 'ワイン' &&
+    nextCategory === 'スパークリングワイン' &&
+    prevSet.has('categoryAttributes.wineType') &&
+    Object.hasOwn(nextAttributes, 'sparklingType')
+  ) {
+    next.add('categoryAttributes.sparklingType');
+  }
+
+  next.add('category');
+  return next;
 }
