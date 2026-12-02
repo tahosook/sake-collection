@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { executeFullSync, isSyncInProgress } from '../services/syncService';
+import { executeFullSync, isSyncInProgress, tryAcquireDestructiveSyncLock } from '../services/syncService';
 import { useSyncInProgress } from '../hooks/useSyncInProgress';
 import { SAMPLE_BOTTLES } from '../data/sampleData';
 import { ArrowPathIcon, CloudIcon } from './Icons';
@@ -43,8 +43,14 @@ export const EmptyCollectionBanner: React.FC<EmptyCollectionBannerProps> = ({
   };
 
   const handleResetSampleClick = async () => {
-    if (isAnySyncRunning || isSyncInProgress()) return;
-    await onResetSampleData();
+    if (isAnySyncRunning) return;
+    const releaseLock = tryAcquireDestructiveSyncLock();
+    if (!releaseLock) return;
+    try {
+      await onResetSampleData();
+    } finally {
+      releaseLock();
+    }
   };
 
   return (

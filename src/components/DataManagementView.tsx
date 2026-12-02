@@ -3,7 +3,7 @@ import { BackupData, BottleRecord } from '../types/sake';
 import { ExportBackupBlobResult, ImportBackupResult } from '../storage/db';
 import { validateBackupData } from '../domain/validation';
 import { getTodayDateString } from '../domain/bottleUtils';
-import { isSyncInProgress } from '../services/syncService';
+import { isSyncInProgress, tryAcquireDestructiveSyncLock } from '../services/syncService';
 import { useSyncInProgress } from '../hooks/useSyncInProgress';
 import { formatDateTime } from '../utils/format';
 import { DownloadIcon, UploadIcon } from './Icons';
@@ -169,7 +169,14 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
   // 2b. バックアップ復元の確定実行 (第2段階)
   const handleConfirmImport = async () => {
     if (!pendingImport || isProcessing) return;
-    if (abortIfSyncInProgress()) return;
+    const releaseLock = tryAcquireDestructiveSyncLock();
+    if (!releaseLock) {
+      setStatusMessage({
+        type: 'error',
+        text: '現在クラウド同期が実行中のため操作できません。同期完了後に再度お試しください。',
+      });
+      return;
+    }
     setIsProcessing(true);
     setStatusMessage(null);
 
@@ -195,6 +202,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
         text: `エラーが発生しました: ${err instanceof Error ? err.message : String(err)}`,
       });
     } finally {
+      releaseLock();
       setIsProcessing(false);
     }
   };
@@ -207,7 +215,14 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
         '受入確認用サンプルデータを読み込みますか？\n（現在のデータはサンプルデータで置き換えられます）'
       )
     ) {
-      if (abortIfSyncInProgress()) return;
+      const releaseLock = tryAcquireDestructiveSyncLock();
+      if (!releaseLock) {
+        setStatusMessage({
+          type: 'error',
+          text: '現在クラウド同期が実行中のため操作できません。同期完了後に再度お試しください。',
+        });
+        return;
+      }
       setIsProcessing(true);
       setStatusMessage(null);
       try {
@@ -222,6 +237,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
           text: `サンプルデータの読み込みに失敗しました: ${err instanceof Error ? err.message : String(err)}`,
         });
       } finally {
+        releaseLock();
         setIsProcessing(false);
       }
     }
@@ -235,7 +251,14 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
         'データベース内の全データ（ボトル・写真・メタデータ）を完全に削除しますか？\nこの操作は取り消せません。事前にバックアップの保存をお勧めします。'
       )
     ) {
-      if (abortIfSyncInProgress()) return;
+      const releaseLock = tryAcquireDestructiveSyncLock();
+      if (!releaseLock) {
+        setStatusMessage({
+          type: 'error',
+          text: '現在クラウド同期が実行中のため操作できません。同期完了後に再度お試しください。',
+        });
+        return;
+      }
       setIsProcessing(true);
       setStatusMessage(null);
       try {
@@ -251,6 +274,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
           text: `データの削除中にエラーが発生しました: ${err instanceof Error ? err.message : String(err)}`,
         });
       } finally {
+        releaseLock();
         setIsProcessing(false);
       }
     }

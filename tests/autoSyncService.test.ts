@@ -5,8 +5,10 @@ import {
   triggerAutoSync,
 } from '../src/services/autoSyncService';
 import {
+  DESTRUCTIVE_OPERATION_IN_PROGRESS_ERROR_MESSAGE,
   executeFullSync,
   subscribeSyncState,
+  tryAcquireDestructiveSyncLock,
   SyncResult,
   SyncRuntimeState,
 } from '../src/services/syncService';
@@ -329,5 +331,90 @@ describe('autoSyncService (自動同期オーケストレーター)', () => {
       expect(fgPull.mode).toBe('pull');
     }
     expect(await getLastSyncAt()).toBe('2026-12-02T11:15:00.000Z');
+  });
+
+  it('破壊的操作の共有ロック保持中は自動同期が in_flight としてスキップされ、解放後に再開できること（待機中のレース含む）', async () => {
+    const execSpy = vi.fn<() => Promise<SyncResult>>().mockResolvedValue({
+      success: true,
+      syncedAt: '2026-12-03T00:00:00.000Z',
+      uploadedCount: 0,
+      downloadedCount: 0,
+    });
+
+    const release1 = tryAcquireDestructiveSyncLock();
+    expect(release1).not.toBeNull();
+
+    // 1. ロック保持中に開始された自動同期は即座にスキップされる
+    const skippedDuringLock = await triggerAutoSync('background', {
+      now: () => baseNowMs,
+      isOnline: () => true,
+      getSyncConfig: async () => dummyConfig,
+      isSampleDataLoaded: async () => false,
+      hasUnsyncedLocalChanges: async () => true,
+      getLastSyncAt: async () => null,
+      executeFullSync: execSpy,
+    });
+    expect(skippedDuringLock).toEqual({
+      status: 'skipped',
+      trigger: 'background',
+      reason: 'in_flight',
+    });
+    expect(execSpy).not.toHaveBeenCalled();
+
+    release1!();
+
+    // 2. 事前チェック通過後〜executeFullSync 実行前に破壊的操作がロックを取得した場合もスキップされる
+    let releaseRaceLock: (() => void) | null = null;
+    const skippedOnRace = await triggerAutoSync('background', {
+      now: () => baseNowMs,
+      isOnline: () => true,
+      getSyncConfig: async () => dummyConfig,
+      isSampleDataLoaded: async () => false,
+      hasUnsyncedLocalChanges: async () => {
+        releaseRaceLock = tryAcquireDestructiveSyncLock();
+        return true;
+      },
+      getLastSyncAt: async () => null,
+      executeFullSync: execSpy,
+    });
+    expect(skippedOnRace).toEqual({
+      status: 'skipped',
+      trigger: 'background',
+      reason: 'in_flight',
+    });
+    expect(execSpy).not.toHaveBeenCalled();
+
+    releaseRaceLock!();
+
+    // 3. executeFullSync 側からロックエラーが投げられた場合も failure cooldown にせず in_flight スキップ扱い
+    const skippedOnThrow = await triggerAutoSync('background', {
+      now: () => baseNowMs,
+      isOnline: () => true,
+      getSyncConfig: async () => dummyConfig,
+      isSampleDataLoaded: async () => false,
+      hasUnsyncedLocalChanges: async () => true,
+      getLastSyncAt: async () => null,
+      executeFullSync: async () => {
+        throw new Error(DESTRUCTIVE_OPERATION_IN_PROGRESS_ERROR_MESSAGE);
+      },
+    });
+    expect(skippedOnThrow).toEqual({
+      status: 'skipped',
+      trigger: 'background',
+      reason: 'in_flight',
+    });
+
+    // 4. 解放後（クールダウン汚染なし）に自動同期が正常実行できる
+    const resumed = await triggerAutoSync('background', {
+      now: () => baseNowMs,
+      isOnline: () => true,
+      getSyncConfig: async () => dummyConfig,
+      isSampleDataLoaded: async () => false,
+      hasUnsyncedLocalChanges: async () => true,
+      getLastSyncAt: async () => null,
+      executeFullSync: execSpy,
+    });
+    expect(resumed.status).toBe('synced');
+    expect(execSpy).toHaveBeenCalledTimes(1);
   });
 });
