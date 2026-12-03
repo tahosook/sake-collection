@@ -122,6 +122,50 @@
 - **背景**: 51 PR 蓄積後の全体コードベース・ドキュメント・AI 開発運用監査（`docs/codebase-audit-2026-11-29.md`）により、テスト緑のまま潜伏する UI リセット・画面アンマウント、Access 期限切れ時の SW キャッシュ消失リスク、クロスレイヤー検証不整合が特定された。
 - **採用方針**:
   - `BottleFormModal` / `ReferencePriceEstimateModal` の再初期化条件修正、`useCollection` の初回ロード／再取得分離、`public/sw.js` の `install` 失敗時キャッシュ保護（＋ `pwaPolicy.ts` との挙動一致テスト）、URL 検証共通化（`isValidHttpUrl`）、バックアップファイル名のローカル暦日統一、GAS 写真寸法正整数検証・定数時間比較修正・`Object.create(null)` 統一、`functions/api/sync-config.ts` のエラー情報露出削減を実施した。
-  - なお、`mergePhotoSyncMetas`（`src/domain/syncMerge.ts`）と `gas/Code.gs` 間で「双方とも非 null で異なる `driveFileId` を持つ場合のタイブレーク優先順」は正本ドキュメントに規定がないため推測変更を行わず未決事項として明記した（`getDb()` × `closeDb()` の競合動作も既存テスト契約維持のため現状維持）。
+  - なお、当時未決事項として残した `mergePhotoSyncMetas`（`src/domain/syncMerge.ts`）と `gas/Code.gs` 間の `driveFileId` タイブレーク優先順は、後続の DEC-015（PR #64 `ad3ad58`）にてサーバー優先に統一され解消済み（`getDb()` × `closeDb()` の競合動作は既存テスト契約維持のため現状維持）。
 - **関連 PR**: PR #53（`eb6df02`）
+
+### DEC-013（2026-12-02）: 開発ゲートの 3 段階化・検証パイプライン強化・一覧カード相場目安表示（A-2〜A-4＋PR #56）
+
+- **背景**: 機能追加と監査修正を安全かつ過剰なオーバーヘッドなしで回すため、`AGENTS.md` の仕様・プロセス統一、成果物・整合性検査（`verify:data` / `verify:dist`）の強化、および一覧画面での価格帯俯瞰が求められた。
+- **採用方針**:
+  - 開発・レビューの重さを変更規模に応じたゲート 3 段階（重・中・軽）へ改定し、特定の固定モデル名・人格名に依存しない役割分担および構造・不変条件ベースのテスト方針へ整合させた（`AGENTS.md`、`docs/architecture.md` 現行化）。
+  - 静的データ・型一致（GAS `VALID_CATEGORIES` / `VALID_STATUSES`）・抑制コメント禁止・`dist/` 汚染防止検査を `scripts/verify-data.ts`（`verify:data` / `verify:dist`）として標準検証 6 ステップへ統合し、URL・在庫遷移検証も共通化した。
+  - `BottleCard` へグループ内相場目安サマリー（同額時は `相場目安 ¥X`、異額時は `¥最小〜¥最大`、購入価格とは完全分離）を追加した（`docs/list-reference-price-design.md`）。
+- **関連 PR**: PR #54（`915b87f`）, PR #55（`b6a3fa4`）, PR #56（`2a37823`）
+
+### DEC-014（2026-12-02）: 優先度 B 構造リファクタリングと代表写真限定ロード・ストレージ分割（B-1〜B-4b）
+
+- **背景**: `src/storage/db.ts`、`src/components/BottleFormModal.tsx`、`src/App.tsx` 等の肥大化および一覧表示時の全写真 `dataUrl` 一括読み込みによるメモリ・パフォーマンス負荷を、外部仕様・DB スキーマ・同期プロトコルを変えずに解消する必要があった。
+- **採用方針**:
+  - **B-1〜B-3**: `ModalShell` / `GeminiWizardModal` / `BottleFormModal` セクション分割、`src/domain/bottleForm.ts`・`CATEGORY_ATTRIBUTE_DEFS` 単一正本化、`useBulkOpenSelection`・`EmptyCollectionBanner` 抽出、デッドコード削除を実施した。
+  - **B-4a**: `src/storage/db.ts` を `dbConnection.ts` / `photoStore.ts` / `bottleStore.ts` / `syncStorage.ts` / `backupStorage.ts` へ責務分割し、`db.ts` 互換バレルと `DB_VERSION = 1`・単一トランザクション原子性を維持した。
+  - **B-4b**: `collectListPrimaryPhotoIds`・`getPhotosByIds`・`countPhotos` を導入し、一覧では代表写真 ID のみ差分ロード（`useCollection` `primaryPhotoMap`）し、複数枚写真は詳細・編集時のみ `useBottlePhotos` でオンデマンド取得する方式へ移行した（`docs/audit-b-refactor-design.md`）。
+- **関連 PR**: PR #57（`acc891c`）, PR #58（`ec019ca`）, PR #59（`555cf96`）, PR #60（`cc52b62`）, PR #61（`fd0a69f`）, PR #62（`0ef6c41`）
+
+### DEC-015（2026-12-02）: バックアップ復元時の削除済み写真除外と同期 `driveFileId` タイブレーク統一
+
+- **背景**: バックアップに `deleted: true` 写真が含まれる場合に復元時の `bottles.photoIds` / `primaryPhotoId` 整合性を保つ必要があり、また DEC-012 で保留されていた `driveFileId` タイブレーク仕様を確定する必要があった。
+- **採用方針**:
+  - `importBackupData`（`src/storage/backupStorage.ts`）で復元時に `deleted: true` 写真を除外し、残存写真に合わせて `photoIds` と `primaryPhotoId` を整合清掃する方式を採用した。
+  - `mergePhotoSyncMetas`（`src/domain/syncMerge.ts`）における双方非 null で異なる `driveFileId` 競合時のタイブレークを `remote.driveFileId ?? local.driveFileId ?? null`（サーバー優先）へ統一し、DEC-012 の未決事項を解消した。
+- **関連 PR**: PR #63（`ae8886e`）, PR #64（`ad3ad58`）
+
+### DEC-016（2026-12-02）: 低頻度自動同期の導入（起動・復帰 1 時間間隔＋背景 `dirty` Push）
+
+- **背景**: ローカルファーストと手動「今すぐ同期」 UI を維持したまま、端末間の更新反映をユーザーが毎回意識せずに保てる仕組みが求められた。一方で毎変更直後の即時送信や定期ポーリングによる通信・GAS 負荷増加は避ける必要があった。
+- **採用方針**:
+  - 既存 `executeFullSync()` を変更・複製せず再利用し、同期プロトコル・`gas/Code.gs`・データ形式は一切変更しない。
+  - 起動・フォアグラウンド復帰（`visible`）は `meta.lastSyncAt` から 1 時間経過時のみ実行、バックグラウンド移行（`hidden`）は `meta.syncDirty`（および `pendingDeletedPhotos` / `pendingBackupRestoreAt` フォールバック）が真のときのみ Push 実行する方式とした。
+  - 排他は既存 `isSyncInProgress()`（`syncService.ts`）に統一し、接続設定未保存・オフライン・サンプルデータ読み込み時・失敗後 5 分クールダウン中は静かにスキップし UI をブロックしない（`docs/auto-sync-design.md`）。
+- **関連 PR**: PR #65（`df9a8a7`）, PR #66（`9673c23`）, PR #67（`afbd899`）
+
+### DEC-017（2026-12-03）: 2026-12-02 全体監査と修正パッケージ 1・2 の実施
+
+- **背景**: 自動同期・リファクタリング完了後の `main`（`afbd899`）を対象に、コードベース品質・文書ドリフト・Gemini 相談プロンプトコストの 3 観点で全体監査を実施した（`docs/codebase-audit-2026-12-02.md`）。
+- **採用方針**:
+  - **修正パッケージ 1（同期・UI 整合・メモリ負荷）**: `sync_metadata` / 写真同期準備で全写真 `dataUrl` を不要ロードしない軽量メタ読込（`R-M3`）、サンプル入りバックアップ復元時の `pendingBackupRestoreAt` 残留解消（`R-S9`）、`clearAll()` 後の `SyncSection` / `syncConfig` 状態整合（`R-M1`）、`useSyncInProgress` 導入による自動同期中と破壊的操作／空端末復元の排他保護（`R-M2`）、復元確認時の削除済み写真除外カウント（`R-S8`）、詳細ギャラリー代表表示初期位置（`R-M4`）および本数調整編集中リセット防止（`R-S3`）を実施した（`docs/audit-fix-package1-design.md`）。
+  - **修正パッケージ 2（Gemini 相談プロンプト最適化）**: 正確さ原則・4 部構成・購入価格分離・取り込み JSON 後方互換を維持したまま、JSON 抽出堅牢化と数値単位文字列の警告付き正規化・登録プロンプト軽量化・7 本超過時先頭 6 本部分取り込み（`C-S2`, `C-M2`, `C-S3`）、解説修正プロンプトの対象外セクション・既知 URL エコー削減と部分 `null` 救済（`C-M3`）、相場再推定の失敗形式・`fetchedDate` 削減（`C-S1`）、食事ペアリング相談の 60 グループ閾値・未開封要約抑制・45 字制限・重複排除（`C-M1`, `C-N1`）および構造ベーステスト置換（`C-Dev-S1`）を完了した（`docs/audit-fix-package2-design.md`）。
+- **関連 PR**: PR #68（`0deaa38`）, PR #69（`640edce`）〜PR #72（`a8780f3`）, PR #73（`e208a52`）〜PR #76（`739354e`）
+
 
