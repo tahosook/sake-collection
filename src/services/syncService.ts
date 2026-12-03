@@ -15,6 +15,7 @@
  */
 
 import {
+  BottleRecord,
   PhotoRecord,
   PhotoSyncMeta,
   SyncConnectionConfig,
@@ -45,7 +46,7 @@ import {
   hasSampleDataRecords,
   toPhotoSyncMeta,
 } from '../domain/syncMerge';
-import { validatePhotoRecord } from '../domain/validation';
+import { validateBottleRecord, validatePhotoRecord } from '../domain/validation';
 
 export type SyncStep =
   | 'idle'
@@ -544,9 +545,27 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
     throw new Error(errMsg);
   }
 
+  if (!Array.isArray(metaResponse.bottles) || !Array.isArray(metaResponse.photoMetas)) {
+    const errMsg = 'サーバーから受信したメタデータの形式が不正です';
+    notify('error', errMsg);
+    throw new Error(errMsg);
+  }
+
+  // 受信したボトルレコードの厳密スキーマ検証 (fail-closed)
+  const validatedBottles: BottleRecord[] = [];
+  for (let i = 0; i < metaResponse.bottles.length; i++) {
+    const valRes = validateBottleRecord(metaResponse.bottles[i], i);
+    if (!valRes.success) {
+      const errMsg = `受信したボトルレコードが不正です: ${valRes.error}`;
+      notify('error', errMsg);
+      throw new Error(errMsg);
+    }
+    validatedBottles.push(valRes.data);
+  }
+
   // クライアント側ドメイン計算で双方向整合性を正規化
   const reconciled = reconcilePhotosWithBottles({
-    mergedBottles: metaResponse.bottles,
+    mergedBottles: validatedBottles,
     localPhotos: allPhotoEntries,
     remotePhotoMetas: metaResponse.photoMetas,
     pendingDeletedPhotos,
@@ -732,7 +751,7 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
   }
 
   const commitOut = await commitSyncResultToDb({
-    bottles: metaResponse.bottles,
+    bottles: validatedBottles,
     photosToPurge: reconciled.photosToPurgeFromLocal,
     photosToUpsert: finalPhotosToUpsert,
     syncedAtIso: metaResponse.syncedAt,
