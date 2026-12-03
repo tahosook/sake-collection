@@ -5,13 +5,38 @@ import {
   fetchAutoSyncConfig,
   subscribeSyncState,
   testSyncConnection,
+  SyncError,
   SyncProgress,
 } from '../services/syncService';
 import { useSyncInProgress } from '../hooks/useSyncInProgress';
 import { getSyncConfig, saveSyncConfig, getLastSyncAt } from '../storage/db';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { formatDateTime } from '../utils/format';
 import { DismissibleBanner } from './DismissibleBanner';
-import { CloudIcon, ArrowPathIcon, SettingsIcon, ChevronDownIcon } from './Icons';
+import { CloudIcon, ArrowPathIcon, SettingsIcon, ChevronDownIcon, CopyIcon } from './Icons';
+
+const MASS_DELETE_OVERRIDE_TTL_MS = 15 * 60 * 1000;
+
+interface MassDeleteOverrideDraft {
+  token: string;
+  propertyValue: string;
+  expiresAtIso: string;
+}
+
+function generateMassDeleteOverrideDraft(): MassDeleteOverrideDraft {
+  if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+    throw new Error('このブラウザでは安全な一時解除コードを生成できません。');
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const token = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const expiresAtIso = new Date(Date.now() + MASS_DELETE_OVERRIDE_TTL_MS).toISOString();
+  return {
+    token,
+    propertyValue: `${token}|${expiresAtIso}`,
+    expiresAtIso,
+  };
+}
 
 export interface SyncSectionProps {
   onSyncComplete?: () => Promise<void> | void;
@@ -53,6 +78,16 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
   const [isTesting, setIsTesting] = useState<boolean>(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [isFetchingAuto, setIsFetchingAuto] = useState<boolean>(false);
+
+  // 大量削除ガード発火時の案内・一時許可コード（インメモリ state のみ・永続化禁止）
+  const [showMassDeleteGuide, setShowMassDeleteGuide] = useState<boolean>(false);
+  const [isMassDeleteGuideOpen, setIsMassDeleteGuideOpen] = useState<boolean>(false);
+  const [overrideDraft, setOverrideDraft] = useState<MassDeleteOverrideDraft | null>(null);
+  const [overrideCopyFeedback, setOverrideCopyFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
   const configUpdatedAtRef = useRef<string | undefined>(undefined);
   configUpdatedAtRef.current = config?.updatedAt;
   const isMountedRef = useRef<boolean>(true);
@@ -112,6 +147,10 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
     setPassphraseInput('');
     setTestResult(null);
     setBannerMessage(null);
+    setShowMassDeleteGuide(false);
+    setIsMassDeleteGuideOpen(false);
+    setOverrideDraft(null);
+    setOverrideCopyFeedback(null);
 
     void loadInitialState();
   }, [resetSignal, loadInitialState]);
@@ -169,19 +208,32 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
     return formatDateTime(isoString);
   };
 
-  // 1. 今すぐ同期
-  const handleSyncNow = async () => {
+  // 1. 今すぐ同期（通常同期 / 一時許可による 1 回限り同期）
+  const runSyncOperation = async (overrideToken?: string) => {
     if (isAnySyncRunning) return;
+    const isOverrideSync = typeof overrideToken === 'string' && overrideToken.length > 0;
     setIsSyncing(true);
-    setProgress({ step: 'resolving_config', message: '同期を開始中...' });
+    setProgress({
+      step: 'resolving_config',
+      message: isOverrideSync ? '一時許可で同期を開始中...' : '同期を開始中...',
+    });
     setBannerMessage(null);
+    if (!isOverrideSync) {
+      setShowMassDeleteGuide(false);
+      setIsMassDeleteGuideOpen(false);
+      setOverrideDraft(null);
+      setOverrideCopyFeedback(null);
+    }
 
     try {
       const res = await executeFullSync({
         onProgress: (p) => setProgress(p),
+        ...(isOverrideSync ? { massDeleteOverrideToken: overrideToken } : {}),
       });
 
       setLastSyncAt(res.syncedAt);
+      setShowMassDeleteGuide(false);
+      setIsMassDeleteGuideOpen(false);
       const notes: string[] = [];
       if (res.hasPendingLocalChanges) {
         notes.push(
@@ -205,13 +257,56 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
         type: 'error',
         text: `同期に失敗しました: ${err instanceof Error ? err.message : String(err)}`,
       });
+      if (err instanceof SyncError && err.errorCode === 'MASS_DELETE_BLOCKED') {
+        setShowMassDeleteGuide(true);
+      }
     } finally {
       await refreshSyncConfigIfChanged(() => isMountedRef.current);
       if (isMountedRef.current) {
+        if (isOverrideSync) {
+          setOverrideDraft(null);
+          setOverrideCopyFeedback(null);
+        }
         setIsSyncing(false);
         setProgress(null);
       }
     }
+  };
+
+  const handleSyncNow = () => runSyncOperation();
+
+  const handleGenerateOverrideCode = async () => {
+    try {
+      const draft = generateMassDeleteOverrideDraft();
+      setOverrideDraft(draft);
+      const copied = await copyTextToClipboard(draft.propertyValue);
+      if (!isMountedRef.current) return;
+      setOverrideCopyFeedback(
+        copied
+          ? {
+              ok: true,
+              message:
+                '一時許可の値をコピーしました（有効期限: 15分）。GAS のスクリプトプロパティ MASS_DELETE_OVERRIDE に貼り付けてください。',
+            }
+          : {
+              ok: false,
+              message:
+                '自動コピーに失敗しました。下の値を手動でコピーして GAS の MASS_DELETE_OVERRIDE に貼り付けてください。',
+            }
+      );
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      setOverrideDraft(null);
+      setOverrideCopyFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : '一時解除コードの生成に失敗しました。',
+      });
+    }
+  };
+
+  const handleSyncWithOverride = () => {
+    if (!overrideDraft) return;
+    void runSyncOperation(overrideDraft.token);
   };
 
   // 2. サーバーから設定を再取得 (Pages Functions 自動取得)
@@ -337,6 +432,132 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
           onDismiss={() => setBannerMessage(null)}
           dismissAriaLabel="バナーを閉じる"
         />
+      )}
+
+      {/* MASS_DELETE_BLOCKED 検知時のみ表示: 折りたたみ案内パネル */}
+      {showMassDeleteGuide && (
+        <div className="bg-white rounded-2xl border border-amber-300 shadow-sm overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setIsMassDeleteGuideOpen((prev) => !prev)}
+            aria-expanded={isMassDeleteGuideOpen}
+            className="w-full min-h-touch py-3 px-4 bg-amber-50/80 hover:bg-amber-50 active:bg-amber-100/70 flex items-center justify-between text-xs font-bold text-amber-950 transition text-left"
+          >
+            <span>大量削除の安全保護が働いた場合の対処</span>
+            <span
+              className={`transform transition-transform text-amber-700 shrink-0 ${
+                isMassDeleteGuideOpen ? 'rotate-180' : ''
+              }`}
+            >
+              <ChevronDownIcon className="w-4 h-4" />
+            </span>
+          </button>
+
+          {isMassDeleteGuideOpen && (
+            <div className="p-4 space-y-4 border-t border-amber-200 text-xs text-stone-700 leading-relaxed">
+              {/* 最優先警告 */}
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 space-y-1">
+                <p className="font-bold">⚠️ 心当たりがない場合（最優先の警告）</p>
+                <p>
+                  大量の削除に身に覚えがない場合は、合言葉（SYNC_PASSPHRASE）が漏洩している可能性があります。
+                  同期を続行せず、直ちに Google スプレッドシート（sake-collection-db）および Drive のゴミ箱を確認し、
+                  合言葉の変更と緊急対応を行ってください。
+                </p>
+              </div>
+
+              {/* 正規操作の手順案内 */}
+              <div className="space-y-3">
+                <p className="font-bold text-stone-900">
+                  正規操作（まとめ削除・古いバックアップ復元）で同期を進める手順
+                </p>
+
+                <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-2.5">
+                  <p className="font-bold text-stone-800">
+                    1. 一時解除コードを生成してコピーする
+                  </p>
+                  <p className="text-stone-600">
+                    16バイト（32桁）の一時解除コードと 15 分後の有効期限（&lt;token&gt;|&lt;ISO UTC&gt;）を生成します。
+                    生成したコードはこの画面のメモリ内のみに保持され、端末には保存されません。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleGenerateOverrideCode}
+                    disabled={isAnySyncRunning}
+                    className="w-full min-h-touch px-3 py-2 bg-white hover:bg-stone-100 text-stone-900 border border-stone-300 font-bold text-xs rounded-lg transition flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    <CopyIcon className="w-4 h-4 text-stone-600" />
+                    <span>一時解除コードを生成してコピー</span>
+                  </button>
+
+                  {overrideCopyFeedback && (
+                    <div
+                      className={`p-2.5 rounded-lg border text-[11px] leading-relaxed ${
+                        overrideCopyFeedback.ok
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-amber-50 border-amber-200 text-amber-950'
+                      }`}
+                    >
+                      {overrideCopyFeedback.message}
+                    </div>
+                  )}
+
+                  {overrideDraft && (
+                    <div className="space-y-1 pt-0.5">
+                      <label
+                        htmlFor="mass-delete-override-value"
+                        className="block text-[11px] font-bold text-stone-700"
+                      >
+                        MASS_DELETE_OVERRIDE に設定する値（メモリ保持中）
+                      </label>
+                      <input
+                        id="mass-delete-override-value"
+                        type="text"
+                        readOnly
+                        value={overrideDraft.propertyValue}
+                        onFocus={(e) => e.currentTarget.select()}
+                        className="w-full text-[11px] font-mono px-2.5 py-2 rounded-lg border border-stone-300 bg-white text-stone-800"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-1">
+                  <p className="font-bold text-stone-800">
+                    2. GAS エディタでスクリプト プロパティを設定する
+                  </p>
+                  <p className="text-stone-600">
+                    Google Apps Script エディタ（sake-collection-sync）＞「プロジェクトの設定」＞「スクリプト プロパティ」を開き、
+                    キー名 <code className="font-mono font-bold text-stone-800">MASS_DELETE_OVERRIDE</code> に
+                    コピーした値を貼り付けて保存してください。
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-2.5">
+                  <p className="font-bold text-stone-800">
+                    3. アプリへ戻り 1 回だけ同期する
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleSyncWithOverride}
+                    disabled={isAnySyncRunning || !overrideDraft}
+                    className="w-full min-h-touch px-3 py-2.5 bg-amber-700 hover:bg-amber-800 active:bg-amber-900 disabled:bg-stone-300 disabled:text-stone-500 text-white font-bold text-xs rounded-lg transition flex items-center justify-center gap-2"
+                  >
+                    <ArrowPathIcon className="w-4 h-4" />
+                    <span>一時許可で 1 回だけ同期する</span>
+                  </button>
+                  <p className="text-[11px] text-stone-500">
+                    同期の完了・失敗を問わず、この画面が保持している一時解除コードは実行後に自動破棄されます。
+                  </p>
+                </div>
+              </div>
+
+              {/* 補助案内 */}
+              <p className="text-[11px] text-stone-500 pt-1 border-t border-stone-200">
+                ※ 件数が少ない場合は、一時許可を使わずに数本ずつ日を分けて小分けに同期する運用も選べます。
+              </p>
+            </div>
+          )}
+        </div>
       )}
 
       {/* 常時表示: クラウド同期カード */}

@@ -7,6 +7,7 @@ import {
   extractGasErrorMessage,
   isDestructiveOperationInProgress,
   tryAcquireDestructiveSyncLock,
+  SyncError,
   SyncProgress,
   OFFLINE_SYNC_ERROR_MESSAGE,
   OFFLINE_CONFIG_ERROR_MESSAGE,
@@ -14,6 +15,10 @@ import {
   SYNC_IN_PROGRESS_ERROR_MESSAGE,
   DESTRUCTIVE_OPERATION_IN_PROGRESS_ERROR_MESSAGE,
 } from '../src/services/syncService';
+import {
+  resetAutoSyncFailureCooldown,
+  triggerAutoSync,
+} from '../src/services/autoSyncService';
 import {
   getDb,
   closeDb,
@@ -2272,6 +2277,271 @@ describe('同期クライアントサービス統合テスト (PR #13)', () => {
       expect(await getPendingRemotePhotos()).toEqual({
         [bottleId]: { photoIds: [pendingPhotoId], primaryPhotoId: pendingPhotoId },
       });
+    });
+  });
+
+  describe('新規 1 (Opus 再監査 PR 5): 大量削除一時許可クライアント結合・互換テスト', () => {
+    const sharedConfig: SyncConnectionConfig = {
+      gasUrl: 'https://mock-gas.local/sync',
+      passphrase: 'reaudit-pr5-test-passphrase-32ch',
+      source: 'manual',
+      updatedAt: '2026-12-03T09:00:00.000Z',
+    };
+
+    it('1. 正規のまとめ削除で MASS_DELETE_BLOCKED 停止 → MASS_DELETE_OVERRIDE 設定後に 1 回限り同期完遂 → 2 回目同トークン拒否', async () => {
+      const harness = createGasTestHarness({
+        passphrase: sharedConfig.passphrase,
+        nowIso: '2026-12-03T10:00:00.000Z',
+      });
+
+      globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        const payload = JSON.parse(init?.body as string) as unknown;
+        const gasRes = harness.post(payload);
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => gasRes,
+        } as Response);
+      });
+
+      await saveSyncConfig(sharedConfig);
+
+      // 10本のアクティブボトル（うち先頭2本は写真付き）を登録して初回同期
+      const tInit = '2026-12-03T09:30:00.000Z';
+      const bottleIds: string[] = [];
+      const drivePhotoIds: string[] = [];
+      for (let i = 1; i <= 10; i++) {
+        const suffix = String(i).padStart(4, '0');
+        const bottleId = `00000000-0000-4000-8000-00000000${suffix}`;
+        bottleIds.push(bottleId);
+        if (i <= 2) {
+          const photoId = `11111111-0000-4000-8000-00000000${suffix}`;
+          drivePhotoIds.push(photoId);
+          await saveBottleWithPhotos(
+            createTestBottle({
+              id: bottleId,
+              name: `整理対象酒${i}`,
+              photoIds: [photoId],
+              primaryPhotoId: photoId,
+              createdAt: tInit,
+              updatedAt: tInit,
+            }),
+            [
+              createTestPhotoRecord({
+                id: photoId,
+                bottleId,
+                driveFileId: null,
+                createdAt: tInit,
+                updatedAt: tInit,
+              }),
+            ]
+          );
+        } else {
+          await saveBottleWithPhotos(
+            createTestBottle({
+              id: bottleId,
+              name: `整理対象酒${i}`,
+              createdAt: tInit,
+              updatedAt: tInit,
+            }),
+            []
+          );
+        }
+      }
+
+      const initialSync = await executeFullSync({ config: sharedConfig });
+      expect(initialSync.success).toBe(true);
+      expect(initialSync.uploadedCount).toBe(2);
+      const driveIdsBefore = [
+        (await getPhoto(drivePhotoIds[0]!))?.driveFileId,
+        (await getPhoto(drivePhotoIds[1]!))?.driveFileId,
+      ];
+      expect(driveIdsBefore.every((id) => typeof id === 'string' && id.length > 0)).toBe(true);
+
+      // ローカルで 8 本をまとめ削除（10本中8本 > 過半数・5本以上）
+      const tDelete = '2026-12-03T09:50:00.000Z';
+      for (let i = 0; i < 8; i++) {
+        await deleteBottle(bottleIds[i]!, tDelete);
+      }
+
+      // 通常同期では SyncError (errorCode === 'MASS_DELETE_BLOCKED') で停止すること
+      let blockedError: unknown;
+      try {
+        await executeFullSync({ config: sharedConfig });
+      } catch (err) {
+        blockedError = err;
+      }
+      expect(blockedError).toBeInstanceOf(Error);
+      expect(blockedError).toBeInstanceOf(SyncError);
+      expect((blockedError as SyncError).errorCode).toBe('MASS_DELETE_BLOCKED');
+
+      // GAS 側の状態は変わらず 10 本アクティブ・Drive ファイルも未ゴミ箱のまま保護されていること
+      const pingBlocked = harness.post<{ ok: boolean; counts: { bottlesActive: number } }>({
+        action: 'ping',
+        passphrase: sharedConfig.passphrase,
+      });
+      expect(pingBlocked.counts.bottlesActive).toBe(10);
+      expect(harness.getDriveFile(driveIdsBefore[0]!)?.trashed).toBe(false);
+
+      // 所有者が GAS スクリプトプロパティ MASS_DELETE_OVERRIDE を設定し、クライアントから 1 回だけ同期
+      const overrideToken = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+      harness.properties['MASS_DELETE_OVERRIDE'] = `${overrideToken}|2026-12-03T10:15:00.000Z`;
+
+      const overrideSync = await executeFullSync({
+        config: sharedConfig,
+        massDeleteOverrideToken: overrideToken,
+      });
+      expect(overrideSync.success).toBe(true);
+
+      // ローカル・サーバー整合・バックアップ検証・一時許可自動消費を確認
+      const localActiveBottles = await getAllBottles(false);
+      const localAllBottles = await getAllBottles(true);
+      expect(localActiveBottles).toHaveLength(2);
+      expect(localAllBottles).toHaveLength(10);
+      expect(validateBackupData(await exportBackupData()).success).toBe(true);
+
+      const pingAfter = harness.post<{ ok: boolean; counts: { bottlesActive: number } }>({
+        action: 'ping',
+        passphrase: sharedConfig.passphrase,
+      });
+      expect(pingAfter.counts.bottlesActive).toBe(2);
+      expect(harness.properties['MASS_DELETE_OVERRIDE']).toBeUndefined();
+      expect(harness.getDriveFile(driveIdsBefore[0]!)?.trashed).toBe(true);
+      expect(harness.getDriveFile(driveIdsBefore[1]!)?.trashed).toBe(true);
+
+      // 同じトークンで 2 回目を送信しても MASS_DELETE_OVERRIDE_INVALID で拒否されること
+      let replayError: unknown;
+      try {
+        await executeFullSync({
+          config: sharedConfig,
+          massDeleteOverrideToken: overrideToken,
+        });
+      } catch (err) {
+        replayError = err;
+      }
+      expect(replayError).toBeInstanceOf(SyncError);
+      expect((replayError as SyncError).errorCode).toBe('MASS_DELETE_OVERRIDE_INVALID');
+    });
+
+    it('2. 通常同期および自動同期のペイロード完全互換: massDeleteOverrideToken 未指定時はキー自体を送らず、指定時も ping/写真通信には含めないこと', async () => {
+      resetAutoSyncFailureCooldown();
+      await saveSyncConfig(sharedConfig);
+
+      const bottleId = '00000000-0000-4000-8000-000000007201';
+      const photoId = '11111111-0000-4000-8000-000000007201';
+      const t1 = '2026-12-03T09:30:00.000Z';
+      const bottle = createTestBottle({
+        id: bottleId,
+        name: '互換確認酒',
+        photoIds: [photoId],
+        primaryPhotoId: photoId,
+        createdAt: t1,
+        updatedAt: t1,
+      });
+      const photo = createTestPhotoRecord({
+        id: photoId,
+        bottleId,
+        driveFileId: null,
+        createdAt: t1,
+        updatedAt: t1,
+      });
+      await saveBottleWithPhotos(bottle, [photo]);
+
+      const capturedPayloads: Array<Record<string, unknown>> = [];
+      globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        const parsed = JSON.parse(init?.body as string) as Record<string, unknown>;
+        capturedPayloads.push(parsed);
+        if (parsed['action'] === 'ping') {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              appIdentifier: 'sake-collection',
+              serverTime: '2026-12-03T10:00:00.000Z',
+            }),
+          } as Response);
+        }
+        if (parsed['action'] === 'sync_metadata') {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              bottles: [bottle],
+              photoMetas: [
+                {
+                  id: photo.id,
+                  bottleId: photo.bottleId,
+                  mimeType: photo.mimeType,
+                  width: photo.width,
+                  height: photo.height,
+                  byteSize: photo.byteSize,
+                  contentHash: photo.contentHash,
+                  driveFileId: null,
+                  createdAt: photo.createdAt,
+                  updatedAt: photo.updatedAt,
+                  deleted: false,
+                },
+              ],
+              photosToUpload: [photo.id],
+              syncedAt: '2026-12-03T10:00:00.000Z',
+            }),
+          } as Response);
+        }
+        if (parsed['action'] === 'upload_photo') {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              photoId: photo.id,
+              driveFileId: 'drive-7201',
+              deduplicated: false,
+            }),
+          } as Response);
+        }
+        throw new Error(`Unexpected action: ${String(parsed['action'])}`);
+      });
+
+      // (a) 通常同期 (massDeleteOverrideToken 未指定)
+      const normalRes = await executeFullSync({ config: sharedConfig });
+      expect(normalRes.success).toBe(true);
+      const normalSyncMeta = capturedPayloads.find((p) => p['action'] === 'sync_metadata');
+      expect(normalSyncMeta).toBeDefined();
+      expect(
+        Object.prototype.hasOwnProperty.call(normalSyncMeta, 'massDeleteOverrideToken')
+      ).toBe(false);
+
+      // (b) 自動同期経路からも massDeleteOverrideToken は一切送信されないこと
+      capturedPayloads.length = 0;
+      const autoRes = await triggerAutoSync('foreground', {
+        now: () => Date.parse('2026-12-03T12:00:00.000Z'),
+        isOnline: () => true,
+      });
+      expect(autoRes.status).toBe('synced');
+      const autoSyncMeta = capturedPayloads.find((p) => p['action'] === 'sync_metadata');
+      expect(autoSyncMeta).toBeDefined();
+      expect(
+        Object.prototype.hasOwnProperty.call(autoSyncMeta, 'massDeleteOverrideToken')
+      ).toBe(false);
+
+      // (c) 明示的 override 指定時: sync_metadata のみに含まれ、upload_photo には含まれないこと
+      capturedPayloads.length = 0;
+      await saveBottleWithPhotos(bottle, [{ ...photo, driveFileId: null }]);
+      await executeFullSync({
+        config: sharedConfig,
+        massDeleteOverrideToken: '0123456789abcdef0123456789abcdef',
+      });
+      const overrideSyncMeta = capturedPayloads.find((p) => p['action'] === 'sync_metadata');
+      const overrideUpload = capturedPayloads.find((p) => p['action'] === 'upload_photo');
+      expect(overrideSyncMeta?.['massDeleteOverrideToken']).toBe(
+        '0123456789abcdef0123456789abcdef'
+      );
+      expect(
+        overrideUpload &&
+          Object.prototype.hasOwnProperty.call(overrideUpload, 'massDeleteOverrideToken')
+      ).toBe(false);
     });
   });
 });

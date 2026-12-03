@@ -103,6 +103,22 @@ export interface GasErrorLike {
   errorCode?: string;
 }
 
+/**
+ * GAS バックエンドが返したエラー応答（errorCode 付き）を表す例外クラス
+ */
+export class SyncError extends Error {
+  readonly errorCode?: string;
+
+  constructor(message: string, errorCode?: string) {
+    super(message);
+    this.name = 'SyncError';
+    if (errorCode !== undefined) {
+      this.errorCode = errorCode;
+    }
+    Object.setPrototypeOf(this, SyncError.prototype);
+  }
+}
+
 export const OFFLINE_SYNC_ERROR_MESSAGE =
   'オフラインまたは通信エラーのため同期できません。通信環境の良い場所で再度お試しください。（手元のデータは端末内に保存されています）';
 export const OFFLINE_CONFIG_ERROR_MESSAGE =
@@ -364,6 +380,8 @@ export async function testSyncConnection(config: SyncConnectionConfig): Promise<
 export interface ExecuteFullSyncOptions {
   config?: SyncConnectionConfig;
   onProgress?: (progress: SyncProgress) => void;
+  /** 明示的な UI 操作から 1 回限り渡される大量削除一時解除トークン（通常・自動同期では渡さない） */
+  massDeleteOverrideToken?: string;
 }
 
 /**
@@ -493,7 +511,7 @@ function createGasCaller(
       if (!autoRes.success) {
         const errMsg = `${extractGasErrorMessage(firstRes, '認証に失敗しました（合言葉が正しくありません）')}（設定自動再取得失敗: ${autoRes.error ?? '不明なエラー'}）`;
         notify('error', errMsg);
-        throw new Error(errMsg);
+        throw new SyncError(errMsg, firstRes.errorCode);
       }
       if (autoRes.config) {
         const changed =
@@ -542,7 +560,7 @@ async function prepareLocalSyncContext(
     if (!pingRes.ok) {
       const errMsg = extractGasErrorMessage(pingRes, 'サーバー時刻の確認に失敗しました');
       notify('error', errMsg);
-      throw new Error(errMsg);
+      throw new SyncError(errMsg, pingRes.errorCode);
     }
 
     consumedBackupRestoreAt = pendingBackupRestoreAt;
@@ -626,7 +644,8 @@ function mergePendingRemotePhotosForSync(
 async function runPhase1SyncMetadata(
   runGasWithAutoReauth: RunGasWithAutoReauth,
   localCtx: LocalSyncContext,
-  notify: SyncNotify
+  notify: SyncNotify,
+  massDeleteOverrideToken?: string
 ): Promise<Phase1SyncMetadataResult> {
   notify('phase1_metadata', 'ボトル情報を同期中...');
   const localPhotoMetas: PhotoSyncMeta[] = localCtx.allPhotoEntries.map(toPhotoSyncMeta);
@@ -635,6 +654,10 @@ async function runPhase1SyncMetadata(
     localCtx.allBottles,
     pendingRemotePhotos
   );
+  const overrideToken =
+    typeof massDeleteOverrideToken === 'string' && massDeleteOverrideToken.trim().length > 0
+      ? massDeleteOverrideToken.trim()
+      : undefined;
 
   const metaResponse = await runGasWithAutoReauth<SyncMetadataRequest, SyncMetadataResponse>(
     (passphrase) => ({
@@ -644,13 +667,14 @@ async function runPhase1SyncMetadata(
       bottles: bottlesForSync,
       photoMetas: localPhotoMetas,
       pendingDeletedPhotos: localCtx.pendingDeletedPhotos,
+      ...(overrideToken ? { massDeleteOverrideToken: overrideToken } : {}),
     })
   );
 
   if (!metaResponse.ok) {
     const errMsg = extractGasErrorMessage(metaResponse, 'メタデータの同期に失敗しました');
     notify('error', errMsg);
-    throw new Error(errMsg);
+    throw new SyncError(errMsg, metaResponse.errorCode);
   }
 
   if (!Array.isArray(metaResponse.bottles) || !Array.isArray(metaResponse.photoMetas)) {
@@ -741,7 +765,7 @@ async function runPhase2UploadPhotos(
       if (!uploadRes.ok || !uploadRes.driveFileId) {
         const errMsg = extractGasErrorMessage(uploadRes, `写真 (${pid}) のアップロードに失敗しました`);
         notify('error', errMsg);
-        throw new Error(errMsg);
+        throw new SyncError(errMsg, uploadRes.errorCode);
       }
 
       // 1枚成功するごとにローカル IndexedDB に即時保存 (レジューム対応)
@@ -835,7 +859,7 @@ async function runPhase3DownloadPhotos(
       if (!downloadRes.ok || !Array.isArray(downloadRes.photos)) {
         const errMsg = extractGasErrorMessage(downloadRes, '写真のダウンロードに失敗しました');
         notify('error', errMsg);
-        throw new Error(errMsg);
+        throw new SyncError(errMsg, downloadRes.errorCode);
       }
 
       // 受信した写真の厳密検証
@@ -920,7 +944,7 @@ async function runPhase4CommitSync(
 }
 
 async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise<SyncResult> {
-  const { onProgress } = options;
+  const { onProgress, massDeleteOverrideToken } = options;
 
   const notify: SyncNotify = (step, message, current, total) => {
     if (onProgress) {
@@ -936,7 +960,12 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
   const localCtx = await prepareLocalSyncContext(runGasWithAutoReauth, notify);
 
   // 3. Phase 1〜4 順次実行
-  const phase1Result = await runPhase1SyncMetadata(runGasWithAutoReauth, localCtx, notify);
+  const phase1Result = await runPhase1SyncMetadata(
+    runGasWithAutoReauth,
+    localCtx,
+    notify,
+    massDeleteOverrideToken
+  );
   const uploadedCount = await runPhase2UploadPhotos(
     runGasWithAutoReauth,
     phase1Result,
