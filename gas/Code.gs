@@ -33,6 +33,9 @@ var MASS_DELETE_WINDOW_MS = 24 * 60 * 60 * 1000; // 24時間スライディン�
 var MASS_DELETE_MAX_BOTTLES_PER_WINDOW = 20;      // 24時間あたりの累積ボトル論理削除上限
 var MASS_TRASH_MAX_FILES_PER_WINDOW = 20;         // 24時間あたりの累積 Drive ゴミ箱移動上限
 var SYNC_META_DELETION_WINDOW_LOG_KEY = 'deletionWindowLog';
+var MASS_DELETE_OVERRIDE_PROPERTY = 'MASS_DELETE_OVERRIDE';
+var MASS_DELETE_OVERRIDE_MIN_TOKEN_LEN = 16;
+var MASS_DELETE_OVERRIDE_MAX_TTL_MS = 60 * 60 * 1000; // 最大60分
 
 var VALID_CATEGORIES = [
   '日本酒',
@@ -382,6 +385,13 @@ function validateSyncMetadataRequest(request, nowMs) {
   if (request.pendingDeletedPhotos !== undefined && !Array.isArray(request.pendingDeletedPhotos)) {
     return makePayloadError('INVALID_PAYLOAD', 'pendingDeletedPhotos は配列である必要があります');
   }
+  if (
+    request.massDeleteOverrideToken !== undefined &&
+    request.massDeleteOverrideToken !== null &&
+    typeof request.massDeleteOverrideToken !== 'string'
+  ) {
+    return makePayloadError('INVALID_PAYLOAD', 'massDeleteOverrideToken は文字列である必要があります');
+  }
 
   var pendingDeletedPhotos = request.pendingDeletedPhotos || [];
   if (request.bottles.length > MAX_BOTTLES_PER_SYNC) {
@@ -520,6 +530,73 @@ function validateDownloadPhotosRequest(request) {
 
 function isNonNegativeInteger(val) {
   return typeof val === 'number' && Number.isInteger(val) && Number.isFinite(val) && val >= 0;
+}
+
+/**
+ * 大量削除一時許可（スクリプトプロパティ MASS_DELETE_OVERRIDE = "<token>|<expiresAtIso>"）の検証 (新規1)
+ */
+function verifyMassDeleteOverride(providedToken, nowMs) {
+  if (providedToken === undefined || providedToken === null || providedToken === '') {
+    return { ok: true, authorized: false };
+  }
+
+  var props = PropertiesService.getScriptProperties();
+  var rawProp = props.getProperty(MASS_DELETE_OVERRIDE_PROPERTY);
+  if (typeof rawProp !== 'string' || rawProp.trim().length === 0) {
+    return makePayloadError(
+      'MASS_DELETE_OVERRIDE_INVALID',
+      '大量削除の一時許可が未設定または形式不正です。GAS のスクリプトプロパティ MASS_DELETE_OVERRIDE を確認してください。'
+    );
+  }
+
+  var parts = rawProp.trim().split('|');
+  if (parts.length !== 2) {
+    return makePayloadError(
+      'MASS_DELETE_OVERRIDE_INVALID',
+      '大量削除の一時許可が未設定または形式不正です。GAS のスクリプトプロパティ MASS_DELETE_OVERRIDE を確認してください。'
+    );
+  }
+
+  var expectedToken = parts[0].trim();
+  var expiresAtIso = parts[1].trim();
+  if (expectedToken.length < MASS_DELETE_OVERRIDE_MIN_TOKEN_LEN || !isValidIsoUtc(expiresAtIso)) {
+    return makePayloadError(
+      'MASS_DELETE_OVERRIDE_INVALID',
+      '大量削除の一時許可が未設定または形式不正です。GAS のスクリプトプロパティ MASS_DELETE_OVERRIDE を確認してください。'
+    );
+  }
+
+  var expiresAtMs = Date.parse(expiresAtIso);
+  if (!Number.isFinite(expiresAtMs)) {
+    return makePayloadError(
+      'MASS_DELETE_OVERRIDE_INVALID',
+      '大量削除の一時許可が未設定または形式不正です。GAS のスクリプトプロパティ MASS_DELETE_OVERRIDE を確認してください。'
+    );
+  }
+
+  if (nowMs > expiresAtMs) {
+    props.deleteProperty(MASS_DELETE_OVERRIDE_PROPERTY);
+    return makePayloadError(
+      'MASS_DELETE_OVERRIDE_EXPIRED',
+      '大量削除の一時許可の有効期限が切れています。新しい一時解除コードを設定し直してください。'
+    );
+  }
+
+  if (expiresAtMs - nowMs > MASS_DELETE_OVERRIDE_MAX_TTL_MS) {
+    return makePayloadError(
+      'MASS_DELETE_OVERRIDE_INVALID',
+      '大量削除の一時許可の有効期限が上限（60分）を超えているため拒否しました。60分以内の期限で設定してください。'
+    );
+  }
+
+  if (!verifyPassphrase(providedToken, expectedToken)) {
+    return makePayloadError(
+      'MASS_DELETE_OVERRIDE_INVALID',
+      '大量削除の一時解除コードが一致しません。'
+    );
+  }
+
+  return { ok: true, authorized: true };
 }
 
 /**
@@ -1356,16 +1433,30 @@ function handleSyncMetadata(request, ssContext, driveContext) {
     }
   });
 
-  // F. 大量削除・全消去防止ガード (M5: 単一要求 + 24時間累積検査、シート書込・Drive ゴミ箱移動より前に検査)
-  var massDeleteRes = checkMassDeleteGuard(
-    serverBottles,
-    mergedBottles,
-    driveIdsToTrash.length,
-    deletionWindowRes.activeEvents,
-    nowMs
-  );
-  if (!massDeleteRes.ok) {
-    return makeJsonResponse(massDeleteRes.error);
+  // F. 大量削除・全消去防止ガード (M5 / 新規1: 一時許可検証後、シート書込・Drive ゴミ箱移動より前に検査)
+  var overrideRes = verifyMassDeleteOverride(request.massDeleteOverrideToken, nowMs);
+  if (!overrideRes.ok) {
+    return makeJsonResponse(overrideRes.error);
+  }
+
+  var massDeleteRes;
+  if (overrideRes.authorized) {
+    massDeleteRes = {
+      ok: true,
+      existingActiveCount: 0,
+      newlyDeletedCount: 0,
+    };
+  } else {
+    massDeleteRes = checkMassDeleteGuard(
+      serverBottles,
+      mergedBottles,
+      driveIdsToTrash.length,
+      deletionWindowRes.activeEvents,
+      nowMs
+    );
+    if (!massDeleteRes.ok) {
+      return makeJsonResponse(massDeleteRes.error);
+    }
   }
 
   // G. アップロードが必要な写真 ID リスト (photosToUpload) の算出
@@ -1401,22 +1492,24 @@ function handleSyncMetadata(request, ssContext, driveContext) {
     return makeJsonResponse(photoLenCheck.error);
   }
 
-  // J. 累積削除ログ先行確定（fail-closed: ログ書込失敗時はデータ確定に進まない）＋シート非破壊一括上書き (M2)
-  var nextWindowEvents = deletionWindowRes.activeEvents.slice();
-  var windowNeedsUpdate = nextWindowEvents.length !== deletionWindowRes.events.length;
-  if (massDeleteRes.newlyDeletedCount > 0 || driveIdsToTrash.length > 0) {
-    nextWindowEvents.push({
-      at: nowIso,
-      beforeActiveCount: massDeleteRes.existingActiveCount,
-      deletedBottles: massDeleteRes.newlyDeletedCount,
-      trashedFiles: driveIdsToTrash.length,
-    });
-    windowNeedsUpdate = true;
-  }
-  if (windowNeedsUpdate) {
-    var writeLogRes = writeDeletionWindowLog(ssContext.syncMetaSheet, nextWindowEvents, nowIso);
-    if (!writeLogRes.ok) {
-      return makeJsonResponse(writeLogRes.error);
+  // J. 累積削除ログ先行確定（通常時 fail-closed）＋シート非破壊一括上書き (M2)＋一時許可消費
+  if (!overrideRes.authorized) {
+    var nextWindowEvents = deletionWindowRes.activeEvents.slice();
+    var windowNeedsUpdate = nextWindowEvents.length !== deletionWindowRes.events.length;
+    if (massDeleteRes.newlyDeletedCount > 0 || driveIdsToTrash.length > 0) {
+      nextWindowEvents.push({
+        at: nowIso,
+        beforeActiveCount: massDeleteRes.existingActiveCount,
+        deletedBottles: massDeleteRes.newlyDeletedCount,
+        trashedFiles: driveIdsToTrash.length,
+      });
+      windowNeedsUpdate = true;
+    }
+    if (windowNeedsUpdate) {
+      var writeLogRes = writeDeletionWindowLog(ssContext.syncMetaSheet, nextWindowEvents, nowIso);
+      if (!writeLogRes.ok) {
+        return makeJsonResponse(writeLogRes.error);
+      }
     }
   }
 
@@ -1429,6 +1522,11 @@ function handleSyncMetadata(request, ssContext, driveContext) {
     return makeJsonResponse(writePhotosRes.error);
   }
   updateLastSyncedAt(ssContext.syncMetaSheet, nowIso);
+
+  if (overrideRes.authorized) {
+    PropertiesService.getScriptProperties().deleteProperty(MASS_DELETE_OVERRIDE_PROPERTY);
+    writeDeletionWindowLog(ssContext.syncMetaSheet, [], nowIso);
+  }
 
   // K. シート確定後に孤立した Drive ファイルをゴミ箱へ移動 (setTrashed(true))
   driveIdsToTrash.forEach(function (fileId) {
