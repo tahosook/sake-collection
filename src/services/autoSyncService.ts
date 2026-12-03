@@ -53,6 +53,8 @@ let isAutoSyncEvaluating = false;
 subscribeSyncState((state) => {
   if (!state.inFlight && state.lastOutcome === 'succeeded') {
     lastFailureAtMs = null;
+  } else if (!state.inFlight && state.lastOutcome === 'failed' && !isAutoSyncEvaluating) {
+    lastFailureAtMs = Date.now();
   }
 });
 

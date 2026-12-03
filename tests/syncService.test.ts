@@ -2544,4 +2544,182 @@ describe('同期クライアントサービス統合テスト (PR #13)', () => {
       ).toBe(false);
     });
   });
+
+  describe('[R2-M1] Phase 1 送信前ボトル検証と既存不正レコードの回復', () => {
+    const sharedConfig: SyncConnectionConfig = {
+      gasUrl: 'https://mock-gas.local/sync',
+      passphrase: 'r2-m1-pre-sync-test-passphrase-32',
+      source: 'manual',
+      updatedAt: '2026-12-03T09:00:00.000Z',
+    };
+
+    it('アクティブボトルに不正日付 (20260-05-01) または小数 vintageYear (2020.5) がある場合、GAS 通信前に LOCAL_BOTTLE_INVALID で停止し、編集修正後に同期が回復すること', async () => {
+      const harness = createGasTestHarness({
+        passphrase: sharedConfig.passphrase,
+        nowIso: '2026-12-03T10:00:00.000Z',
+      });
+      await saveSyncConfig(sharedConfig);
+
+      const badDateId = '00000000-0000-4000-8000-000000008101';
+      const badVintageId = '00000000-0000-4000-8000-000000008102';
+      const tInit = '2026-12-03T09:30:00.000Z';
+
+      const badDateBottle = createTestBottle({
+        id: badDateId,
+        name: '不正開封日テスト酒',
+        status: 'opened',
+        openedDate: '20260-05-01',
+        createdAt: tInit,
+        updatedAt: tInit,
+      });
+
+      const badVintageWine = createNewBottle(
+        {
+          name: '小数年号テストワイン',
+          category: 'ワイン',
+          status: 'unopened',
+          categoryAttributes: { vintageYear: 2020.5 } as unknown as BottleRecord<'ワイン'>['categoryAttributes'],
+        },
+        { id: badVintageId, nowIso: tInit }
+      );
+
+      await saveBottleWithPhotos(badDateBottle, []);
+
+      const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        const payload = JSON.parse(init?.body as string) as unknown;
+        const gasRes = harness.post(payload);
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => gasRes,
+        } as Response);
+      });
+      globalThis.fetch = fetchSpy;
+
+      // 1. 不正開封日: fetch 0回で LOCAL_BOTTLE_INVALID 停止（銘柄名を含む案内）
+      let dateErr: unknown;
+      try {
+        await executeFullSync({ config: sharedConfig });
+      } catch (err) {
+        dateErr = err;
+      }
+      expect(dateErr).toBeInstanceOf(SyncError);
+      expect((dateErr as SyncError).errorCode).toBe('LOCAL_BOTTLE_INVALID');
+      expect((dateErr as SyncError).message).toContain('不正開封日テスト酒');
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // 2. 日付を修正保存すると badVintageWine の検証に進み、それも fetch 0回で停止
+      await saveBottle({
+        ...badDateBottle,
+        openedDate: '2026-05-01',
+        updatedAt: '2026-12-03T09:40:00.000Z',
+      });
+      await saveBottleWithPhotos(badVintageWine, []);
+
+      let vintageErr: unknown;
+      try {
+        await executeFullSync({ config: sharedConfig });
+      } catch (err) {
+        vintageErr = err;
+      }
+      expect(vintageErr).toBeInstanceOf(SyncError);
+      expect((vintageErr as SyncError).errorCode).toBe('LOCAL_BOTTLE_INVALID');
+      expect((vintageErr as SyncError).message).toContain('小数年号テストワイン');
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // 3. vintageYear を整数へ修正保存すると GAS 同期とバックアップ検証が回復する
+      await saveBottle({
+        ...badVintageWine,
+        categoryAttributes: { vintageYear: 2020 },
+        updatedAt: '2026-12-03T09:45:00.000Z',
+      });
+      const recoveredRes = await executeFullSync({ config: sharedConfig });
+      expect(recoveredRes.success).toBe(true);
+      expect(fetchSpy).toHaveBeenCalled();
+      expect(validateBackupData(await exportBackupData()).success).toBe(true);
+    });
+
+    it('deleted: true トームストーンに不正な任意日付・小数属性が残留しても限定修復で同期回復し、骨格破損時は LOCAL_BOTTLE_INVALID で停止すること', async () => {
+      const harness = createGasTestHarness({
+        passphrase: sharedConfig.passphrase,
+        nowIso: '2026-12-03T10:00:00.000Z',
+      });
+      await saveSyncConfig(sharedConfig);
+
+      const tombstoneId = '00000000-0000-4000-8000-000000008201';
+      const tInit = '2026-12-03T09:30:00.000Z';
+      const corruptedOptionalTombstone = createNewBottle(
+        {
+          name: '任意項目不正の削除済ワイン',
+          category: 'ワイン',
+          status: 'opened',
+          openedDate: '20260-05-01',
+          purchaseInfo: {
+            purchaseDate: '0206-05-01',
+            purchasePlace: '',
+            purchasePriceYen: null,
+          },
+          referencePrice: {
+            estimatedPriceYen: 3000,
+            fetchedDate: '2026-02-30',
+          },
+          categoryAttributes: { vintageYear: 2020.5 } as unknown as BottleRecord<'ワイン'>['categoryAttributes'],
+          photoIds: ['11111111-0000-4000-8000-000000008201'],
+          primaryPhotoId: '11111111-0000-4000-8000-000000008201',
+        },
+        { id: tombstoneId, nowIso: tInit }
+      );
+      await saveBottleWithPhotos(
+        { ...corruptedOptionalTombstone, deleted: true },
+        []
+      );
+
+      const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        const payload = JSON.parse(init?.body as string) as unknown;
+        const gasRes = harness.post(payload);
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => gasRes,
+        } as Response);
+      });
+      globalThis.fetch = fetchSpy;
+
+      // 1. 任意項目のみの破損トームストーンは限定修復されて同期成功・ローカルも正常化
+      const res = await executeFullSync({ config: sharedConfig });
+      expect(res.success).toBe(true);
+      expect(fetchSpy).toHaveBeenCalled();
+
+      const savedTombstone = await getBottle(tombstoneId);
+      expect(savedTombstone?.deleted).toBe(true);
+      expect(savedTombstone?.openedDate).toBeNull();
+      expect(savedTombstone?.photoIds).toEqual([]);
+      expect(savedTombstone?.primaryPhotoId).toBeNull();
+      expect(validateBackupData(await exportBackupData()).success).toBe(true);
+
+      // 2. 必須骨格 (category) が破損している deleted: true ボトルは LOCAL_BOTTLE_INVALID で fail-closed 停止
+      fetchSpy.mockClear();
+      const brokenSkeletonTombstone = {
+        ...createTestBottle({
+          id: '00000000-0000-4000-8000-000000008202',
+          name: '骨格破損削除済ボトル',
+          deleted: true,
+          createdAt: tInit,
+          updatedAt: tInit,
+        }),
+        category: '未定義カテゴリ',
+      } as unknown as BottleRecord;
+      await saveBottle(brokenSkeletonTombstone);
+
+      let skeletonErr: unknown;
+      try {
+        await executeFullSync({ config: sharedConfig });
+      } catch (err) {
+        skeletonErr = err;
+      }
+      expect(skeletonErr).toBeInstanceOf(SyncError);
+      expect((skeletonErr as SyncError).errorCode).toBe('LOCAL_BOTTLE_INVALID');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
 });

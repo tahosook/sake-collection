@@ -417,4 +417,90 @@ describe('autoSyncService (自動同期オーケストレーター)', () => {
     expect(resumed.status).toBe('synced');
     expect(execSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('[R2-S1] 手動 executeFullSync の失敗（MASS_DELETE_BLOCKED 等）が自動同期クールダウンへ連携され、ロック拒否では記録されないこと', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(baseNowMs);
+    try {
+      await saveSyncConfig(dummyConfig);
+      await saveBottle(
+        createNewBottle(
+          { name: '手動失敗クールダウンテスト酒', category: '日本酒' },
+          {
+            id: '00000000-0000-4000-8000-000000009101',
+            nowIso: '2026-12-02T11:50:00.000Z',
+          }
+        )
+      );
+
+      // 1. 排他ロック保持中の手動同期拒否ではクールダウンが記録されないこと
+      const releaseLock = tryAcquireDestructiveSyncLock();
+      expect(releaseLock).not.toBeNull();
+      await expect(executeFullSync()).rejects.toThrow(
+        DESTRUCTIVE_OPERATION_IN_PROGRESS_ERROR_MESSAGE
+      );
+      releaseLock!();
+
+      const execSpy = vi.fn<() => Promise<SyncResult>>().mockResolvedValue({
+        success: true,
+        syncedAt: '2026-12-02T12:00:00.000Z',
+        uploadedCount: 0,
+        downloadedCount: 0,
+      });
+      const autoAfterLockReject = await triggerAutoSync('background', {
+        now: () => baseNowMs,
+        isOnline: () => true,
+        executeFullSync: execSpy,
+      });
+      expect(autoAfterLockReject.status).toBe('synced');
+      expect(execSpy).toHaveBeenCalledTimes(1);
+
+      // 2. 手動同期が MASS_DELETE_BLOCKED で失敗すると 5分間 failure_cooldown に入ること
+      const fetchSpy = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: false,
+          errorCode: 'MASS_DELETE_BLOCKED',
+          message: '安全保護のため同期を中止しました',
+        }),
+      } as Response);
+      globalThis.fetch = fetchSpy;
+
+      await expect(executeFullSync()).rejects.toThrow('安全保護のため同期を中止しました');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // 4分59秒後（例: GAS エディタへタブ切替）は failure_cooldown でスキップされ fetch は増えない
+      const duringCooldown = await triggerAutoSync('background', {
+        now: () => baseNowMs + AUTO_SYNC_FAILURE_COOLDOWN_MS - 1,
+        isOnline: () => true,
+      });
+      expect(duringCooldown).toEqual({
+        status: 'skipped',
+        trigger: 'background',
+        reason: 'failure_cooldown',
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // 3. 5分経過後は自動同期が再開できること
+      fetchSpy.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          bottles: [],
+          photoMetas: [],
+          photosToUpload: [],
+          syncedAt: '2026-12-02T12:05:00.000Z',
+        }),
+      } as Response);
+      const afterCooldown = await triggerAutoSync('background', {
+        now: () => baseNowMs + AUTO_SYNC_FAILURE_COOLDOWN_MS,
+        isOnline: () => true,
+      });
+      expect(afterCooldown.status).toBe('synced');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
