@@ -6,6 +6,7 @@ import { PlusIcon, TrashIcon, EditIcon } from './Icons';
 export interface PhotoManagerSectionProps {
   photos: PhotoRecord[];
   primaryPhotoId: string | null;
+  pendingRemotePhotoCount?: number;
   isProcessing?: boolean;
   onAddFiles: (files: File[]) => Promise<void>;
   onRemovePhoto: (photoId: string) => void;
@@ -17,6 +18,7 @@ export interface PhotoManagerSectionProps {
 export const PhotoManagerSection: React.FC<PhotoManagerSectionProps> = ({
   photos,
   primaryPhotoId,
+  pendingRemotePhotoCount = 0,
   isProcessing = false,
   onAddFiles,
   onRemovePhoto,
@@ -75,6 +77,14 @@ export const PhotoManagerSection: React.FC<PhotoManagerSectionProps> = ({
           {photos.length} / {MAX_PHOTO_COUNT}枚
         </span>
       </div>
+
+      {/* 他端末から未到着の写真がある場合の案内 */}
+      {pendingRemotePhotoCount > 0 && (
+        <p className="p-3 bg-amber-50 border border-amber-200 text-amber-950 text-xs rounded-xl leading-relaxed">
+          他端末からアップロード未完了の写真が {pendingRemotePhotoCount}
+          枚あります。元の端末で同期が完了すると自動で表示されます（このまま編集しても未到着の写真は消えずに保護されます）。
+        </p>
+      )}
 
       {/* 処理中インジケータ */}
       {isProcessing && (

@@ -50,6 +50,7 @@ export const App: React.FC = () => {
     bottles,
     allBottles,
     primaryPhotoMap,
+    pendingRemotePhotoCountMap,
     photoCount,
     isLoading,
     error,
@@ -783,6 +784,7 @@ export const App: React.FC = () => {
           key={selectedBottleForDetail.id}
           bottle={selectedBottleForDetail}
           primaryPhotoMap={primaryPhotoMap}
+          pendingRemotePhotoCount={pendingRemotePhotoCountMap.get(selectedBottleForDetail.id) ?? 0}
           onClose={() => {
             setSelectedBottleIdForDetail(null);
             setDetailExplanationNotice(null);
@@ -876,6 +878,9 @@ export const App: React.FC = () => {
           initialBottle={editingBottle}
           allBottles={allBottles}
           primaryPhotoMap={primaryPhotoMap}
+          pendingRemotePhotoCount={
+            editingBottle ? (pendingRemotePhotoCountMap.get(editingBottle.id) ?? 0) : 0
+          }
           isOpen={isFormModalOpen}
           onClose={() => {
             setIsFormModalOpen(false);
