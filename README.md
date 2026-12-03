@@ -44,6 +44,7 @@ https://sake-collection-cs2.pages.dev/ （Cloudflare Pages で公開中。利用
 - [全体監査（2026-12-02）修正パッケージ 2 設計書](docs/archive/audit-fix-package2-design.md)
 - [全体監査（2026-12-02）修正パッケージ 4 設計書](docs/archive/audit-fix-package4-design.md)
 - [Opus 5.5 再監査 指摘 3 件 修正設計書](docs/archive/opus-reaudit-fixes-design.md)
+- [監査後続パッケージ 2（検証堅牢化）設計書](docs/archive/audit2-pkg2-validation-hardening-design.md)
 
 ## 検証
 

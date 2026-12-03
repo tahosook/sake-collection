@@ -110,7 +110,7 @@ Opus 5.5 の全体点検で見つかり、コードで裏取り済みの指摘�
   - `executeFullSync` で `config.source === 'auto'` かつ `errorCode === 'UNAUTHORIZED'` の場合のみ `/api/sync-config` を1回自動再取得し、更新されていれば1回リトライする。`SyncSection.tsx` は同期後に設定表示を更新する。
 - **S2（同期中編集の上書き防止）**:
   - `executeFullSync` にインフライト排他制御を追加し、開始時のボトル `updatedAt` スナップショットと `pendingDeletedPhotos` スナップショットを `commitSyncResultToDb` へ渡す。
-  - `commitSyncResultToDb` 内で同期中に更新・追加されたローカルレコードを `mergeBottleRecords` で保護し、`pendingDeletedPhotos` も送信済み分のみを除去する。保護発生時は `SyncResult.hasPendingLocalChanges = true` で再同期を案内する。
+  - `commitSyncResultToDb` 内で同期中に更新・追加されたローカルレコードを保護し、`pendingDeletedPhotos` も送信済み分のみを除去する。保護発生時は `SyncResult.hasPendingLocalChanges = true` で再同期を案内する（注：`mergeBottleRecords` による比較案は、同値・時計進みでローカル編集が負けるのを防ぐため `b4ce153` [PR #31] 以降 `commitSyncResultToDb` から呼ばず、無条件でローカル版を保持する方式へ意図的に変更済み。詳細は [docs/decisions-and-incidents.md](../decisions-and-incidents.md) `DEC-004` を参照）。
 - **S5（バックアップ読み込み確認画面）**:
   - `DataManagementView.tsx` でファイル選択直後に `validateBackupData` のみ実行し、成功時は件数・出力日時・既存件数・上書き警告を表示する確認モーダルを経由して確定時のみ `onImportBackup` を実行する。
 - **S6（バックアップ書き出しのメモリ効率化）**:
