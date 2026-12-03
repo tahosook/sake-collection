@@ -15,6 +15,7 @@ import {
   dedupeAttributesAgainstName,
   formatPairingGroupLine,
   buildFoodPairingPrompt,
+  buildFoodPairingPromptFromSections,
   FoodPairingConsultInput,
 } from '../src/domain/foodPairingPrompt';
 import { createNewBottle } from '../src/domain/bottleUtils';
@@ -1109,6 +1110,46 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
         if (b.tastingNote) {
           expect(res.prompt).not.toContain(b.tastingNote);
         }
+      }
+    });
+  });
+
+  describe('buildFoodPairingPromptFromSections との等価性不変条件', () => {
+    it('事前計算した collectPairingSections から組み立てた結果が buildFoodPairingPrompt と全フィールド完全一致すること', () => {
+      const inputs: FoodPairingConsultInput[] = [
+        {
+          ...BASE_INPUT,
+          mealDescription: '刺身盛り合わせ、焼き鳥（塩）',
+          openedPreference: 'prefer_opened',
+          additionalNote: '冷酒中心',
+        },
+        {
+          ...BASE_INPUT,
+          mealDescription: 'すき焼き',
+          openedPreference: 'opened_only',
+          selectedCategories: ['日本酒', 'ワイン'],
+          suggestionCount: 5,
+          includeTasteSummary: false,
+        },
+        {
+          ...BASE_INPUT,
+          mealDescription: '',
+          openedPreference: 'no_preference',
+        },
+      ];
+
+      for (const input of inputs) {
+        const direct = buildFoodPairingPrompt(SAMPLE_BOTTLES, input, {
+          todayDate: '2026-11-29',
+        });
+        const sections = collectPairingSections(SAMPLE_BOTTLES, {
+          openedPreference: input.openedPreference,
+          selectedCategories: input.selectedCategories,
+          includeTasteSummary: input.includeTasteSummary,
+          todayDate: '2026-11-29',
+        });
+        const fromSections = buildFoodPairingPromptFromSections(sections, input);
+        expect(fromSections).toEqual(direct);
       }
     });
   });

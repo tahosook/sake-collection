@@ -3,9 +3,10 @@ import { BottleRecord, BottleStatus } from '../types/sake';
 import { PhotoRecord } from '../types/sake';
 import { StatusBadge, CategoryBadge } from './Badge';
 import { STATUS_LABELS } from '../domain/status';
-import { CATEGORY_ATTRIBUTE_LABELS, hasVintageYearCategory } from '../domain/categories';
+import { CATEGORY_ATTRIBUTE_LABELS, getBottleVintageYear } from '../domain/categories';
 import { calculateOpenedDays, getTodayDateString } from '../domain/bottleUtils';
 import { resolveDisplayedPhotoId, resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
+import { isInStockBottle } from '../domain/sortAndGroup';
 import { useBottlePhotos } from '../storage/useBottlePhotos';
 import { DESCRIPTION_SECTION_DEFS, formatYen } from '../utils/format';
 import {
@@ -136,10 +137,7 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
         ([, value]) => value !== undefined && value !== null && value !== ''
       )
     : [];
-  const bottleVintageYear =
-    bottle && hasVintageYearCategory(bottle.category)
-      ? (bottle.categoryAttributes as { vintageYear?: number | null }).vintageYear ?? null
-      : null;
+  const bottleVintageYear = bottle ? getBottleVintageYear(bottle) : null;
 
   return (
     <ModalShell
@@ -278,9 +276,7 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
           </div>
 
           {/* 2.5 この銘柄の在庫（在庫中かつ未削除のときのみ表示） */}
-          {!bottle.deleted &&
-            (bottle.status === 'unopened' || bottle.status === 'opened') &&
-            onOpenCountAdjustment && (
+          {isInStockBottle(bottle) && onOpenCountAdjustment && (
               <div className="bg-amber-50/60 p-3.5 rounded-2xl border border-amber-200 space-y-2.5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">

@@ -8,7 +8,7 @@ import {
   OpenedBottlePreference,
   PAIRING_QUICK_PREFERENCE_CHIPS,
   SUGGESTION_COUNT_OPTIONS,
-  buildFoodPairingPrompt,
+  buildFoodPairingPromptFromSections,
   collectPairingSections,
   createInitialFoodPairingInput,
   getInStockPairingInventorySummary,
@@ -92,8 +92,8 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
   }, [filteredSections]);
 
   const promptResult = useMemo(
-    () => buildFoodPairingPrompt(bottles, input),
-    [bottles, input]
+    () => buildFoodPairingPromptFromSections(filteredSections, input),
+    [filteredSections, input]
   );
 
   const hasAnyOpenedBottles = inventorySummary.openedBottles > 0;
@@ -104,7 +104,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
     .map((segment) => segment.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim())
     .filter((segment) => segment.length > 0);
 
-  const initialInput = createInitialFoodPairingInput(bottles);
+  const initialInput = useMemo(() => createInitialFoodPairingInput(bottles), [bottles]);
   const isAtInitialState =
     input.mealDescription === initialInput.mealDescription &&
     input.openedPreference === initialInput.openedPreference &&

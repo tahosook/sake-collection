@@ -7,6 +7,110 @@ export interface UseBottlePhotosResult {
   isLoading: boolean;
 }
 
+const EMPTY_PHOTO_MAP: ReadonlyMap<string, PhotoRecord> = new Map();
+
+function collectMissingPhotoIds(
+  photoIds: readonly string[],
+  primaryPhotoMap: ReadonlyMap<string, PhotoRecord>
+): string[] {
+  const seen = new Set<string>();
+  const missing: string[] = [];
+  for (const id of photoIds) {
+    if (!seen.has(id) && !primaryPhotoMap.has(id)) {
+      seen.add(id);
+      missing.push(id);
+    }
+  }
+  return missing;
+}
+
+/**
+ * primaryPhotoMap のキャッシュを優先しつつ、不足分のみ getPhotosByIds で取得して
+ * photoIds の順序で PhotoRecord 配列を返す非同期ヘルパー
+ */
+export async function resolvePhotosWithCache(
+  photoIds: readonly string[],
+  primaryPhotoMap: ReadonlyMap<string, PhotoRecord>
+): Promise<PhotoRecord[]> {
+  if (photoIds.length === 0) {
+    return [];
+  }
+
+  const missingIds = collectMissingPhotoIds(photoIds, primaryPhotoMap);
+  if (missingIds.length === 0) {
+    return photoIds
+      .map((id) => primaryPhotoMap.get(id))
+      .filter((photo): photo is PhotoRecord => photo !== undefined);
+  }
+
+  const loaded = await getPhotosByIds(missingIds, false);
+  const loadedById = new Map(loaded.map((photo) => [photo.id, photo]));
+  return photoIds
+    .map((id) => primaryPhotoMap.get(id) ?? loadedById.get(id))
+    .filter((photo): photo is PhotoRecord => photo !== undefined);
+}
+
+/**
+ * primaryPhotoMap に未含の写真 ID のみを裏で補完取得するフック（キャンセル制御付き）
+ */
+export function useSupplementaryPhotos(
+  photoIds: readonly string[],
+  primaryPhotoMap: ReadonlyMap<string, PhotoRecord>,
+  enabled: boolean
+): ReadonlyMap<string, PhotoRecord> {
+  const missingIds = useMemo(() => {
+    if (!enabled) return [];
+    return collectMissingPhotoIds(photoIds, primaryPhotoMap);
+  }, [enabled, photoIds, primaryPhotoMap]);
+
+  const missingKey = missingIds.join(',');
+  const [fetchedState, setFetchedState] = useState<{
+    key: string;
+    map: ReadonlyMap<string, PhotoRecord>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!enabled || missingIds.length === 0) {
+      return;
+    }
+
+    let cancelled = false;
+    const targetKey = missingKey;
+
+    void getPhotosByIds(missingIds, false)
+      .then((loaded) => {
+        if (!cancelled) {
+          setFetchedState({
+            key: targetKey,
+            map: new Map(loaded.map((photo) => [photo.id, photo])),
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFetchedState({
+            key: targetKey,
+            map: EMPTY_PHOTO_MAP,
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, missingIds, missingKey]);
+
+  if (!enabled || missingIds.length === 0) {
+    return EMPTY_PHOTO_MAP;
+  }
+
+  if (fetchedState && fetchedState.key === missingKey) {
+    return fetchedState.map;
+  }
+
+  return EMPTY_PHOTO_MAP;
+}
+
 /**
  * 単一ボトルの全写真（1〜10 枚）をオンデマンド取得するフック
  * - photoIds がすべて primaryPhotoMap に揃っている場合（0〜1 枚ボトルの大半）は IndexedDB I/O 0 回で即時返却

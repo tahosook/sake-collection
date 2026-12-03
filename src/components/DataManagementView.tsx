@@ -3,6 +3,7 @@ import { BackupData, BottleRecord } from '../types/sake';
 import { ExportBackupBlobResult, ImportBackupResult } from '../storage/db';
 import { validateBackupData } from '../domain/validation';
 import { getTodayDateString } from '../domain/bottleUtils';
+import { isInStockBottle } from '../domain/sortAndGroup';
 import { isSyncInProgress, tryAcquireDestructiveSyncLock } from '../services/syncService';
 import { useSyncInProgress } from '../hooks/useSyncInProgress';
 import { formatDateTime } from '../utils/format';
@@ -281,9 +282,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
   };
 
   // 統計値の計算
-  const inventoryBottles = bottles.filter(
-    (b) => b.status === 'unopened' || b.status === 'opened'
-  );
+  const inventoryBottles = bottles.filter(isInStockBottle);
   const openedCount = inventoryBottles.filter((b) => b.status === 'opened').length;
   const unopenedCount = inventoryBottles.filter((b) => b.status === 'unopened').length;
   const finishedCount = bottles.filter((b) => b.status === 'finished').length;

@@ -11,9 +11,10 @@ import {
 } from '../domain/bottleCountAdjustment';
 import { getTodayDateString } from '../domain/bottleUtils';
 import { validateBulkOpenedDate } from '../domain/bulkOpen';
-import { hasVintageYearCategory } from '../domain/categories';
+import { getBottleVintageYear } from '../domain/categories';
 import { formatYen } from '../utils/format';
 import { CategoryBadge, StatusBadge } from './Badge';
+import { DateInputWithShortcuts } from './DateInputWithShortcuts';
 import { CloseIcon, CheckIcon, ChevronDownIcon } from './Icons';
 import { ModalShell } from './ModalShell';
 
@@ -142,10 +143,7 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
   const isEmptyWhileOpen = Boolean(isOpen && groupKey && inStockBottles.length === 0);
 
   const representative = inStockBottles[0];
-  const vintageYear =
-    representative && hasVintageYearCategory(representative.category)
-      ? (representative.categoryAttributes as { vintageYear?: number | null }).vintageYear ?? null
-      : null;
+  const vintageYear = representative ? getBottleVintageYear(representative) : null;
 
   const deltas = selectionPreview?.deltas ?? {
     addUnopenedCount: 0,
@@ -572,49 +570,25 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
           {/* 開封増時の開封日入力 */}
           {hasOpenIncrease && (
             <div className="bg-stone-50 p-3.5 rounded-2xl border border-stone-200 space-y-2.5">
-              <label
-                htmlFor="count-adj-opened-date"
-                className="block text-xs font-bold text-stone-700"
-              >
-                開封日（空欄可）
-              </label>
-              <input
+              <DateInputWithShortcuts
                 id="count-adj-opened-date"
-                type="date"
+                label="開封日（空欄可）"
                 value={openedDateInput}
-                onChange={(e) => setOpenedDateInput(e.target.value)}
+                onChange={setOpenedDateInput}
                 disabled={isSubmitting}
-                className="w-full min-h-touch px-3 py-2 bg-white border border-stone-300 rounded-xl text-sm text-stone-900 disabled:bg-stone-100"
-              />
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setOpenedDateInput(getTodayDateString())}
-                  disabled={isSubmitting}
-                  className="min-h-touch px-3 py-1.5 bg-white hover:bg-stone-100 border border-stone-300 text-stone-700 text-xs font-semibold rounded-lg transition disabled:opacity-50"
-                >
-                  今日にする
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOpenedDateInput('')}
-                  disabled={isSubmitting}
-                  className="min-h-touch px-3 py-1.5 bg-white hover:bg-stone-100 border border-stone-300 text-stone-700 text-xs font-semibold rounded-lg transition disabled:opacity-50"
-                >
-                  日付を空欄にする
-                </button>
-              </div>
-              {!openedDateValidation.valid ? (
-                <p className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 p-2 rounded-lg">
-                  {openedDateValidation.error}
-                </p>
-              ) : (
-                <p className="text-[11px] text-stone-600">
-                  {openedDateValidation.normalizedDate
-                    ? `新しく開封済みになるボトルに開封日「${openedDateValidation.normalizedDate}」を設定します。`
-                    : '開封日は未設定（空欄）として開封済みにします。'}
-                </p>
-              )}
+              >
+                {!openedDateValidation.valid ? (
+                  <p className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 p-2 rounded-lg">
+                    {openedDateValidation.error}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-stone-600">
+                    {openedDateValidation.normalizedDate
+                      ? `新しく開封済みになるボトルに開封日「${openedDateValidation.normalizedDate}」を設定します。`
+                      : '開封日は未設定（空欄）として開封済みにします。'}
+                  </p>
+                )}
+              </DateInputWithShortcuts>
             </div>
           )}
 
@@ -652,43 +626,20 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
 
               {(removalMode === 'finished' || removalMode === 'disposed') && (
                 <div className="space-y-2 pt-1">
-                  <label
-                    htmlFor="count-adj-removal-date"
-                    className="block text-xs font-medium text-stone-700"
-                  >
-                    {removalMode === 'finished' ? '飲み切り日（空欄可）' : '手放した日（空欄可）'}
-                  </label>
-                  <input
+                  <DateInputWithShortcuts
                     id="count-adj-removal-date"
-                    type="date"
+                    label={removalMode === 'finished' ? '飲み切り日（空欄可）' : '手放した日（空欄可）'}
+                    labelClassName="block text-xs font-medium text-stone-700"
                     value={removalDateInput}
-                    onChange={(e) => setRemovalDateInput(e.target.value)}
+                    onChange={setRemovalDateInput}
                     disabled={isSubmitting}
-                    className="w-full min-h-touch px-3 py-2 bg-white border border-stone-300 rounded-xl text-sm text-stone-900 disabled:bg-stone-100"
-                  />
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setRemovalDateInput(getTodayDateString())}
-                      disabled={isSubmitting}
-                      className="min-h-touch px-3 py-1.5 bg-white hover:bg-stone-100 border border-stone-300 text-stone-700 text-xs font-semibold rounded-lg transition disabled:opacity-50"
-                    >
-                      今日にする
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRemovalDateInput('')}
-                      disabled={isSubmitting}
-                      className="min-h-touch px-3 py-1.5 bg-white hover:bg-stone-100 border border-stone-300 text-stone-700 text-xs font-semibold rounded-lg transition disabled:opacity-50"
-                    >
-                      日付を空欄にする
-                    </button>
-                  </div>
-                  {!removalDateValidation.valid && (
-                    <p className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 p-2 rounded-lg">
-                      {removalDateValidation.error}
-                    </p>
-                  )}
+                  >
+                    {!removalDateValidation.valid && (
+                      <p className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 p-2 rounded-lg">
+                        {removalDateValidation.error}
+                      </p>
+                    )}
+                  </DateInputWithShortcuts>
                 </div>
               )}
 

@@ -44,6 +44,7 @@ import { generateGroupKey } from '../src/domain/sortAndGroup';
 import { mergeBottleCollections, toPhotoSyncMeta } from '../src/domain/syncMerge';
 import { validateBackupData } from '../src/domain/validation';
 import { BottleRecord, BackupData, PhotoRecord } from '../src/types/sake';
+import { resolvePhotosWithCache } from '../src/storage/useBottlePhotos';
 
 describe('storage (IndexedDB 永続化レイヤー) テスト', () => {
   beforeEach(async () => {
@@ -1637,6 +1638,132 @@ describe('storage (IndexedDB 永続化レイヤー) テスト', () => {
         expect(res.error).toContain('import tx write error');
       }
       expect(await getAllBottles(true)).toEqual([existingBottle]);
+    });
+  });
+
+  describe('R-N3 / R-S5: 編集時未変更写真スキップ時の整合性と resolvePhotosWithCache', () => {
+    it('saveBottleWithPhotos(updatedBottle, []) で既存写真を維持し、photoIds から外した写真のみ物理削除＋pendingDeletedPhotos 退避されること', async () => {
+      const bottleId = '00000000-0000-4000-8000-000000004301';
+      const photoBase = SAMPLE_PHOTOS[0]!;
+      const p1: PhotoRecord = {
+        ...photoBase,
+        id: '00000000-0000-4000-8000-000000004311',
+        bottleId,
+        driveFileId: 'drive-photo-4311',
+        createdAt: '2026-12-03T00:00:00.000Z',
+        updatedAt: '2026-12-03T00:00:00.000Z',
+        deleted: false,
+      };
+      const p2: PhotoRecord = {
+        ...photoBase,
+        id: '00000000-0000-4000-8000-000000004312',
+        bottleId,
+        driveFileId: null,
+        createdAt: '2026-12-03T00:00:00.000Z',
+        updatedAt: '2026-12-03T00:00:00.000Z',
+        deleted: false,
+      };
+      const bottle = createNewBottle(
+        {
+          name: '未変更写真維持テスト',
+          category: '日本酒',
+          photoIds: [p1.id, p2.id],
+          primaryPhotoId: p1.id,
+        },
+        { id: bottleId, nowIso: '2026-12-03T00:00:00.000Z' }
+      );
+
+      await saveBottleWithPhotos(bottle, [p1, p2]);
+      expect((await getPhotosByBottleId(bottleId, false)).map((p) => p.id)).toEqual([p1.id, p2.id]);
+
+      // メモのみ更新して未変更写真を空配列で渡しても既存写真は維持される
+      const editedTextOnly: BottleRecord = {
+        ...bottle,
+        tastingNote: 'テキストのみ編集',
+        updatedAt: '2026-12-03T01:00:00.000Z',
+      };
+      await saveBottleWithPhotos(editedTextOnly, []);
+      expect((await getPhotosByBottleId(bottleId, false)).map((p) => p.id)).toEqual([p1.id, p2.id]);
+
+      // 1枚（Drive同期済み p1）を photoIds から外して保存すると、p1 のみ物理削除＋pendingDeletedPhotos 退避される
+      const editedRemovedOne: BottleRecord = {
+        ...editedTextOnly,
+        photoIds: [p2.id],
+        primaryPhotoId: p2.id,
+        updatedAt: '2026-12-03T02:00:00.000Z',
+      };
+      await saveBottleWithPhotos(editedRemovedOne, []);
+
+      expect((await getPhotosByBottleId(bottleId, false)).map((p) => p.id)).toEqual([p2.id]);
+      expect(await getPhoto(p1.id)).toBeUndefined();
+      const pendingDeleted = await getPendingDeletedPhotos();
+      expect(pendingDeleted.map((p) => p.id)).toContain(p1.id);
+    });
+
+    it('resolvePhotosWithCache が全件キャッシュ時は IndexedDB I/O 0 回で返却し、部分キャッシュ時は不足 ID のみ取得して photoIds の順序で返すこと', async () => {
+      const bottleId = '00000000-0000-4000-8000-000000004320';
+      const photoBase = SAMPLE_PHOTOS[0]!;
+      const p1: PhotoRecord = {
+        ...photoBase,
+        id: '00000000-0000-4000-8000-000000004321',
+        bottleId,
+        driveFileId: null,
+        createdAt: '2026-12-03T00:00:00.000Z',
+        updatedAt: '2026-12-03T00:00:00.000Z',
+        deleted: false,
+      };
+      const p2: PhotoRecord = {
+        ...photoBase,
+        id: '00000000-0000-4000-8000-000000004322',
+        bottleId,
+        driveFileId: null,
+        createdAt: '2026-12-03T00:00:00.000Z',
+        updatedAt: '2026-12-03T00:00:00.000Z',
+        deleted: false,
+      };
+      const p3: PhotoRecord = {
+        ...photoBase,
+        id: '00000000-0000-4000-8000-000000004323',
+        bottleId,
+        driveFileId: null,
+        createdAt: '2026-12-03T00:00:00.000Z',
+        updatedAt: '2026-12-03T00:00:00.000Z',
+        deleted: false,
+      };
+      await savePhotos([p1, p2, p3]);
+
+      const requestedKeys: unknown[] = [];
+      const originalGet = IDBObjectStore.prototype.get;
+      const getSpy = vi
+        .spyOn(IDBObjectStore.prototype, 'get')
+        .mockImplementation(function (this: IDBObjectStore, query) {
+          requestedKeys.push(query);
+          return originalGet.call(this, query);
+        });
+
+      try {
+        // 1. 全件キャッシュ済みなら IndexedDB I/O 0 回でそのまま順序維持返却
+        const fullCache = new Map<string, PhotoRecord>([
+          [p1.id, p1],
+          [p2.id, p2],
+        ]);
+        const cachedResult = await resolvePhotosWithCache([p2.id, p1.id], fullCache);
+        expect(cachedResult.map((p) => p.id)).toEqual([p2.id, p1.id]);
+        expect(requestedKeys).toEqual([]);
+
+        // 2. 一部だけキャッシュにある場合は不足 ID (p3, p2) のみ DB 取得し、p1 はキャッシュのまま photoIds 順で統合
+        const p1Cached: PhotoRecord = {
+          ...p1,
+          updatedAt: '2026-12-03T12:00:00.000Z',
+        };
+        const partialCache = new Map<string, PhotoRecord>([[p1.id, p1Cached]]);
+        const fetchedResult = await resolvePhotosWithCache([p3.id, p1.id, p2.id], partialCache);
+        expect(requestedKeys).toEqual([p3.id, p2.id]);
+        expect(fetchedResult.map((p) => p.id)).toEqual([p3.id, p1.id, p2.id]);
+        expect(fetchedResult[1]).toBe(p1Cached);
+      } finally {
+        getSpy.mockRestore();
+      }
     });
   });
 });

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   extractSearchableText,
   filterBottles,
+  filterBottlesForReuse,
   matchesQuery,
   searchAcrossCollections,
 } from '../src/domain/searchAndFilter';
@@ -183,6 +184,63 @@ describe('searchAndFilter ドメインロジックテスト', () => {
 
       expect(result.inStockBottles.some((b) => b.name === '純米大吟醸 鳳凰')).toBe(true);
       expect(result.finishedBottles.some((b) => b.name === '特別純米 初雪')).toBe(true);
+    });
+  });
+
+  describe('filterBottlesForReuse (流用ピッカー向け検索)', () => {
+    it('銘柄名・種類別主要属性・購入場所・感想メモで絞り込みでき、スペース区切りAND・大文字小文字非区別・削除除外・カテゴリ絞込を満たすこと', () => {
+      const sake = createNewBottle({
+        name: '鳳凰テスト',
+        category: '日本酒',
+        categoryAttributes: { brewery: '鳳凰酒造', specificName: '純米大吟醸' },
+        purchaseInfo: { purchasePlace: '銀座酒販', purchasePriceYen: 3800, purchaseDate: null },
+        tastingNote: '洋梨のような華やかな香り',
+      });
+      const wine = createNewBottle({
+        name: 'Chateau Test',
+        category: 'ワイン',
+        categoryAttributes: { region: 'Bordeaux', grapeVarieties: 'Merlot' },
+        purchaseInfo: { purchasePlace: 'Tokyo Wine Shop', purchasePriceYen: 5000, purchaseDate: null },
+        tastingNote: 'タンニンが滑らか',
+      });
+      const whisky = createNewBottle({
+        name: 'Single Malt',
+        category: 'ウイスキー',
+        categoryAttributes: { distillery: 'Yamazaki Distillery' },
+        purchaseInfo: { purchasePlace: '百貨店酒売場', purchasePriceYen: null, purchaseDate: null },
+        tastingNote: 'バニラとミズナラ樽香',
+      });
+      const deletedSake = {
+        ...createNewBottle({
+          name: '削除済み銘柄',
+          category: '日本酒',
+          categoryAttributes: { brewery: '鳳凰酒造' },
+          purchaseInfo: { purchasePlace: '銀座酒販', purchasePriceYen: null, purchaseDate: null },
+          tastingNote: 'テスト用削除済み',
+        }),
+        deleted: true,
+      };
+      const all = [sake, wine, whisky, deletedSake];
+
+      // 削除済み除外 + 全件
+      expect(filterBottlesForReuse(all).map((b) => b.id)).toEqual([sake.id, wine.id, whisky.id]);
+
+      // 種類別属性（蔵元・産地・品種・蒸留所）ヒット & 大文字小文字非区別
+      expect(filterBottlesForReuse(all, { query: '鳳凰酒造' }).map((b) => b.id)).toEqual([sake.id]);
+      expect(filterBottlesForReuse(all, { query: 'merlot' }).map((b) => b.id)).toEqual([wine.id]);
+      expect(filterBottlesForReuse(all, { query: 'yamazaki' }).map((b) => b.id)).toEqual([whisky.id]);
+
+      // 購入場所・感想メモヒット
+      expect(filterBottlesForReuse(all, { query: '銀座酒販' }).map((b) => b.id)).toEqual([sake.id]);
+      expect(filterBottlesForReuse(all, { query: 'ミズナラ樽香' }).map((b) => b.id)).toEqual([whisky.id]);
+
+      // スペース区切り AND 検索（属性 + 購入場所、銘柄名 + メモ）
+      expect(filterBottlesForReuse(all, { query: 'bordeaux tokyo' }).map((b) => b.id)).toEqual([wine.id]);
+      expect(filterBottlesForReuse(all, { query: '鳳凰テスト 洋梨' }).map((b) => b.id)).toEqual([sake.id]);
+      expect(filterBottlesForReuse(all, { query: '鳳凰酒造 bordeaux' })).toHaveLength(0);
+
+      // カテゴリ絞り込み
+      expect(filterBottlesForReuse(all, { category: 'ワイン' }).map((b) => b.id)).toEqual([wine.id]);
     });
   });
 });

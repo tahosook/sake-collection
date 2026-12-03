@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { BottleRecord, PhotoRecord, BottleStatus, BackupData } from '../types/sake';
 import {
   getAllBottles,
+  getBottle,
   getPhotosByIds,
   countPhotos,
   saveBottle,
@@ -239,8 +240,8 @@ export function useCollection(): UseCollectionReturn {
       newStatus: BottleStatus,
       dateOverride?: string | null
     ): Promise<BottleRecord | null> => {
-      const target = allBottles.find((b) => b.id === bottleId);
-      if (!target) {
+      const target = await getBottle(bottleId);
+      if (!target || target.deleted) {
         return null;
       }
       const updated = transitionBottleStatus(target, newStatus, {
@@ -250,7 +251,7 @@ export function useCollection(): UseCollectionReturn {
       await refresh({ reloadPhotos: false });
       return updated;
     },
-    [allBottles, refresh]
+    [refresh]
   );
 
   const bulkOpenBottles = useCallback(

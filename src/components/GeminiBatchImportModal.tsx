@@ -8,7 +8,7 @@ import {
   findDuplicateBottles,
   detectIntraBatchDuplicates,
 } from '../domain/bottleUtils';
-import { cropPhotoRecordToNewPhotoRecord } from '../domain/photoUtils';
+import { cropPhotoRecordToNewPhotoRecord, resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
 import { CATEGORY_ATTRIBUTE_LABELS, hasVintageYearCategory } from '../domain/categories';
 import { CloseIcon, BottlePlaceholderIcon, SparklesIcon } from './Icons';
 import { ModalShell } from './ModalShell';
@@ -37,12 +37,14 @@ export const GeminiBatchImportModal: React.FC<GeminiBatchImportModalProps> = ({
   onSubmitBatch,
 }) => {
   // 1. デフォルト切り抜き元写真（代表写真、または1枚目のドラフト写真）
-  const defaultSourcePhotoId = useMemo(() => {
-    if (primaryPhotoId && draftPhotos.some((p) => p.id === primaryPhotoId)) {
-      return primaryPhotoId;
-    }
-    return draftPhotos[0]?.id ?? null;
-  }, [primaryPhotoId, draftPhotos]);
+  const defaultSourcePhotoId = useMemo(
+    () =>
+      resolveEffectivePrimaryPhotoId(
+        draftPhotos.map((p) => p.id),
+        primaryPhotoId
+      ),
+    [primaryPhotoId, draftPhotos]
+  );
 
   const [selectedSourcePhotoId, setSelectedSourcePhotoId] = useState<string | null>(defaultSourcePhotoId);
 

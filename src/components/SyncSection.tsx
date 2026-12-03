@@ -116,6 +116,26 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
     void loadInitialState();
   }, [resetSignal, loadInitialState]);
 
+  const refreshSyncConfigIfChanged = useCallback(
+    async (isActiveCheck: () => boolean): Promise<void> => {
+      try {
+        const latestConfig = await getSyncConfig();
+        if (
+          isActiveCheck() &&
+          latestConfig &&
+          latestConfig.updatedAt !== configUpdatedAtRef.current
+        ) {
+          setConfig(latestConfig);
+          setGasUrlInput(latestConfig.gasUrl);
+          setPassphraseInput(latestConfig.passphrase);
+        }
+      } catch {
+        // 設定再読込失敗時は既存表示を維持
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     let active = true;
 
@@ -133,18 +153,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
             // 再読込失敗時は既存表示を維持
           });
 
-        void getSyncConfig()
-          .then((latestConfig) => {
-            if (!active || !latestConfig) return;
-            if (latestConfig.updatedAt !== configUpdatedAtRef.current) {
-              setConfig(latestConfig);
-              setGasUrlInput(latestConfig.gasUrl);
-              setPassphraseInput(latestConfig.passphrase);
-            }
-          })
-          .catch(() => {
-            // 設定再読込失敗時は既存表示を維持
-          });
+        void refreshSyncConfigIfChanged(() => active);
       }
     });
 
@@ -152,7 +161,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
       active = false;
       unsubscribe();
     };
-  }, []);
+  }, [refreshSyncConfigIfChanged]);
 
   // 日時フォーマット (YYYY-MM-DD HH:mm)
   const formatSyncTime = (isoString: string | null): string => {
@@ -197,20 +206,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
         text: `同期に失敗しました: ${err instanceof Error ? err.message : String(err)}`,
       });
     } finally {
-      try {
-        const latestConfig = await getSyncConfig();
-        if (
-          isMountedRef.current &&
-          latestConfig &&
-          latestConfig.updatedAt !== configUpdatedAtRef.current
-        ) {
-          setConfig(latestConfig);
-          setGasUrlInput(latestConfig.gasUrl);
-          setPassphraseInput(latestConfig.passphrase);
-        }
-      } catch {
-        // 設定再読込失敗時は既存表示を維持
-      }
+      await refreshSyncConfigIfChanged(() => isMountedRef.current);
       if (isMountedRef.current) {
         setIsSyncing(false);
         setProgress(null);
