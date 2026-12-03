@@ -519,8 +519,38 @@ describe('validation ドメインロジックテスト', () => {
           categoryAttributes: { brewery: 123 },
         }).success
       ).toBe(false);
+      expect(
+        validateBottleRecord({
+          ...SAMPLE_BOTTLES[0],
+          categoryAttributes: { brewery: ['朝日酒造'] },
+        }).success
+      ).toBe(false);
+      expect(
+        validateBottleRecord({
+          ...SAMPLE_BOTTLES[0],
+          categoryAttributes: { brewery: { name: '朝日酒造' } },
+        }).success
+      ).toBe(false);
 
       const wine = SAMPLE_BOTTLES.find((b) => b.category === 'ワイン')!;
+      expect(
+        validateBottleRecord({
+          ...wine,
+          categoryAttributes: { grapeVarieties: null },
+        }).success
+      ).toBe(true);
+      expect(
+        validateBottleRecord({
+          ...SAMPLE_BOTTLES[0],
+          categoryAttributes: { brewery: null },
+        }).success
+      ).toBe(true);
+      expect(
+        validateBottleRecord({
+          ...wine,
+          categoryAttributes: { grapeVarieties: ['ピノ・ノワール'] },
+        }).success
+      ).toBe(false);
       expect(
         validateBottleRecord({
           ...wine,
