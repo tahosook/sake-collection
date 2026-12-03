@@ -288,6 +288,33 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
         ).toBe(true);
       }
 
+      // 小数 vintageYear (例: 2020.5) は null に丸めて警告を出し、整数 2020 は受理すること
+      const decimalYearWine = parseAndValidateGeminiJson(
+        JSON.stringify({
+          name: '小数ヴィンテージワイン',
+          category: 'ワイン',
+          categoryAttributes: { vintageYear: 2020.5 },
+        })
+      );
+      expect(decimalYearWine.success).toBe(true);
+      if (decimalYearWine.success) {
+        expect(decimalYearWine.data.categoryAttributes['vintageYear']).toBeNull();
+        expect(decimalYearWine.warnings.length).toBeGreaterThan(0);
+      }
+
+      const integerYearWine = parseAndValidateGeminiJson(
+        JSON.stringify({
+          name: '整数ヴィンテージワイン',
+          category: 'ワイン',
+          categoryAttributes: { vintageYear: 2020 },
+        })
+      );
+      expect(integerYearWine.success).toBe(true);
+      if (integerYearWine.success) {
+        expect(integerYearWine.data.categoryAttributes['vintageYear']).toBe(2020);
+        expect(integerYearWine.warnings).toHaveLength(0);
+      }
+
       const fruitRes = parseAndValidateGeminiJson(
         JSON.stringify({
           name: '鶴梅 完熟',

@@ -526,6 +526,12 @@ describe('validation ドメインロジックテスト', () => {
       ).toBe(false);
       expect(
         validateBottleRecord({
+          ...wine,
+          categoryAttributes: { vintageYear: 2020.5 },
+        }).success
+      ).toBe(false);
+      expect(
+        validateBottleRecord({
           ...SAMPLE_BOTTLES[0],
           userEditedFields: [123],
         }).success

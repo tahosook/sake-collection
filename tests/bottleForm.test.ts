@@ -63,6 +63,21 @@ describe('categories 属性メタデータと bottleForm 純粋ロジックテ�
         vintageYear: 'abc',
       });
       expect(withInvalidNum).toEqual({});
+
+      const withNonInteger = sanitizeCategoryAttributes('ワイン', {
+        vintageYear: 2020.5,
+      });
+      expect(withNonInteger).toEqual({});
+
+      const withNonIntegerStrAndWhitespace = sanitizeCategoryAttributes('スパークリングワイン', {
+        vintageYear: '2020.5',
+      });
+      expect(withNonIntegerStrAndWhitespace).toEqual({});
+
+      const withWhitespaceOnly = sanitizeCategoryAttributes('ワイン', {
+        vintageYear: '   ',
+      });
+      expect(withWhitespaceOnly).toEqual({});
     });
   });
 
@@ -343,6 +358,42 @@ describe('categories 属性メタデータと bottleForm 純粋ロジックテ�
         baseCtx
       );
       expect(negativePrice.ok).toBe(false);
+
+      const decimalVintage = validateAndBuildBottleSubmission(
+        {
+          ...createInitialBottleFormValues(),
+          name: '小数ヴィンテージワイン',
+          category: 'ワイン',
+          attributes: { vintageYear: 2020.5 },
+        },
+        baseCtx
+      );
+      expect(decimalVintage.ok).toBe(false);
+
+      const nonNumericVintage = validateAndBuildBottleSubmission(
+        {
+          ...createInitialBottleFormValues(),
+          name: '非数値ヴィンテージワイン',
+          category: 'スパークリングワイン',
+          attributes: { vintageYear: 'abc' },
+        },
+        baseCtx
+      );
+      expect(nonNumericVintage.ok).toBe(false);
+
+      const validIntegerVintage = validateAndBuildBottleSubmission(
+        {
+          ...createInitialBottleFormValues(),
+          name: '正常ヴィンテージワイン',
+          category: 'ワイン',
+          attributes: { vintageYear: '2020' },
+        },
+        baseCtx
+      );
+      expect(validIntegerVintage.ok).toBe(true);
+      if (validIntegerVintage.ok) {
+        expect(validIntegerVintage.payload.categoryAttributes).toEqual({ vintageYear: 2020 });
+      }
     });
 
     it('状態別の不要日付をクリアし、購入価格と相場目安を独立構築すること', () => {

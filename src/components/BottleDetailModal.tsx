@@ -7,6 +7,7 @@ import { CATEGORY_ATTRIBUTE_LABELS, getBottleVintageYear } from '../domain/categ
 import { calculateOpenedDays, getTodayDateString } from '../domain/bottleUtils';
 import { resolveDisplayedPhotoId, resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
 import { isInStockBottle } from '../domain/sortAndGroup';
+import { isValidCalendarDate } from '../domain/validation';
 import { useBottlePhotos } from '../storage/useBottlePhotos';
 import { DESCRIPTION_SECTION_DEFS, formatYen } from '../utils/format';
 import {
@@ -74,6 +75,8 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
   const [isChangingStatus, setIsChangingStatus] = useState<boolean>(false);
   const [selectedNewStatus, setSelectedNewStatus] = useState<BottleStatus | null>(null);
   const [statusDateInput, setStatusDateInput] = useState<string>(getTodayDateString());
+  const [isSavingStatus, setIsSavingStatus] = useState<boolean>(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
   // ボトルが切り替わった場合（別ボトル表示時）に内部状態をリセット
@@ -82,6 +85,8 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
     setIsChangingStatus(false);
     setSelectedNewStatus(null);
     setStatusDateInput(getTodayDateString());
+    setIsSavingStatus(false);
+    setStatusError(null);
   }, [bottle?.id]);
 
   // 写真の解決（0〜1枚はキャッシュ即時解決、複数枚はバックグラウンド補完）
@@ -106,16 +111,34 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
   // 開封日数の計算
   const openedDays = bottle ? calculateOpenedDays(bottle) : null;
 
+  // 状態変更日付のリアルタイム検証
+  const trimmedStatusDate = statusDateInput.trim();
+  const statusDateError =
+    selectedNewStatus &&
+    selectedNewStatus !== 'unopened' &&
+    trimmedStatusDate.length > 0 &&
+    !isValidCalendarDate(trimmedStatusDate)
+      ? '実在する有効な日付（YYYY-MM-DD、1900〜2100年）を入力してください'
+      : null;
+
   // 状態変更の確定処理
   const handleConfirmStatusChange = async () => {
-    if (!bottle || !selectedNewStatus) return;
+    if (!bottle || !selectedNewStatus || isSavingStatus || statusDateError) return;
     const dateOverride =
       selectedNewStatus === 'unopened'
         ? null
-        : statusDateInput.trim() || null;
-    await onChangeStatus(bottle.id, selectedNewStatus, dateOverride);
-    setIsChangingStatus(false);
-    setSelectedNewStatus(null);
+        : trimmedStatusDate || null;
+    setIsSavingStatus(true);
+    setStatusError(null);
+    try {
+      await onChangeStatus(bottle.id, selectedNewStatus, dateOverride);
+      setIsChangingStatus(false);
+      setSelectedNewStatus(null);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : '状態の保存に失敗しました');
+    } finally {
+      setIsSavingStatus(false);
+    }
   };
 
   // 削除処理
@@ -328,6 +351,7 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
                 onClick={() => {
                   setIsChangingStatus(!isChangingStatus);
                   setSelectedNewStatus(null);
+                  setStatusError(null);
                 }}
                 className="min-h-touch text-xs font-bold text-stone-800 hover:text-stone-950 underline flex items-center"
               >
@@ -385,6 +409,7 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
                       type="button"
                       onClick={() => {
                         setSelectedNewStatus(st);
+                        setStatusError(null);
                         if (st === 'opened') {
                           setStatusDateInput(bottle.openedDate ?? getTodayDateString());
                         } else if (st === 'finished') {
@@ -417,10 +442,18 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
                     </label>
                     <input
                       type="date"
+                      min="1900-01-01"
+                      max="2100-12-31"
                       value={statusDateInput}
-                      onChange={(e) => setStatusDateInput(e.target.value)}
+                      onChange={(e) => {
+                        setStatusDateInput(e.target.value);
+                        setStatusError(null);
+                      }}
                       className="w-full min-h-touch px-3 py-2 bg-white border border-stone-300 rounded-xl text-sm"
                     />
+                    {statusDateError && (
+                      <p className="text-xs text-rose-600 mt-1">{statusDateError}</p>
+                    )}
                   </div>
                 )}
 
@@ -430,13 +463,20 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
                   </p>
                 )}
 
+                {statusError && (
+                  <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 p-2 rounded-lg">
+                    {statusError}
+                  </p>
+                )}
+
                 {selectedNewStatus && (
                   <button
                     type="button"
                     onClick={handleConfirmStatusChange}
-                    className="w-full min-h-touch bg-stone-900 text-white font-bold text-sm rounded-xl hover:bg-stone-800 transition"
+                    disabled={isSavingStatus || statusDateError !== null}
+                    className="w-full min-h-touch bg-stone-900 text-white font-bold text-sm rounded-xl hover:bg-stone-800 disabled:opacity-50 transition"
                   >
-                    状態の変更を保存する
+                    {isSavingStatus ? '保存中...' : '状態の変更を保存する'}
                   </button>
                 )}
               </div>

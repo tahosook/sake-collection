@@ -89,6 +89,14 @@ export function transitionBottleStatus<C extends SakeCategory>(
     nowIso?: string;
   } = {}
 ): BottleRecord<C> {
+  if (
+    newStatus !== 'unopened' &&
+    typeof options.dateOverride === 'string' &&
+    !isValidCalendarDate(options.dateOverride)
+  ) {
+    throw new Error(`不正な日付が指定されました: ${options.dateOverride}`);
+  }
+
   const nowIso = options.nowIso ?? new Date().toISOString();
   const today = getTodayDateString();
 
