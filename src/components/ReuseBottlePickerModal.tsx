@@ -1,7 +1,8 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { BottleRecord, PhotoRecord, SakeCategory, SAKE_CATEGORIES } from '../types/sake';
 import { resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
-import { getPhotosByIds } from '../storage/db';
+import { filterBottlesForReuse } from '../domain/searchAndFilter';
+import { useSupplementaryPhotos } from '../storage/useBottlePhotos';
 import { CategoryBadge, StatusBadge } from './Badge';
 import { CloseIcon, SearchIcon, BottlePlaceholderIcon, ArrowPathIcon } from './Icons';
 import { ModalShell } from './ModalShell';
@@ -24,7 +25,6 @@ export const ReuseBottlePickerModal: React.FC<ReuseBottlePickerModalProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<SakeCategory | 'all'>('all');
   const [copyPhotos, setCopyPhotos] = useState<boolean>(true);
-  const [extraPhotoMap, setExtraPhotoMap] = useState<Map<string, PhotoRecord>>(() => new Map());
 
   // 有効な（未削除の）ボトルのみを対象とし、更新日時降順でソート
   const activeBottles = useMemo(() => {
@@ -33,59 +33,29 @@ export const ReuseBottlePickerModal: React.FC<ReuseBottlePickerModalProps> = ({
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }, [allBottles]);
 
-  // primaryPhotoMap に未含の代表写真のみ、オープン時に不足分を補完取得する
-  const missingPrimaryIds = useMemo(() => {
-    if (!isOpen) return [];
-    const missing = new Set<string>();
+  const activePrimaryPhotoIds = useMemo(() => {
+    const ids: string[] = [];
     for (const bottle of activeBottles) {
       const pid = resolveEffectivePrimaryPhotoId(bottle.photoIds, bottle.primaryPhotoId);
-      if (pid && !primaryPhotoMap.has(pid)) {
-        missing.add(pid);
+      if (pid) {
+        ids.push(pid);
       }
     }
-    return Array.from(missing);
-  }, [isOpen, activeBottles, primaryPhotoMap]);
+    return ids;
+  }, [activeBottles]);
 
-  useEffect(() => {
-    if (!isOpen || missingPrimaryIds.length === 0) {
-      setExtraPhotoMap(new Map());
-      return;
-    }
-
-    let cancelled = false;
-    void getPhotosByIds(missingPrimaryIds, false)
-      .then((loaded) => {
-        if (!cancelled) {
-          setExtraPhotoMap(new Map(loaded.map((p) => [p.id, p])));
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setExtraPhotoMap(new Map());
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, missingPrimaryIds]);
+  // primaryPhotoMap に未含の代表写真のみ、オープン時に不足分を補完取得する
+  const extraPhotoMap = useSupplementaryPhotos(activePrimaryPhotoIds, primaryPhotoMap, isOpen);
 
   // 検索・絞り込み
-  const filteredBottles = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return activeBottles.filter((b) => {
-      if (selectedCategory !== 'all' && b.category !== selectedCategory) {
-        return false;
-      }
-      if (q) {
-        const matchName = b.name.toLowerCase().includes(q);
-        const matchPlace = b.purchaseInfo.purchasePlace.toLowerCase().includes(q);
-        const matchNote = b.tastingNote.toLowerCase().includes(q);
-        return matchName || matchPlace || matchNote;
-      }
-      return true;
-    });
-  }, [activeBottles, searchQuery, selectedCategory]);
+  const filteredBottles = useMemo(
+    () =>
+      filterBottlesForReuse(activeBottles, {
+        category: selectedCategory,
+        query: searchQuery,
+      }),
+    [activeBottles, searchQuery, selectedCategory]
+  );
 
   return (
     <ModalShell

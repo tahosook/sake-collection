@@ -577,11 +577,15 @@ export function formatPairingGroupLine(
 /**
  * 食事に合うお酒の相談用 Gemini プロンプトを構築する純粋関数
  */
-export function buildFoodPairingPrompt(
-  bottles: BottleRecord[],
-  input: FoodPairingConsultInput,
-  options: { todayDate?: string } = {}
-): BuildFoodPairingPromptResult {
+function validateFoodPairingPromptInput(
+  input: FoodPairingConsultInput
+):
+  | { ok: true; normalizedMeal: string }
+  | {
+      ok: false;
+      reason: 'empty_meal' | 'meal_too_long' | 'note_too_long';
+      message: string;
+    } {
   if (Array.from(input.mealDescription).length > MAX_MEAL_DESCRIPTION_CHARS) {
     return {
       ok: false,
@@ -607,12 +611,21 @@ export function buildFoodPairingPrompt(
     };
   }
 
-  const sections = collectPairingSections(bottles, {
-    openedPreference: input.openedPreference,
-    selectedCategories: input.selectedCategories,
-    includeTasteSummary: input.includeTasteSummary,
-    todayDate: options.todayDate,
-  });
+  return { ok: true, normalizedMeal };
+}
+
+/**
+ * 算出済みのセクション配列から「食事に合うお酒の相談」用プロンプトを組み立てる純粋関数
+ */
+export function buildFoodPairingPromptFromSections(
+  sections: PairingCategorySection[],
+  input: FoodPairingConsultInput
+): BuildFoodPairingPromptResult {
+  const inputValidation = validateFoodPairingPromptInput(input);
+  if (!inputValidation.ok) {
+    return inputValidation;
+  }
+  const { normalizedMeal } = inputValidation;
 
   if (sections.length === 0) {
     return {
@@ -698,4 +711,24 @@ ${sectionBlocks.join('\n\n')}`;
     },
     sections,
   };
+}
+
+export function buildFoodPairingPrompt(
+  bottles: BottleRecord[],
+  input: FoodPairingConsultInput,
+  options: { todayDate?: string } = {}
+): BuildFoodPairingPromptResult {
+  const inputValidation = validateFoodPairingPromptInput(input);
+  if (!inputValidation.ok) {
+    return inputValidation;
+  }
+
+  const sections = collectPairingSections(bottles, {
+    openedPreference: input.openedPreference,
+    selectedCategories: input.selectedCategories,
+    includeTasteSummary: input.includeTasteSummary,
+    todayDate: options.todayDate,
+  });
+
+  return buildFoodPairingPromptFromSections(sections, input);
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { SakeCategory } from '../types/sake';
 import {
   MAX_GEMINI_BATCH_SIZE,
@@ -36,6 +36,15 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
   const [warnings, setWarnings] = useState<string[]>([]);
   const [skippedFields, setSkippedFields] = useState<string[]>([]);
   const [lastImportedName, setLastImportedName] = useState<string | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setIsOpen(!isEditing);
@@ -55,10 +64,18 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
       allowBatch: effectiveAllowBatch,
     });
 
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+
     const didCopy = await copyTextToClipboard(prompt);
     if (didCopy) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 3000);
+      copiedTimerRef.current = setTimeout(() => {
+        setCopied(false);
+        copiedTimerRef.current = null;
+      }, 3000);
     } else {
       setCopied(false);
       setClipboardError(

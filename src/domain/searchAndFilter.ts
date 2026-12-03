@@ -38,22 +38,57 @@ export function extractSearchableText(bottle: BottleRecord): string {
   return parts.join(' ').toLowerCase();
 }
 
+function splitSearchTerms(query?: string): string[] {
+  if (!query || query.trim().length === 0) {
+    return [];
+  }
+  return query.trim().toLowerCase().split(/\s+/).filter((t) => t.length > 0);
+}
+
 /**
  * 検索クエリに合致するか判定する
  * 複数単語（スペース区切り）の場合は AND 検索（すべてが含まれること）
  */
 export function matchesQuery(bottle: BottleRecord, query?: string): boolean {
-  if (!query || query.trim().length === 0) {
-    return true;
-  }
-
-  const terms = query.trim().toLowerCase().split(/\s+/).filter((t) => t.length > 0);
+  const terms = splitSearchTerms(query);
   if (terms.length === 0) {
     return true;
   }
 
   const searchableText = extractSearchableText(bottle);
   return terms.every((term) => searchableText.includes(term));
+}
+
+/**
+ * 流用ピッカー向けのボトル絞り込み純粋関数
+ * - 論理削除ボトルは除外する
+ * - 種類フィルタと、銘柄名・種類別主要属性・購入場所・感想メモを対象としたスペース区切り AND 検索（大文字小文字非区別）を行う
+ */
+export function filterBottlesForReuse(
+  bottles: BottleRecord[],
+  options: { category?: SakeCategory | 'all'; query?: string } = {}
+): BottleRecord[] {
+  const { category = 'all', query = '' } = options;
+  const terms = splitSearchTerms(query);
+
+  return bottles.filter((bottle) => {
+    if (bottle.deleted) {
+      return false;
+    }
+    if (category !== 'all' && bottle.category !== category) {
+      return false;
+    }
+    if (terms.length === 0) {
+      return true;
+    }
+
+    const searchableText = [
+      extractSearchableText(bottle),
+      bottle.purchaseInfo.purchasePlace.toLowerCase(),
+      bottle.tastingNote.toLowerCase(),
+    ].join(' ');
+    return terms.every((term) => searchableText.includes(term));
+  });
 }
 
 /**

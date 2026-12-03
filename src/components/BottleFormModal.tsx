@@ -32,9 +32,10 @@ import {
   addPhotoToDraft,
   removePhotoFromDraft,
   replacePhotoInDraft,
+  resolveEffectivePrimaryPhotoId,
 } from '../domain/photoUtils';
 import { generateUuid } from '../domain/uuid';
-import { getPhotosByIds } from '../storage/db';
+import { resolvePhotosWithCache } from '../storage/useBottlePhotos';
 import {
   GeminiImportPayload,
   GeminiBatchValidationResult,
@@ -73,7 +74,7 @@ export interface BottleFormModalProps {
       draftPhotos?: PhotoRecord[];
     }
   ) => Promise<void>;
-  onBatchSubmit?: (
+  onBatchSubmit: (
     bottles: BottleRecord[],
     photosToSave: PhotoRecord[]
   ) => Promise<void>;
@@ -139,6 +140,8 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
   latestInitialBottleRef.current = initialBottle;
   const activeInitKey = isOpen ? (initialBottle?.id ?? '__create__') : null;
   const reuseSeqRef = useRef<number>(0);
+  // 編集開始時に DB へ保存済みだった既存写真 ID 集合（未変更写真の再書込を回避する）
+  const unchangedExistingPhotoIdsRef = useRef<Set<string>>(new Set());
 
   // モーダルが開かれた時（または対象ボトルが切り替わった時）のみ初期データをセット
   useEffect(() => {
@@ -146,6 +149,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
 
     let cancelled = false;
     reuseSeqRef.current++;
+    unchangedExistingPhotoIdsRef.current = new Set();
 
     const targetBottle = latestInitialBottleRef.current;
     const currentPhotoMap = latestPrimaryPhotoMapRef.current;
@@ -160,14 +164,17 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
         .filter((p): p is PhotoRecord => Boolean(p));
       setDraftPhotos(cachedPhotos);
       setPhotoIds(targetBottle.photoIds);
-      setPrimaryPhotoId(targetBottle.primaryPhotoId ?? targetBottle.photoIds[0] ?? null);
+      setPrimaryPhotoId(
+        resolveEffectivePrimaryPhotoId(targetBottle.photoIds, targetBottle.primaryPhotoId)
+      );
 
       if (cachedPhotos.length < targetBottle.photoIds.length) {
         setIsLoadingExistingPhotos(true);
-        void getPhotosByIds(targetBottle.photoIds, false)
+        void resolvePhotosWithCache(targetBottle.photoIds, currentPhotoMap)
           .then((loadedPhotos) => {
             if (!cancelled) {
               setDraftPhotos(loadedPhotos);
+              unchangedExistingPhotoIdsRef.current = new Set(loadedPhotos.map((p) => p.id));
               setIsLoadingExistingPhotos(false);
             }
           })
@@ -180,6 +187,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
             }
           });
       } else {
+        unchangedExistingPhotoIdsRef.current = new Set(cachedPhotos.map((p) => p.id));
         setIsLoadingExistingPhotos(false);
       }
     } else {
@@ -235,37 +243,11 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     selectedPayloads: GeminiImportPayload[],
     selectedPhotos: Array<PhotoRecord | null>
   ) => {
-    if (onBatchSubmit) {
-      const { bottles, photosToSave } = createBottlesFromGeminiBatch(
-        selectedPayloads,
-        selectedPhotos
-      );
-      await onBatchSubmit(bottles, photosToSave);
-    } else {
-      for (let i = 0; i < selectedPayloads.length; i++) {
-        const item = selectedPayloads[i]!;
-        const photo = selectedPhotos[i];
-        await onSubmit(
-          {
-            name: item.name,
-            category: item.category,
-            abv: item.abv,
-            volumeMl: item.volumeMl,
-            categoryAttributes: item.categoryAttributes,
-            status: 'unopened',
-            description: item.description,
-            sources: item.sources,
-            referencePrice: item.referencePrice,
-            photoIds: photo ? [photo.id] : [],
-            primaryPhotoId: photo ? photo.id : null,
-          },
-          {
-            quantity: 1,
-            draftPhotos: photo ? [photo] : [],
-          }
-        );
-      }
-    }
+    const { bottles, photosToSave } = createBottlesFromGeminiBatch(
+      selectedPayloads,
+      selectedPhotos
+    );
+    await onBatchSubmit(bottles, photosToSave);
     setIsBatchModalOpen(false);
     onClose();
   };
@@ -336,6 +318,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
   // 既存銘柄からの流用
   const handleSelectReuse = async (sourceBottle: BottleRecord, copyPhotos: boolean) => {
     const seq = ++reuseSeqRef.current;
+    unchangedExistingPhotoIdsRef.current = new Set();
     const { values: reusedValues, draft, photosToClone } = applyReuseDraftToFormValues(
       sourceBottle,
       { copyPhotos }
@@ -359,8 +342,9 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
 
     if (cachedSourcePhotos.length === sourceIds.length) {
       setDraftPhotos(clonePhotosForBottle(cachedSourcePhotos, photosToClone, tempBottleId));
-      setPhotoIds(draft.photoIds ?? []);
-      setPrimaryPhotoId(draft.primaryPhotoId ?? null);
+      const nextIds = draft.photoIds ?? [];
+      setPhotoIds(nextIds);
+      setPrimaryPhotoId(resolveEffectivePrimaryPhotoId(nextIds, draft.primaryPhotoId ?? null));
       return;
     }
 
@@ -369,16 +353,13 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     setPrimaryPhotoId(null);
     setIsProcessingPhotos(true);
     try {
-      const loadedSourcePhotos = await getPhotosByIds(sourceIds, false);
+      const loadedSourcePhotos = await resolvePhotosWithCache(sourceIds, primaryPhotoMap);
       if (reuseSeqRef.current !== seq) return;
 
       const cloned = clonePhotosForBottle(loadedSourcePhotos, photosToClone, tempBottleId);
       const clonedIdSet = new Set(cloned.map((p) => p.id));
       const validPhotoIds = (draft.photoIds ?? []).filter((id) => clonedIdSet.has(id));
-      const validPrimary =
-        draft.primaryPhotoId && clonedIdSet.has(draft.primaryPhotoId)
-          ? draft.primaryPhotoId
-          : validPhotoIds[0] ?? null;
+      const validPrimary = resolveEffectivePrimaryPhotoId(validPhotoIds, draft.primaryPhotoId);
 
       setDraftPhotos(cloned);
       setPhotoIds(validPhotoIds);
@@ -416,7 +397,10 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     setIsSubmitting(true);
     try {
       if (isEditing && initialBottle) {
-        await onSubmit(validation.payload, { draftPhotos });
+        const photosToWrite = draftPhotos.filter(
+          (p) => !unchangedExistingPhotoIdsRef.current.has(p.id)
+        );
+        await onSubmit(validation.payload, { draftPhotos: photosToWrite });
       } else {
         await onSubmit(validation.payload, { quantity: formValues.quantity, draftPhotos });
       }

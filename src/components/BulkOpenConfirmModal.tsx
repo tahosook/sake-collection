@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { BottleRecord } from '../types/sake';
 import { getTodayDateString } from '../domain/bottleUtils';
 import { validateBulkOpenedDate } from '../domain/bulkOpen';
-import { hasVintageYearCategory } from '../domain/categories';
+import { getBottleVintageYear } from '../domain/categories';
 import { formatYen } from '../utils/format';
 import { CategoryBadge } from './Badge';
+import { DateInputWithShortcuts } from './DateInputWithShortcuts';
 import { CloseIcon, CheckIcon } from './Icons';
 import { ModalShell } from './ModalShell';
 
@@ -89,52 +90,27 @@ export const BulkOpenConfirmModal: React.FC<BulkOpenConfirmModalProps> = ({
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
           {/* 開封日一括指定エリア */}
           <div className="bg-stone-50 p-3.5 rounded-2xl border border-stone-200 space-y-2.5">
-            <label
-              htmlFor="bulk-open-date-input"
-              className="block text-xs font-bold text-stone-700"
-            >
-              開封日（一括設定）
-            </label>
-            <input
+            <DateInputWithShortcuts
               id="bulk-open-date-input"
-              type="date"
+              label="開封日（一括設定）"
               value={openedDateInput}
-              onChange={(e) => setOpenedDateInput(e.target.value)}
+              onChange={setOpenedDateInput}
               disabled={isSubmitting}
-              className="w-full min-h-touch px-3 py-2 bg-white border border-stone-300 rounded-xl text-sm text-stone-900 disabled:bg-stone-100"
-            />
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setOpenedDateInput(getTodayDateString())}
-                disabled={isSubmitting}
-                className="min-h-touch px-3 py-1.5 bg-white hover:bg-stone-100 border border-stone-300 text-stone-700 text-xs font-semibold rounded-lg transition disabled:opacity-50"
-              >
-                今日にする
-              </button>
-              <button
-                type="button"
-                onClick={() => setOpenedDateInput('')}
-                disabled={isSubmitting}
-                className="min-h-touch px-3 py-1.5 bg-white hover:bg-stone-100 border border-stone-300 text-stone-700 text-xs font-semibold rounded-lg transition disabled:opacity-50"
-              >
-                日付を空欄にする
-              </button>
-            </div>
-
-            {!dateValidation.valid ? (
-              <p className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 p-2 rounded-lg">
-                {dateValidation.error}
-              </p>
-            ) : dateValidation.normalizedDate ? (
-              <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 p-2 rounded-lg">
-                すべての対象に開封日「{dateValidation.normalizedDate}」を設定します（後から1本ずつ変更できます）。
-              </p>
-            ) : (
-              <p className="text-xs text-stone-600 bg-white border border-stone-200 p-2 rounded-lg">
-                開封日は未設定（空欄）として「開封済み」に変更します。
-              </p>
-            )}
+            >
+              {!dateValidation.valid ? (
+                <p className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 p-2 rounded-lg">
+                  {dateValidation.error}
+                </p>
+              ) : dateValidation.normalizedDate ? (
+                <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 p-2 rounded-lg">
+                  すべての対象に開封日「{dateValidation.normalizedDate}」を設定します（後から1本ずつ変更できます）。
+                </p>
+              ) : (
+                <p className="text-xs text-stone-600 bg-white border border-stone-200 p-2 rounded-lg">
+                  開封日は未設定（空欄）として「開封済み」に変更します。
+                </p>
+              )}
+            </DateInputWithShortcuts>
           </div>
 
           {/* 対象ボトル一覧 */}
@@ -144,9 +120,7 @@ export const BulkOpenConfirmModal: React.FC<BulkOpenConfirmModalProps> = ({
             </h3>
             <ul className="space-y-2">
               {selectedBottles.map((bottle) => {
-                const vintageYear = hasVintageYearCategory(bottle.category)
-                  ? (bottle.categoryAttributes as { vintageYear?: number | null }).vintageYear ?? null
-                  : null;
+                const vintageYear = getBottleVintageYear(bottle);
                 return (
                   <li
                     key={bottle.id}

@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { useCollection } from './storage/useCollection';
 import { BottleRecord, PhotoRecord, SakeCategory, BottleStatus } from './types/sake';
-import { BottleGroup, generateGroupKey, groupBottlesForDisplay } from './domain/sortAndGroup';
+import { BottleGroup, generateGroupKey, groupBottlesForDisplay, isInStockBottle } from './domain/sortAndGroup';
 import { filterBottles } from './domain/searchAndFilter';
 import {
   createNewBottle,
@@ -111,7 +111,7 @@ export const App: React.FC = () => {
   const bottlesById = useMemo(() => new Map(bottles.map((b) => [b.id, b])), [bottles]);
 
   const inventoryBottles = useMemo(
-    () => bottles.filter((b) => b.status === 'unopened' || b.status === 'opened'),
+    () => bottles.filter(isInStockBottle),
     [bottles]
   );
   const finishedBottles = useMemo(
@@ -236,9 +236,7 @@ export const App: React.FC = () => {
   );
 
   const isDetailInStock =
-    selectedBottleForDetail !== null &&
-    !selectedBottleForDetail.deleted &&
-    (selectedBottleForDetail.status === 'unopened' || selectedBottleForDetail.status === 'opened');
+    selectedBottleForDetail !== null && isInStockBottle(selectedBottleForDetail);
 
   const detailGroupFullBottles = useMemo(
     () =>
