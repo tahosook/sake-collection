@@ -1,5 +1,7 @@
 import { BottleRecord, PhotoRecord, PhotoSyncMeta } from '../types/sake';
 import { SAMPLE_BOTTLE_ID_SET } from '../data/sampleMeta';
+import { isSakeCategory, sanitizeCategoryAttributes } from './categories';
+import { isValidCalendarDate } from './validation';
 
 /**
  * 削除済みボトルのトームストーンを正規化する純粋関数
@@ -18,6 +20,71 @@ export function sanitizeDeletedBottle(bottle: BottleRecord): BottleRecord {
     };
   }
   return bottle;
+}
+
+function cleanOptionalCalendarDate(val: unknown): string | null {
+  return typeof val === 'string' && isValidCalendarDate(val) ? val : null;
+}
+
+/**
+ * 論理削除済みトームストーン (deleted === true) が過去に混入した任意項目の不正値を持つ場合の限定修復ヘルパー
+ * - 骨格項目 (id / name / category / status / createdAt / updatedAt / deleted) は一切変更しない
+ * - photoIds / primaryPhotoId を削除済み契約へ正規化し、不正な任意日付を null 化・不正属性を除去する
+ */
+export function sanitizeCorruptedDeletedBottleForSync(bottle: BottleRecord): BottleRecord {
+  if (!bottle.deleted) {
+    return bottle;
+  }
+
+  const cleanOpenedDate =
+    bottle.status === 'unopened' ? null : cleanOptionalCalendarDate(bottle.openedDate);
+  const cleanFinishedDate =
+    bottle.status === 'finished' ? cleanOptionalCalendarDate(bottle.finishedDate) : null;
+  const cleanDisposedDate =
+    bottle.status === 'disposed' ? cleanOptionalCalendarDate(bottle.disposedDate) : null;
+
+  const cleanAttributes =
+    isSakeCategory(bottle.category) &&
+    typeof bottle.categoryAttributes === 'object' &&
+    bottle.categoryAttributes !== null &&
+    !Array.isArray(bottle.categoryAttributes)
+      ? sanitizeCategoryAttributes(
+          bottle.category,
+          bottle.categoryAttributes as Record<string, unknown>
+        )
+      : bottle.categoryAttributes;
+
+  const cleanPurchaseInfo =
+    typeof bottle.purchaseInfo === 'object' &&
+    bottle.purchaseInfo !== null &&
+    !Array.isArray(bottle.purchaseInfo)
+      ? {
+          ...bottle.purchaseInfo,
+          purchaseDate: cleanOptionalCalendarDate(bottle.purchaseInfo.purchaseDate),
+        }
+      : bottle.purchaseInfo;
+
+  const cleanReferencePrice =
+    bottle.referencePrice !== null &&
+    typeof bottle.referencePrice === 'object' &&
+    !Array.isArray(bottle.referencePrice)
+      ? {
+          ...bottle.referencePrice,
+          fetchedDate: cleanOptionalCalendarDate(bottle.referencePrice.fetchedDate),
+        }
+      : bottle.referencePrice;
+
+  return {
+    ...bottle,
+    openedDate: cleanOpenedDate,
+    finishedDate: cleanFinishedDate,
+    disposedDate: cleanDisposedDate,
+    categoryAttributes: cleanAttributes,
+    purchaseInfo: cleanPurchaseInfo,
+    referencePrice: cleanReferencePrice,
+    photoIds: [],
+    primaryPhotoId: null,
+  } as BottleRecord;
 }
 
 /**

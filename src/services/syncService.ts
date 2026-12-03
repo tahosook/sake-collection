@@ -48,8 +48,10 @@ import {
   ReconcilePhotosResult,
   reconcilePhotosWithBottles,
   hasSampleDataRecords,
+  sanitizeCorruptedDeletedBottleForSync,
   toPhotoSyncMeta,
 } from '../domain/syncMerge';
+import { STATUS_LABELS } from '../domain/status';
 import { resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
 import { validateBottleRecord, validatePhotoRecord } from '../domain/validation';
 
@@ -639,6 +641,49 @@ function mergePendingRemotePhotosForSync(
 }
 
 /**
+ * Phase 1 送信前にローカルボトル配列を検証し、必要時のみ削除済みトームストーンの任意項目を限定修復する
+ * アクティブボトルや必須骨格が不正な場合は GAS 通信前に SyncError('LOCAL_BOTTLE_INVALID') で停止する
+ */
+function validateAndPrepareBottlesForSync(
+  bottles: readonly BottleRecord[],
+  notify: SyncNotify
+): BottleRecord[] {
+  const prepared: BottleRecord[] = [];
+  for (let i = 0; i < bottles.length; i++) {
+    const bottle = bottles[i]!;
+    const valRes = validateBottleRecord(bottle, i);
+    if (valRes.success) {
+      prepared.push(valRes.data);
+      continue;
+    }
+
+    if (bottle.deleted) {
+      const repaired = sanitizeCorruptedDeletedBottleForSync(bottle);
+      const repairedRes = validateBottleRecord(repaired, i);
+      if (repairedRes.success) {
+        prepared.push(repairedRes.data);
+        continue;
+      }
+
+      const errMsg = `削除済みレコードが破損しているため同期を中止しました（${repairedRes.error}）。必要な未同期データを控えたうえで、「データ管理」＞「全データを削除して初期化」を実行し、クラウドから再同期してください。`;
+      notify('error', errMsg);
+      throw new SyncError(errMsg, 'LOCAL_BOTTLE_INVALID');
+    }
+
+    const rawName = typeof bottle.name === 'string' ? bottle.name.trim() : '';
+    const bottleLabel = rawName.length > 0 ? rawName : String(bottle.id ?? `#${i + 1}`);
+    const statusLabel =
+      typeof bottle.status === 'string' && Object.hasOwn(STATUS_LABELS, bottle.status)
+        ? STATUS_LABELS[bottle.status]
+        : String(bottle.status);
+    const errMsg = `端末内のボトル「${bottleLabel}」（状態: ${statusLabel}）のデータに不正な値があるため同期を中止しました（${valRes.error}）。該当ボトルの編集画面を開いて該当項目（日付・ヴィンテージ年等）を修正保存したあと、再度同期してください。`;
+    notify('error', errMsg);
+    throw new SyncError(errMsg, 'LOCAL_BOTTLE_INVALID');
+  }
+  return prepared;
+}
+
+/**
  * Phase 1: メタデータ同期（sync_metadata）・R-S1 受信ボトル厳密検証・写真双方向整合正規化
  */
 async function runPhase1SyncMetadata(
@@ -650,10 +695,11 @@ async function runPhase1SyncMetadata(
   notify('phase1_metadata', 'ボトル情報を同期中...');
   const localPhotoMetas: PhotoSyncMeta[] = localCtx.allPhotoEntries.map(toPhotoSyncMeta);
   const pendingRemotePhotos = await getPendingRemotePhotos();
-  const bottlesForSync = mergePendingRemotePhotosForSync(
+  const mergedBottlesForSync = mergePendingRemotePhotosForSync(
     localCtx.allBottles,
     pendingRemotePhotos
   );
+  const bottlesForSync = validateAndPrepareBottlesForSync(mergedBottlesForSync, notify);
   const overrideToken =
     typeof massDeleteOverrideToken === 'string' && massDeleteOverrideToken.trim().length > 0
       ? massDeleteOverrideToken.trim()

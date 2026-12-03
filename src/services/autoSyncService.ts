@@ -49,10 +49,13 @@ export interface AutoSyncDependencies {
 
 let lastFailureAtMs: number | null = null;
 let isAutoSyncEvaluating = false;
+let isAutoSyncExecuting = false;
 
 subscribeSyncState((state) => {
   if (!state.inFlight && state.lastOutcome === 'succeeded') {
     lastFailureAtMs = null;
+  } else if (!state.inFlight && state.lastOutcome === 'failed' && !isAutoSyncExecuting) {
+    lastFailureAtMs = Date.now();
   }
 });
 
@@ -134,7 +137,13 @@ export async function triggerAutoSync(
     }
 
     currentMode = decision.mode;
-    const result = await resolvedDeps.executeFullSync();
+    isAutoSyncExecuting = true;
+    let result: SyncResult;
+    try {
+      result = await resolvedDeps.executeFullSync();
+    } finally {
+      isAutoSyncExecuting = false;
+    }
     lastFailureAtMs = null;
 
     return {
