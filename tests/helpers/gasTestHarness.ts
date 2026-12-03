@@ -364,6 +364,11 @@ export function createGasTestHarness(options: GasTestHarnessOptions = {}): GasHa
     PropertiesService: {
       getScriptProperties: () => ({
         getProperties: () => ({ ...properties }),
+        getProperty: (key: string) =>
+          Object.prototype.hasOwnProperty.call(properties, key) ? properties[key]! : null,
+        deleteProperty: (key: string) => {
+          delete properties[key];
+        },
       }),
     },
     LockService: {
