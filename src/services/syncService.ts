@@ -31,6 +31,8 @@ import {
   getAllPhotoSyncEntries,
   getPhoto,
   getPendingDeletedPhotos,
+  getPendingRemotePhotos,
+  PendingRemotePhotosMap,
   updatePhotoDriveFileId,
   getSyncDownloadCache,
   saveSyncDownloadCache,
@@ -48,6 +50,7 @@ import {
   hasSampleDataRecords,
   toPhotoSyncMeta,
 } from '../domain/syncMerge';
+import { resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
 import { validateBottleRecord, validatePhotoRecord } from '../domain/validation';
 
 export type SyncStep =
@@ -579,6 +582,44 @@ async function prepareLocalSyncContext(
   };
 }
 
+function mergePendingRemotePhotosForSync(
+  bottles: readonly BottleRecord[],
+  pendingRemotePhotos: PendingRemotePhotosMap
+): BottleRecord[] {
+  if (Object.keys(pendingRemotePhotos).length === 0) {
+    return [...bottles];
+  }
+
+  return bottles.map((b) => {
+    if (b.deleted) {
+      return b;
+    }
+    const pending = Object.prototype.hasOwnProperty.call(pendingRemotePhotos, b.id)
+      ? pendingRemotePhotos[b.id]
+      : undefined;
+    if (!pending || pending.photoIds.length === 0) {
+      return b;
+    }
+
+    const mergedPhotoIds = Array.from(new Set([...b.photoIds, ...pending.photoIds]));
+    const hasValidLocalPrimary =
+      b.primaryPhotoId !== null && mergedPhotoIds.includes(b.primaryPhotoId);
+    const fallbackPrimary =
+      pending.primaryPhotoId !== null && mergedPhotoIds.includes(pending.primaryPhotoId)
+        ? pending.primaryPhotoId
+        : null;
+    const mergedPrimaryPhotoId = hasValidLocalPrimary
+      ? b.primaryPhotoId
+      : resolveEffectivePrimaryPhotoId(mergedPhotoIds, fallbackPrimary);
+
+    return {
+      ...b,
+      photoIds: mergedPhotoIds,
+      primaryPhotoId: mergedPrimaryPhotoId,
+    };
+  });
+}
+
 /**
  * Phase 1: メタデータ同期（sync_metadata）・R-S1 受信ボトル厳密検証・写真双方向整合正規化
  */
@@ -589,13 +630,18 @@ async function runPhase1SyncMetadata(
 ): Promise<Phase1SyncMetadataResult> {
   notify('phase1_metadata', 'ボトル情報を同期中...');
   const localPhotoMetas: PhotoSyncMeta[] = localCtx.allPhotoEntries.map(toPhotoSyncMeta);
+  const pendingRemotePhotos = await getPendingRemotePhotos();
+  const bottlesForSync = mergePendingRemotePhotosForSync(
+    localCtx.allBottles,
+    pendingRemotePhotos
+  );
 
   const metaResponse = await runGasWithAutoReauth<SyncMetadataRequest, SyncMetadataResponse>(
     (passphrase) => ({
       action: 'sync_metadata',
       passphrase,
       isInitialEmptyClient: localCtx.isInitialEmptyClient,
-      bottles: localCtx.allBottles,
+      bottles: bottlesForSync,
       photoMetas: localPhotoMetas,
       pendingDeletedPhotos: localCtx.pendingDeletedPhotos,
     })

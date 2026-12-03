@@ -13,6 +13,53 @@ import { getDb, getMeta, setMeta, runReadWriteTx, SakeCollectionDBSchema } from 
 // 同期コミット・メタデータ操作 (Sync Commit)
 // ==========================================
 
+export const PENDING_REMOTE_PHOTOS_META_KEY = 'pendingRemotePhotos';
+
+export interface PendingRemoteBottlePhotos {
+  /** 他端末から未到着のためローカル bottles.photoIds から一時除外している写真 ID 群 */
+  photoIds: string[];
+  /** 除外時点でボトルの代表写真だった ID（photoIds に含まれる場合のみ非 null） */
+  primaryPhotoId: string | null;
+}
+
+export type PendingRemotePhotosMap = Record<string, PendingRemoteBottlePhotos>;
+
+function normalizePendingRemotePhotosMap(raw: unknown): PendingRemotePhotosMap {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return {};
+  }
+
+  const normalized: PendingRemotePhotosMap = {};
+  for (const [bottleId, entry] of Object.entries(raw)) {
+    if (!bottleId || typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      continue;
+    }
+    const rawIds = (entry as { photoIds?: unknown }).photoIds;
+    if (!Array.isArray(rawIds)) {
+      continue;
+    }
+    const uniqueIds: string[] = [];
+    const seen = new Set<string>();
+    for (const id of rawIds) {
+      if (typeof id === 'string' && id.length > 0 && !seen.has(id)) {
+        seen.add(id);
+        uniqueIds.push(id);
+      }
+    }
+    if (uniqueIds.length === 0) {
+      continue;
+    }
+    const rawPrimary = (entry as { primaryPhotoId?: unknown }).primaryPhotoId;
+    const primaryPhotoId =
+      typeof rawPrimary === 'string' && seen.has(rawPrimary) ? rawPrimary : null;
+    normalized[bottleId] = {
+      photoIds: uniqueIds,
+      primaryPhotoId,
+    };
+  }
+  return normalized;
+}
+
 export interface CommitSyncResultInput {
   /** 反映する全ボトルレコード（LWW マージ結果） */
   bottles: BottleRecord[];
@@ -63,6 +110,8 @@ export async function commitSyncResultToDb(
 
     let hasPendingLocalChanges = false;
     const finalBottleMap = new Map<string, BottleRecord>();
+    // S2 でローカル版を保護したボトルについて、リモート応答版を参照できるよう保持する
+    const s2ProtectedRemoteMap = new Map<string, BottleRecord>();
 
     // 1. リモートボトルと同期中ローカル編集の競合解決 (S2)
     for (const b of bottles) {
@@ -77,6 +126,7 @@ export async function commitSyncResultToDb(
         if (modifiedLocallyDuringSync) {
           // 同期中にローカル変更が発生したレコードは、リモートの updatedAt が同値・未来であってもローカル版を保持する
           finalBottleMap.set(b.id, sanitizeDeletedBottle(existingLocal));
+          s2ProtectedRemoteMap.set(b.id, sanitizedRemote);
           hasPendingLocalChanges = true;
           continue;
         }
@@ -130,6 +180,11 @@ export async function commitSyncResultToDb(
     }
 
     // 4. ボトル全件 put (M4: ローカル photos ストアに実体が存在しない参照を除外して双方向整合を保持。updatedAt は維持)
+    //    同時に未到着写真参照を meta.pendingRemotePhotos へ原子的に退避・解消する
+    const existingPendingRec = await metaStore.get(PENDING_REMOTE_PHOTOS_META_KEY);
+    const existingPendingRemotePhotos = normalizePendingRemotePhotosMap(existingPendingRec?.value);
+    const nextPendingRemotePhotos: PendingRemotePhotosMap = {};
+
     for (const fb of finalBottleMap.values()) {
       if (fb.deleted) {
         await bottleStore.put({
@@ -137,19 +192,87 @@ export async function commitSyncResultToDb(
           photoIds: [],
           primaryPhotoId: null,
         });
+        continue;
+      }
+
+      const cleanedPhotoIds = fb.photoIds.filter((pid) => effectivePhotoIds.has(pid));
+      const cleanedPrimary = resolveEffectivePrimaryPhotoId(cleanedPhotoIds, fb.primaryPhotoId);
+      if (cleanedPhotoIds.length !== fb.photoIds.length || cleanedPrimary !== fb.primaryPhotoId) {
+        await bottleStore.put({
+          ...fb,
+          photoIds: cleanedPhotoIds,
+          primaryPhotoId: cleanedPrimary,
+        });
       } else {
-        const cleanedPhotoIds = fb.photoIds.filter((pid) => effectivePhotoIds.has(pid));
-        const cleanedPrimary = resolveEffectivePrimaryPhotoId(cleanedPhotoIds, fb.primaryPhotoId);
-        if (cleanedPhotoIds.length !== fb.photoIds.length || cleanedPrimary !== fb.primaryPhotoId) {
-          await bottleStore.put({
-            ...fb,
-            photoIds: cleanedPhotoIds,
-            primaryPhotoId: cleanedPrimary,
-          });
-        } else {
-          await bottleStore.put(fb);
+        await bottleStore.put(fb);
+      }
+
+      const s2Remote = s2ProtectedRemoteMap.get(fb.id);
+      if (s2Remote !== undefined) {
+        // 同期中にローカル編集されたボトル（S2 保護）については、リモート応答側の未到着参照を維持する
+        if (!s2Remote.deleted) {
+          const remoteIdSet = new Set(s2Remote.photoIds);
+          const prevPending = existingPendingRemotePhotos[fb.id];
+          const missingIds: string[] = [];
+          const seenMissing = new Set<string>();
+          if (prevPending) {
+            for (const pid of prevPending.photoIds) {
+              if (remoteIdSet.has(pid) && !effectivePhotoIds.has(pid) && !seenMissing.has(pid)) {
+                seenMissing.add(pid);
+                missingIds.push(pid);
+              }
+            }
+          }
+          for (const pid of s2Remote.photoIds) {
+            if (!effectivePhotoIds.has(pid) && !seenMissing.has(pid)) {
+              seenMissing.add(pid);
+              missingIds.push(pid);
+            }
+          }
+          if (missingIds.length > 0) {
+            const pendingPrimary =
+              s2Remote.primaryPhotoId && missingIds.includes(s2Remote.primaryPhotoId)
+                ? s2Remote.primaryPhotoId
+                : prevPending?.primaryPhotoId && missingIds.includes(prevPending.primaryPhotoId)
+                  ? prevPending.primaryPhotoId
+                  : null;
+            nextPendingRemotePhotos[fb.id] = {
+              photoIds: missingIds,
+              primaryPhotoId: pendingPrimary,
+            };
+          }
+        }
+        continue;
+      }
+
+      const missingPhotoIds: string[] = [];
+      const seenMissing = new Set<string>();
+      for (const pid of fb.photoIds) {
+        if (!effectivePhotoIds.has(pid) && !seenMissing.has(pid)) {
+          seenMissing.add(pid);
+          missingPhotoIds.push(pid);
         }
       }
+      if (missingPhotoIds.length > 0) {
+        const pendingPrimary =
+          fb.primaryPhotoId && missingPhotoIds.includes(fb.primaryPhotoId)
+            ? fb.primaryPhotoId
+            : null;
+        nextPendingRemotePhotos[fb.id] = {
+          photoIds: missingPhotoIds,
+          primaryPhotoId: pendingPrimary,
+        };
+      }
+    }
+
+    if (Object.keys(nextPendingRemotePhotos).length === 0) {
+      await metaStore.delete(PENDING_REMOTE_PHOTOS_META_KEY);
+    } else {
+      await metaStore.put({
+        key: PENDING_REMOTE_PHOTOS_META_KEY,
+        value: nextPendingRemotePhotos,
+        updatedAt: syncedAtIso,
+      });
     }
 
     // 5. pendingDeletedPhotos の差分クリア (S2: 同期中に新しく追加された削除予定は残す)
@@ -218,6 +341,53 @@ export async function commitSyncResultToDb(
 export async function getPendingDeletedPhotos(): Promise<PhotoSyncMeta[]> {
   const meta = await getMeta<PhotoSyncMeta[]>('pendingDeletedPhotos');
   return Array.isArray(meta) ? meta : [];
+}
+
+/**
+ * 他端末から未到着のため一時除外している写真参照マップを取得する
+ */
+export async function getPendingRemotePhotos(): Promise<PendingRemotePhotosMap> {
+  const meta = await getMeta<unknown>(PENDING_REMOTE_PHOTOS_META_KEY);
+  return normalizePendingRemotePhotosMap(meta);
+}
+
+/**
+ * 同一トランザクション内で、指定ボトル ID 群の未到着写真参照エントリを除去する
+ */
+export async function removePendingRemotePhotosInTx<
+  TxStores extends ArrayLike<StoreNames<SakeCollectionDBSchema>>,
+>(
+  metaStore: IDBPObjectStore<SakeCollectionDBSchema, TxStores, 'meta', 'readwrite'>,
+  bottleIds: readonly string[],
+  nowIso: string = new Date().toISOString()
+): Promise<void> {
+  if (bottleIds.length === 0) {
+    return;
+  }
+  const existingRec = await metaStore.get(PENDING_REMOTE_PHOTOS_META_KEY);
+  if (!existingRec) {
+    return;
+  }
+  const nextMap = normalizePendingRemotePhotosMap(existingRec.value);
+  let changed = false;
+  for (const bottleId of bottleIds) {
+    if (Object.prototype.hasOwnProperty.call(nextMap, bottleId)) {
+      delete nextMap[bottleId];
+      changed = true;
+    }
+  }
+  if (!changed) {
+    return;
+  }
+  if (Object.keys(nextMap).length === 0) {
+    await metaStore.delete(PENDING_REMOTE_PHOTOS_META_KEY);
+  } else {
+    await metaStore.put({
+      key: PENDING_REMOTE_PHOTOS_META_KEY,
+      value: nextMap,
+      updatedAt: nowIso,
+    });
+  }
 }
 
 /**

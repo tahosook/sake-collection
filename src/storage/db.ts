@@ -51,6 +51,7 @@ export type {
 export {
   commitSyncResultToDb,
   getPendingDeletedPhotos,
+  getPendingRemotePhotos,
   bumpLocalRecordsUpdatedAt,
   getSyncConfig,
   saveSyncConfig,
@@ -66,6 +67,8 @@ export {
 export type {
   CommitSyncResultInput,
   CommitSyncResultOutput,
+  PendingRemoteBottlePhotos,
+  PendingRemotePhotosMap,
 } from './syncStorage';
 
 export {
