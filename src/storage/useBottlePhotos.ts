@@ -9,6 +9,21 @@ export interface UseBottlePhotosResult {
 
 const EMPTY_PHOTO_MAP: ReadonlyMap<string, PhotoRecord> = new Map();
 
+function collectMissingPhotoIds(
+  photoIds: readonly string[],
+  primaryPhotoMap: ReadonlyMap<string, PhotoRecord>
+): string[] {
+  const seen = new Set<string>();
+  const missing: string[] = [];
+  for (const id of photoIds) {
+    if (!seen.has(id) && !primaryPhotoMap.has(id)) {
+      seen.add(id);
+      missing.push(id);
+    }
+  }
+  return missing;
+}
+
 /**
  * primaryPhotoMap のキャッシュを優先しつつ、不足分のみ getPhotosByIds で取得して
  * photoIds の順序で PhotoRecord 配列を返す非同期ヘルパー
@@ -21,22 +36,17 @@ export async function resolvePhotosWithCache(
     return [];
   }
 
-  const cached: PhotoRecord[] = [];
-  for (const id of photoIds) {
-    const found = primaryPhotoMap.get(id);
-    if (!found) {
-      break;
-    }
-    cached.push(found);
-  }
-  if (cached.length === photoIds.length) {
-    return cached;
+  const missingIds = collectMissingPhotoIds(photoIds, primaryPhotoMap);
+  if (missingIds.length === 0) {
+    return photoIds
+      .map((id) => primaryPhotoMap.get(id))
+      .filter((photo): photo is PhotoRecord => photo !== undefined);
   }
 
-  const loaded = await getPhotosByIds(photoIds, false);
-  const byId = new Map(loaded.map((photo) => [photo.id, photo]));
+  const loaded = await getPhotosByIds(missingIds, false);
+  const loadedById = new Map(loaded.map((photo) => [photo.id, photo]));
   return photoIds
-    .map((id) => byId.get(id))
+    .map((id) => primaryPhotoMap.get(id) ?? loadedById.get(id))
     .filter((photo): photo is PhotoRecord => photo !== undefined);
 }
 
@@ -50,15 +60,7 @@ export function useSupplementaryPhotos(
 ): ReadonlyMap<string, PhotoRecord> {
   const missingIds = useMemo(() => {
     if (!enabled) return [];
-    const seen = new Set<string>();
-    const missing: string[] = [];
-    for (const id of photoIds) {
-      if (!seen.has(id) && !primaryPhotoMap.has(id)) {
-        seen.add(id);
-        missing.push(id);
-      }
-    }
-    return missing;
+    return collectMissingPhotoIds(photoIds, primaryPhotoMap);
   }, [enabled, photoIds, primaryPhotoMap]);
 
   const missingKey = missingIds.join(',');

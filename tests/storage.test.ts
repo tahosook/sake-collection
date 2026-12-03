@@ -1700,7 +1700,7 @@ describe('storage (IndexedDB 永続化レイヤー) テスト', () => {
       expect(pendingDeleted.map((p) => p.id)).toContain(p1.id);
     });
 
-    it('resolvePhotosWithCache が全件キャッシュ時は DB 読込なしで指定順返却し、不足時のみ IndexedDB から順序通りに補完すること', async () => {
+    it('resolvePhotosWithCache が全件キャッシュ時は IndexedDB I/O 0 回で返却し、部分キャッシュ時は不足 ID のみ取得して photoIds の順序で返すこと', async () => {
       const bottleId = '00000000-0000-4000-8000-000000004320';
       const photoBase = SAMPLE_PHOTOS[0]!;
       const p1: PhotoRecord = {
@@ -1721,20 +1721,49 @@ describe('storage (IndexedDB 永続化レイヤー) テスト', () => {
         updatedAt: '2026-12-03T00:00:00.000Z',
         deleted: false,
       };
-      await savePhotos([p1, p2]);
+      const p3: PhotoRecord = {
+        ...photoBase,
+        id: '00000000-0000-4000-8000-000000004323',
+        bottleId,
+        driveFileId: null,
+        createdAt: '2026-12-03T00:00:00.000Z',
+        updatedAt: '2026-12-03T00:00:00.000Z',
+        deleted: false,
+      };
+      await savePhotos([p1, p2, p3]);
 
-      // 全件キャッシュ済みなら DB を触らずそのまま順序維持で返却（p2 のみ別インスタンスで確認）
-      const fullCache = new Map<string, PhotoRecord>([
-        [p1.id, p1],
-        [p2.id, p2],
-      ]);
-      const cachedResult = await resolvePhotosWithCache([p2.id, p1.id], fullCache);
-      expect(cachedResult.map((p) => p.id)).toEqual([p2.id, p1.id]);
+      const requestedKeys: unknown[] = [];
+      const originalGet = IDBObjectStore.prototype.get;
+      const getSpy = vi
+        .spyOn(IDBObjectStore.prototype, 'get')
+        .mockImplementation(function (this: IDBObjectStore, query) {
+          requestedKeys.push(query);
+          return originalGet.call(this, query);
+        });
 
-      // キャッシュ不足時は DB から不足分を含めて photoIds 順で返却
-      const partialCache = new Map<string, PhotoRecord>([[p1.id, p1]]);
-      const fetchedResult = await resolvePhotosWithCache([p2.id, p1.id], partialCache);
-      expect(fetchedResult.map((p) => p.id)).toEqual([p2.id, p1.id]);
+      try {
+        // 1. 全件キャッシュ済みなら IndexedDB I/O 0 回でそのまま順序維持返却
+        const fullCache = new Map<string, PhotoRecord>([
+          [p1.id, p1],
+          [p2.id, p2],
+        ]);
+        const cachedResult = await resolvePhotosWithCache([p2.id, p1.id], fullCache);
+        expect(cachedResult.map((p) => p.id)).toEqual([p2.id, p1.id]);
+        expect(requestedKeys).toEqual([]);
+
+        // 2. 一部だけキャッシュにある場合は不足 ID (p3, p2) のみ DB 取得し、p1 はキャッシュのまま photoIds 順で統合
+        const p1Cached: PhotoRecord = {
+          ...p1,
+          updatedAt: '2026-12-03T12:00:00.000Z',
+        };
+        const partialCache = new Map<string, PhotoRecord>([[p1.id, p1Cached]]);
+        const fetchedResult = await resolvePhotosWithCache([p3.id, p1.id, p2.id], partialCache);
+        expect(requestedKeys).toEqual([p3.id, p2.id]);
+        expect(fetchedResult.map((p) => p.id)).toEqual([p3.id, p1.id, p2.id]);
+        expect(fetchedResult[1]).toBe(p1Cached);
+      } finally {
+        getSpy.mockRestore();
+      }
     });
   });
 });
