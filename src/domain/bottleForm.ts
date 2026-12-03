@@ -14,6 +14,7 @@ import {
   createReuseDraftFromBottle,
 } from './bottleUtils';
 import {
+  getCategoryAttributeDefs,
   hasVintageYearCategory,
   migrateCategoryAttributesOnChange,
   migrateUserEditedFieldsOnCategoryChange,
@@ -557,7 +558,18 @@ export function validateAndBuildBottleSubmission(
     finalDisposedDate = values.disposedDate.trim() || null;
   }
 
-  // 5. 属性整理
+  // 5. 属性検証・整理（数値属性は整数のみ許可）
+  for (const def of getCategoryAttributeDefs(values.category)) {
+    if (def.inputType !== 'number') continue;
+    const rawAttr = values.attributes[def.key];
+    if (rawAttr === undefined || rawAttr === null) continue;
+    const rawStr = typeof rawAttr === 'string' ? rawAttr.trim() : String(rawAttr);
+    if (rawStr === '') continue;
+    const numAttr = typeof rawAttr === 'number' ? rawAttr : Number(rawStr);
+    if (!Number.isInteger(numAttr)) {
+      return { ok: false, error: `${def.label}は整数で入力してください` };
+    }
+  }
   const cleanAttributes = sanitizeCategoryAttributes(values.category, values.attributes);
 
   // 6. 解説・出典・相場目安

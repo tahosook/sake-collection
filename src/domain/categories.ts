@@ -173,7 +173,7 @@ export function hasVintageYearCategory(
  * 種類別属性をメタデータ定義に沿ってサニタイズ・型正規化する純粋関数
  * - 許可されたキーのみ保持
  * - 空文字・null・undefined を除外
- * - inputType === 'number' の項目は有限数値へ正規化
+ * - inputType === 'number' の項目は整数へ正規化
  */
 export function sanitizeCategoryAttributes(
   category: SakeCategory,
@@ -188,8 +188,9 @@ export function sanitizeCategoryAttributes(
     if (val === undefined || val === null || val === '') continue;
 
     if (def.inputType === 'number') {
+      if (typeof val === 'string' && val.trim() === '') continue;
       const num = typeof val === 'number' ? val : Number(val);
-      if (Number.isFinite(num)) {
+      if (Number.isInteger(num)) {
         clean[def.key] = num;
       }
     } else {

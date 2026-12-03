@@ -144,6 +144,34 @@ describe('bottleUtils ドメインロジックテスト', () => {
       expect(disposedWithNull.status).toBe('disposed');
       expect(disposedWithNull.disposedDate).toBeNull();
     });
+
+    it('unopened 以外で不正な dateOverride（5桁年・1900年未満・実在しない暦日等）が渡された場合は例外で拒否し、unopened 指定時はクリアを許可すること', () => {
+      const unopened = SAMPLE_BOTTLES.find((b) => b.status === 'unopened')!;
+
+      for (const badDate of ['20260-05-01', '0206-05-01', '2026-02-30', 'not-a-date', '']) {
+        expect(() =>
+          transitionBottleStatus(unopened, 'opened', { dateOverride: badDate })
+        ).toThrow();
+        expect(() =>
+          transitionBottleStatus(unopened, 'finished', { dateOverride: badDate })
+        ).toThrow();
+        expect(() =>
+          transitionBottleStatus(unopened, 'disposed', { dateOverride: badDate })
+        ).toThrow();
+      }
+
+      // 省略 (undefined) は当日自動設定、unopened はすべて null クリアで正常通過
+      const openedAuto = transitionBottleStatus(unopened, 'opened');
+      expect(openedAuto.openedDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+      const revertedToUnopened = transitionBottleStatus(original, 'unopened', {
+        dateOverride: '2026-02-30',
+      });
+      expect(revertedToUnopened.status).toBe('unopened');
+      expect(revertedToUnopened.openedDate).toBeNull();
+      expect(revertedToUnopened.finishedDate).toBeNull();
+      expect(revertedToUnopened.disposedDate).toBeNull();
+    });
   });
 
   describe('createNewBottle', () => {

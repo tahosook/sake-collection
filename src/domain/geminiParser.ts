@@ -557,7 +557,12 @@ function validateSingleGeminiItem(
           categoryAttributes[key] = null;
         } else if (isNumberCategoryAttribute(category, key)) {
           const numYear = Number(val);
-          if (!isNaN(numYear) && numYear >= 1800 && numYear <= 2100) {
+          if (
+            !isNaN(numYear) &&
+            Number.isInteger(numYear) &&
+            numYear >= 1800 &&
+            numYear <= 2100
+          ) {
             categoryAttributes[key] = numYear;
           } else {
             categoryAttributes[key] = null;

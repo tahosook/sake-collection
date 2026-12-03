@@ -36,6 +36,8 @@ export const CategoryAttributesSection: React.FC<CategoryAttributesSectionProps>
               </label>
               <input
                 type={def.inputType}
+                step={def.inputType === 'number' ? 1 : undefined}
+                inputMode={def.inputType === 'number' ? 'numeric' : undefined}
                 value={val}
                 onChange={(e) => {
                   const raw = e.target.value;
