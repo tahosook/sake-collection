@@ -3,7 +3,9 @@ import { BottleRecord, SAKE_CATEGORIES } from '../src/types/sake';
 import {
   CATEGORY_ATTRIBUTE_DEFS,
   CATEGORY_ATTRIBUTE_LABELS,
+  getBottleVintageYear,
   getCategoryAttributeDefs,
+  isNumberCategoryAttribute,
   migrateUserEditedFieldsOnCategoryChange,
   sanitizeCategoryAttributes,
 } from '../src/domain/categories';
@@ -414,6 +416,44 @@ describe('categories 属性メタデータと bottleForm 純粋ロジックテ�
       } else {
         throw new Error('編集ペイロードに id が含まれていません');
       }
+    });
+  });
+
+  describe('isNumberCategoryAttribute と getBottleVintageYear', () => {
+    it('数値型属性キーを定義ベースで判定できること', () => {
+      expect(isNumberCategoryAttribute('ワイン', 'vintageYear')).toBe(true);
+      expect(isNumberCategoryAttribute('スパークリングワイン', 'vintageYear')).toBe(true);
+      expect(isNumberCategoryAttribute('ワイン', 'grapeVarieties')).toBe(false);
+      expect(isNumberCategoryAttribute('スパークリングワイン', 'sparklingType')).toBe(false);
+      expect(isNumberCategoryAttribute('日本酒', 'vintageYear')).toBe(false);
+      expect(isNumberCategoryAttribute('ウイスキー', 'distillery')).toBe(false);
+    });
+
+    it('ワイン・スパークリングワインの vintageYear を安全に抽出し、未設定や対象外種類では null を返すこと', () => {
+      expect(
+        getBottleVintageYear({ category: 'ワイン', categoryAttributes: { vintageYear: 2018 } })
+      ).toBe(2018);
+      expect(
+        getBottleVintageYear({
+          category: 'スパークリングワイン',
+          categoryAttributes: { vintageYear: null },
+        })
+      ).toBeNull();
+      expect(
+        getBottleVintageYear({ category: 'ワイン', categoryAttributes: {} })
+      ).toBeNull();
+      expect(
+        getBottleVintageYear({
+          category: 'ワイン',
+          categoryAttributes: { vintageYear: Number.NaN },
+        })
+      ).toBeNull();
+      expect(
+        getBottleVintageYear({
+          category: '日本酒',
+          categoryAttributes: { vintageYear: 2020 },
+        })
+      ).toBeNull();
     });
   });
 });

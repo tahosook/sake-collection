@@ -1,5 +1,6 @@
 /**
- * IndexedDB ストレージ層の互換バレル
+ * IndexedDB ストレージ層の公開ファサード（エントリポイント）
+ *
  * 実体は責務別の 5 モジュールに分割されている:
  * - dbConnection.ts: スキーマ・接続管理・Meta KV・トランザクション中止
  * - photoStore.ts: 写真 CRUD・ID 指定/件数取得・トランザクション共通ヘルパー
@@ -9,8 +10,6 @@
  */
 
 export {
-  DB_NAME,
-  DB_VERSION,
   getDb,
   closeDb,
   abortTransactionSafely,
@@ -63,7 +62,6 @@ export {
   getSyncDownloadCache,
   saveSyncDownloadCache,
   setSyncDownloadCache,
-  clearSyncDownloadCache,
 } from './syncStorage';
 export type {
   CommitSyncResultInput,

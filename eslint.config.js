@@ -37,5 +37,36 @@ export default tseslint.config(
         },
       ],
     },
+  },
+  {
+    files: ['gas/**/*.gs'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'script',
+      globals: {
+        SpreadsheetApp: 'readonly',
+        DriveApp: 'readonly',
+        PropertiesService: 'readonly',
+        ContentService: 'readonly',
+        Utilities: 'readonly',
+        LockService: 'readonly',
+        Session: 'readonly',
+        Logger: 'readonly',
+      },
+    },
+    rules: {
+      ...js.configs.recommended.rules,
+      'no-unused-vars': [
+        'error',
+        {
+          varsIgnorePattern: '^do(Get|Post)$',
+          argsIgnorePattern: '^_',
+          caughtErrorsIgnorePattern: '^_',
+        },
+      ],
+      'no-undef': 'error',
+      'no-redeclare': 'error',
+      'no-unreachable': 'error',
+    },
   }
 );

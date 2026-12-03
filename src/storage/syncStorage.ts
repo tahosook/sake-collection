@@ -415,11 +415,3 @@ export async function setSyncDownloadCache(
     });
   }
 }
-
-/**
- * 一時ダウンロードキャッシュをクリアする
- */
-export async function clearSyncDownloadCache(): Promise<void> {
-  const db = await getDb();
-  await db.delete('meta', 'syncDownloadCache');
-}

@@ -8,7 +8,7 @@ import {
   BOTTLE_STATUSES,
   REFERENCE_PRICE_BASES,
 } from '../types/sake';
-import { isAllowedCategoryAttributeKey } from './categories';
+import { isAllowedCategoryAttributeKey, isNumberCategoryAttribute } from './categories';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/;
@@ -205,7 +205,7 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
       };
     }
     const attrVal = attrsObj[k];
-    if (k === 'vintageYear') {
+    if (isNumberCategoryAttribute(category, k)) {
       if (
         attrVal !== undefined &&
         attrVal !== null &&
@@ -383,17 +383,21 @@ export function validatePhotoRecord(raw: unknown, indexHint?: number | string): 
   if (typeof p['contentHash'] !== 'string' || !HASH_HEX_REGEX.test(p['contentHash'])) {
     return { success: false, error: `${prefix}写真の contentHash は64桁の16進数文字列 (SHA-256) である必要があります。` };
   }
-  if (typeof p['width'] !== 'number' || !Number.isInteger(p['width']) || (p['width'] as number) <= 0) {
-    return { success: false, error: `${prefix}写真の width は正の整数である必要があります: ${String(p['width'])}` };
+  const width = p['width'];
+  if (typeof width !== 'number' || !Number.isInteger(width) || width <= 0) {
+    return { success: false, error: `${prefix}写真の width は正の整数である必要があります: ${String(width)}` };
   }
-  if (typeof p['height'] !== 'number' || !Number.isInteger(p['height']) || (p['height'] as number) <= 0) {
-    return { success: false, error: `${prefix}写真の height は正の整数である必要があります: ${String(p['height'])}` };
+  const height = p['height'];
+  if (typeof height !== 'number' || !Number.isInteger(height) || height <= 0) {
+    return { success: false, error: `${prefix}写真の height は正の整数である必要があります: ${String(height)}` };
   }
-  if (typeof p['byteSize'] !== 'number' || !Number.isInteger(p['byteSize']) || (p['byteSize'] as number) <= 0) {
-    return { success: false, error: `${prefix}写真の byteSize は正の整数である必要があります: ${String(p['byteSize'])}` };
+  const byteSize = p['byteSize'];
+  if (typeof byteSize !== 'number' || !Number.isInteger(byteSize) || byteSize <= 0) {
+    return { success: false, error: `${prefix}写真の byteSize は正の整数である必要があります: ${String(byteSize)}` };
   }
-  if (p['driveFileId'] !== null && (typeof p['driveFileId'] !== 'string' || (p['driveFileId'] as string).trim() === '')) {
-    return { success: false, error: `${prefix}写真の driveFileId は非空の文字列または null である必要があります: ${String(p['driveFileId'])}` };
+  const driveFileId = p['driveFileId'];
+  if (driveFileId !== null && (typeof driveFileId !== 'string' || driveFileId.trim() === '')) {
+    return { success: false, error: `${prefix}写真の driveFileId は非空の文字列または null である必要があります: ${String(driveFileId)}` };
   }
   if (!isValidIsoUtc(p['createdAt'])) {
     return { success: false, error: `${prefix}写真の createdAt が有効な ISO 8601 UTC 日時ではありません。` };

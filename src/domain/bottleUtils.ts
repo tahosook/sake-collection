@@ -12,7 +12,8 @@ import {
 } from '../types/sake';
 import { isValidCalendarDate } from './validation';
 import { hasVintageYearCategory } from './categories';
-import { generateGroupKey, normalizeSakeName } from './sortAndGroup';
+import { resolveEffectivePrimaryPhotoId } from './photoUtils';
+import { generateGroupKey, isInStockBottle, normalizeSakeName } from './sortAndGroup';
 import { generateUuid } from './uuid';
 import type { GeminiImportPayload } from './geminiPrompt';
 
@@ -198,12 +199,7 @@ export function createNewBottle<C extends SakeCategory>(
   const emptyAttrs = {} as CategoryAttributesMap[C];
 
   const photoIds = input.photoIds ? [...input.photoIds] : [];
-  let primaryPhotoId: string | null = input.primaryPhotoId ?? null;
-  if (!primaryPhotoId && photoIds.length > 0) {
-    primaryPhotoId = photoIds[0] ?? null;
-  } else if (primaryPhotoId && !photoIds.includes(primaryPhotoId)) {
-    primaryPhotoId = photoIds[0] ?? null;
-  }
+  const primaryPhotoId = resolveEffectivePrimaryPhotoId(photoIds, input.primaryPhotoId ?? null);
 
   const record: BottleRecordBase<C> = {
     id,
@@ -273,16 +269,18 @@ export function findDuplicateBottles(
   const exactMatches: BottleRecord[] = [];
   const nameMatches: BottleRecord[] = [];
 
-  // 仮想的な target ボトルを作成して groupKey を取得
-  const dummyTargetBottle: BottleRecord = {
+  // 仮想的な target ボトル属性を組み立てて groupKey を取得
+  const categoryAttributes: BottleRecord['categoryAttributes'] = hasVintageYearCategory(
+    target.category
+  )
+    ? { vintageYear: target.vintageYear ?? null }
+    : {};
+  const targetGroupKey = generateGroupKey({
     name: target.name,
     category: target.category,
     volumeMl: target.volumeMl ?? null,
-    categoryAttributes: (hasVintageYearCategory(target.category)
-      ? { vintageYear: target.vintageYear ?? null }
-      : {}) as BottleRecord['categoryAttributes'],
-  } as BottleRecord;
-  const targetGroupKey = generateGroupKey(dummyTargetBottle);
+    categoryAttributes,
+  });
 
   for (const b of validBottles) {
     const isSameCategory = b.category === target.category;
@@ -303,7 +301,7 @@ export function findDuplicateBottles(
   let disposed = 0;
 
   for (const b of matchedBottles) {
-    if (b.status === 'unopened' || b.status === 'opened') {
+    if (isInStockBottle(b)) {
       inventory++;
     } else if (b.status === 'finished') {
       finished++;

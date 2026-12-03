@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   calculateOpenedDays,
   createNewBottle,
+  findDuplicateBottles,
   getTodayDateString,
   resolveTabAfterCreate,
   transitionBottleStatus,
@@ -199,6 +200,53 @@ describe('bottleUtils ドメインロジックテスト', () => {
         activeTab: 'finished',
         historySubTab: 'disposed',
       });
+    });
+  });
+
+  describe('findDuplicateBottles (ヴィンテージ年・NV 重複判定)', () => {
+    it('ワイン・スパークリングワインで年違いは nameMatches に、同年・NV一致は exactMatches に分類されること', () => {
+      const wine2015 = createNewBottle({
+        name: 'Dom Perignon',
+        category: 'スパークリングワイン',
+        status: 'unopened',
+        volumeMl: 750,
+        categoryAttributes: { vintageYear: 2015 },
+      });
+      const wine2018 = createNewBottle({
+        name: 'Dom Perignon',
+        category: 'スパークリングワイン',
+        status: 'finished',
+        finishedDate: '2026-10-01',
+        volumeMl: 750,
+        categoryAttributes: { vintageYear: 2018 },
+      });
+      const wineNv = createNewBottle({
+        name: 'Dom Perignon',
+        category: 'スパークリングワイン',
+        status: 'opened',
+        openedDate: '2026-11-01',
+        volumeMl: 750,
+        categoryAttributes: { vintageYear: null },
+      });
+
+      const res2015 = findDuplicateBottles([wine2015, wine2018, wineNv], {
+        name: '  Dom   Perignon ',
+        category: 'スパークリングワイン',
+        volumeMl: 750,
+        vintageYear: 2015,
+      });
+      expect(res2015.exactMatches.map((b) => b.id)).toEqual([wine2015.id]);
+      expect(res2015.nameMatches).toHaveLength(3);
+      expect(res2015.breakdown).toEqual({ inventory: 2, finished: 1, disposed: 0 });
+
+      const resNv = findDuplicateBottles([wine2015, wine2018, wineNv], {
+        name: 'Dom Perignon',
+        category: 'スパークリングワイン',
+        volumeMl: 750,
+        vintageYear: null,
+      });
+      expect(resNv.exactMatches.map((b) => b.id)).toEqual([wineNv.id]);
+      expect(resNv.nameMatches).toHaveLength(3);
     });
   });
 });

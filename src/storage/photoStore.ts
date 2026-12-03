@@ -1,5 +1,6 @@
 import { IDBPObjectStore } from 'idb';
 import { PhotoRecord, PhotoSyncMeta } from '../types/sake';
+import { createClonedPhotoRecord } from '../domain/photoUtils';
 import { LocalPhotoSyncEntry, toPhotoSyncMeta } from '../domain/syncMerge';
 import { getDb, runReadWriteTx, SakeCollectionDBSchema } from './dbConnection';
 import { markSyncDirtyInTx } from './syncStorage';
@@ -236,19 +237,5 @@ export function buildClonedPhotoRecord(params: {
   bottleId: string;
   nowIso: string;
 }): PhotoRecord {
-  const { sourcePhoto, newPhotoId, bottleId, nowIso } = params;
-  return {
-    id: newPhotoId,
-    bottleId,
-    mimeType: sourcePhoto.mimeType,
-    dataUrl: sourcePhoto.dataUrl,
-    width: sourcePhoto.width,
-    height: sourcePhoto.height,
-    byteSize: sourcePhoto.byteSize,
-    contentHash: sourcePhoto.contentHash,
-    driveFileId: null,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-    deleted: false,
-  };
+  return createClonedPhotoRecord(params);
 }

@@ -1,11 +1,11 @@
 import { BottleRecord, PhotoRecord } from '../types/sake';
-import { groupBottlesForDisplay } from './sortAndGroup';
+import { groupBottlesForDisplay, isInStockBottle } from './sortAndGroup';
 import { generateUuid } from './uuid';
 import { computeSha256 } from './sha256';
 
 export const MAX_PHOTO_COUNT = 10;
-export const MAX_IMAGE_DIMENSION = 1600;
-export const JPEG_QUALITY = 0.82;
+const MAX_IMAGE_DIMENSION = 1600;
+const JPEG_QUALITY = 0.82;
 
 /**
  * 0〜1000 の正規化座標系による切り抜き範囲 (左上原点: (0, 0), 右下: (1000, 1000))
@@ -182,8 +182,7 @@ export function collectListPrimaryPhotoIds(bottles: readonly BottleRecord[]): st
   const historyBottles: BottleRecord[] = [];
 
   for (const bottle of bottles) {
-    if (bottle.deleted) continue;
-    if (bottle.status === 'unopened' || bottle.status === 'opened') {
+    if (isInStockBottle(bottle)) {
       inventoryBottles.push(bottle);
     } else if (bottle.status === 'finished' || bottle.status === 'disposed') {
       historyBottles.push(bottle);
@@ -438,4 +437,35 @@ export async function cropPhotoRecordToNewPhotoRecord(
   };
 
   return record;
+}
+
+/**
+ * 複製元の PhotoRecord から新規 ID・新規 bottleId・driveFileId: null を持つ複製 PhotoRecord を生成するパラメータ
+ */
+export interface CreateClonedPhotoRecordParams {
+  sourcePhoto: PhotoRecord;
+  newPhotoId: string;
+  bottleId: string;
+  nowIso: string;
+}
+
+/**
+ * 複製元の PhotoRecord から新しい PhotoRecord（新規 UUID・driveFileId: null・deleted: false）を生成する
+ */
+export function createClonedPhotoRecord(params: CreateClonedPhotoRecordParams): PhotoRecord {
+  const { sourcePhoto, newPhotoId, bottleId, nowIso } = params;
+  return {
+    id: newPhotoId,
+    bottleId,
+    mimeType: sourcePhoto.mimeType,
+    dataUrl: sourcePhoto.dataUrl,
+    width: sourcePhoto.width,
+    height: sourcePhoto.height,
+    byteSize: sourcePhoto.byteSize,
+    contentHash: sourcePhoto.contentHash,
+    driveFileId: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    deleted: false,
+  };
 }

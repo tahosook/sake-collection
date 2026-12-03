@@ -22,7 +22,7 @@ import {
   updateStepFlowJsonText,
 } from './geminiStepFlow';
 
-export const REFERENCE_PRICE_ESTIMATE_ERROR_CODES = [
+const REFERENCE_PRICE_ESTIMATE_ERROR_CODES = [
   'INSUFFICIENT_INFO',
   'ESTIMATION_FAILED',
 ] as const;

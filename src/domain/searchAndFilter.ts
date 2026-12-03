@@ -1,5 +1,6 @@
 import { BottleRecord, SakeCategory, BottleStatus } from '../types/sake';
 import { CATEGORY_ATTRIBUTE_LABELS } from './categories';
+import { isInStockBottle } from './sortAndGroup';
 
 export type StatusFilterOption = 'all' | 'in_stock' | BottleStatus;
 
@@ -131,7 +132,7 @@ export function searchAcrossCollections(
   });
 
   return {
-    inStockBottles: matched.filter((b) => b.status === 'unopened' || b.status === 'opened'),
+    inStockBottles: matched.filter(isInStockBottle),
     finishedBottles: matched.filter((b) => b.status === 'finished'),
     disposedBottles: matched.filter((b) => b.status === 'disposed'),
   };

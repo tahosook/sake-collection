@@ -18,6 +18,7 @@ import {
   compareBottles,
   generateGroupKey,
   getEffectivePurchaseDate,
+  isInStockBottle,
 } from './sortAndGroup';
 import { generateUuid } from './uuid';
 import { isValidCalendarDate } from './validation';
@@ -26,8 +27,8 @@ export type CountAdjustmentRemovalMode = 'finished' | 'disposed' | 'delete';
 
 export const DEFAULT_REMOVAL_MODE: CountAdjustmentRemovalMode = 'finished';
 export const MIN_TOTAL_COUNT = 0;
-export const BASE_MAX_TOTAL_COUNT = 99;
-export const MAX_ADD_PER_ADJUSTMENT = 20;
+const BASE_MAX_TOTAL_COUNT = 99;
+const MAX_ADD_PER_ADJUSTMENT = 20;
 
 export interface CountAdjustmentDeltas {
   /** 既存・開封済みから削減（飲み切り / 手放した / 削除）する本数 */
@@ -115,10 +116,6 @@ export interface BottleCountAdjustmentPlan {
   resultingTotal: number;
   /** 変更後の残存開封済み本数 */
   resultingOpened: number;
-}
-
-function isInStockBottle(bottle: BottleRecord): boolean {
-  return !bottle.deleted && (bottle.status === 'unopened' || bottle.status === 'opened');
 }
 
 function isRemovalMode(value: unknown): value is CountAdjustmentRemovalMode {
@@ -894,9 +891,7 @@ export function resolvePostCountAdjustmentView(
         !deletedIdSet.has(b.id) &&
         result.updatedBottleMap[b.id] === undefined
     ),
-    ...Object.values(result.updatedBottleMap).filter(
-      (b) => !b.deleted && (b.status === 'unopened' || b.status === 'opened')
-    ),
+    ...Object.values(result.updatedBottleMap).filter(isInStockBottle),
   ];
   const nextFilteredGroupBottles = filterBottles(nextGroupInStockBottles, {
     query: filter.query,
