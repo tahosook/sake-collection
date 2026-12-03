@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { DescriptionSource, SakeDescription } from '../../types/sake';
 import { validateSourceUrlInput } from '../../domain/bottleForm';
+import { BOTTLE_TEXT_MAX_LENGTHS } from '../../domain/validation';
 import { DESCRIPTION_SECTION_DEFS } from '../../utils/format';
 import { DismissibleBanner } from '../DismissibleBanner';
 import { PlusIcon, SparklesIcon, TrashIcon } from '../Icons';
@@ -122,6 +123,7 @@ export const DescriptionSourcesSection: React.FC<DescriptionSourcesSectionProps>
               value={descriptionValues[key]}
               onChange={(e) => onDescriptionChange(key, e.target.value)}
               placeholder={DESCRIPTION_PLACEHOLDERS[key]}
+              maxLength={BOTTLE_TEXT_MAX_LENGTHS.descriptionSection}
               rows={2}
               className="w-full px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs outline-none"
             />
@@ -169,6 +171,7 @@ export const DescriptionSourcesSection: React.FC<DescriptionSourcesSectionProps>
               value={newSourceUrl}
               onChange={(e) => setNewSourceUrl(e.target.value)}
               placeholder="出典URL (https://...)"
+              maxLength={BOTTLE_TEXT_MAX_LENGTHS.generalText}
               className="w-full min-h-touch px-3 py-1.5 bg-white border border-stone-300 rounded-xl text-xs outline-none"
             />
             <input
@@ -176,6 +179,7 @@ export const DescriptionSourcesSection: React.FC<DescriptionSourcesSectionProps>
               value={newSourceTitle}
               onChange={(e) => setNewSourceTitle(e.target.value)}
               placeholder="出典タイトル（任意）"
+              maxLength={BOTTLE_TEXT_MAX_LENGTHS.generalText}
               className="w-full min-h-touch px-3 py-1.5 bg-white border border-stone-300 rounded-xl text-xs outline-none"
             />
           </div>

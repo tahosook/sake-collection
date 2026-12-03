@@ -6,6 +6,7 @@ import {
   SakeCategory,
 } from '../../types/sake';
 import { STATUS_LABELS } from '../../domain/status';
+import { BOTTLE_TEXT_MAX_LENGTHS } from '../../domain/validation';
 
 export interface BasicInfoSectionProps {
   name: string;
@@ -60,6 +61,7 @@ export const BasicInfoSection: React.FC<BasicInfoSectionProps> = ({
             value={name}
             onChange={(e) => onNameChange(e.target.value)}
             placeholder="例: 獺祭 純米大吟醸45"
+            maxLength={BOTTLE_TEXT_MAX_LENGTHS.name}
             required
             className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
           />

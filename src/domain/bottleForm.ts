@@ -27,7 +27,11 @@ import {
   ReferencePriceEstimateProposal,
   ReferencePriceEstimateTarget,
 } from './referencePriceEstimate';
-import { isValidCalendarDate, isValidHttpUrl } from './validation';
+import {
+  BOTTLE_TEXT_MAX_LENGTHS,
+  isValidCalendarDate,
+  isValidHttpUrl,
+} from './validation';
 
 /**
  * 登録・編集フォームの全入力フィールド状態
@@ -457,6 +461,12 @@ export function validateSourceUrlInput(
       error: '出典URLは有効な http:// または https:// の URL を入力してください',
     };
   }
+  if (trimmed.length > BOTTLE_TEXT_MAX_LENGTHS.generalText) {
+    return {
+      valid: false,
+      error: `出典URLは ${BOTTLE_TEXT_MAX_LENGTHS.generalText} 文字以内で入力してください`,
+    };
+  }
   return { valid: true, url: trimmed };
 }
 
@@ -481,6 +491,40 @@ function validateOptionalDate(raw: string, label: string): string | null {
   return null;
 }
 
+function validateFormTextLengths(values: BottleFormValues): string | null {
+  const checks: Array<{ label: string; value: string; max: number }> = [
+    { label: 'お酒の名前（銘柄名）', value: values.name.trim(), max: BOTTLE_TEXT_MAX_LENGTHS.name },
+    { label: '感想・メモ', value: values.tastingNote.trim(), max: BOTTLE_TEXT_MAX_LENGTHS.tastingNote },
+    { label: '購入場所・店舗', value: values.purchasePlace.trim(), max: BOTTLE_TEXT_MAX_LENGTHS.generalText },
+    { label: '相場の補足メモ', value: values.referencePriceNote.trim(), max: BOTTLE_TEXT_MAX_LENGTHS.generalText },
+    { label: '解説（ひとことで）', value: values.summary.trim(), max: BOTTLE_TEXT_MAX_LENGTHS.descriptionSection },
+    { label: '解説（味わい）', value: values.tasteProfile.trim(), max: BOTTLE_TEXT_MAX_LENGTHS.descriptionSection },
+    { label: '解説（背景）', value: values.background.trim(), max: BOTTLE_TEXT_MAX_LENGTHS.descriptionSection },
+    { label: '解説（飲み方）', value: values.servingSuggestion.trim(), max: BOTTLE_TEXT_MAX_LENGTHS.descriptionSection },
+  ];
+  for (const check of checks) {
+    if (check.value.length > check.max) {
+      return `${check.label}は ${check.max} 文字以内で入力してください`;
+    }
+  }
+  for (const def of getCategoryAttributeDefs(values.category)) {
+    if (def.inputType === 'number') continue;
+    const rawAttr = values.attributes[def.key];
+    if (typeof rawAttr === 'string' && rawAttr.trim().length > BOTTLE_TEXT_MAX_LENGTHS.generalText) {
+      return `${def.label}は ${BOTTLE_TEXT_MAX_LENGTHS.generalText} 文字以内で入力してください`;
+    }
+  }
+  for (const src of values.sources) {
+    if (src.url.trim().length > BOTTLE_TEXT_MAX_LENGTHS.generalText) {
+      return `出典URLは ${BOTTLE_TEXT_MAX_LENGTHS.generalText} 文字以内で入力してください`;
+    }
+    if (typeof src.title === 'string' && src.title.trim().length > BOTTLE_TEXT_MAX_LENGTHS.generalText) {
+      return `出典タイトルは ${BOTTLE_TEXT_MAX_LENGTHS.generalText} 文字以内で入力してください`;
+    }
+  }
+  return null;
+}
+
 /**
  * フォーム入力値を検証・正規化し、登録／更新用の DTO を構築する純粋関数
  */
@@ -488,10 +532,14 @@ export function validateAndBuildBottleSubmission(
   values: BottleFormValues,
   context: BottleSubmissionContext
 ): BottleSubmissionValidationResult {
-  // 1. 名前チェック
+  // 1. 名前・文字数チェック
   const trimmedName = values.name.trim();
   if (!trimmedName) {
     return { ok: false, error: 'お酒の名前（銘柄名）を入力してください' };
+  }
+  const textLenError = validateFormTextLengths(values);
+  if (textLenError) {
+    return { ok: false, error: textLenError };
   }
 
   // 2. 日付チェック

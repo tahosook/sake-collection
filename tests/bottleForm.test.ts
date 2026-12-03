@@ -24,6 +24,7 @@ import {
   validateSourceUrlInput,
 } from '../src/domain/bottleForm';
 import { createNewBottle } from '../src/domain/bottleUtils';
+import { BOTTLE_TEXT_MAX_LENGTHS } from '../src/domain/validation';
 import { GeminiImportPayload } from '../src/domain/geminiPrompt';
 import { SAMPLE_BOTTLES, SAMPLE_PHOTOS } from '../src/data/sampleData';
 
@@ -467,6 +468,52 @@ describe('categories 属性メタデータと bottleForm 純粋ロジックテ�
       } else {
         throw new Error('編集ペイロードに id が含まれていません');
       }
+    });
+
+    it('自由記述フィールドの文字数上限以内は保存可能で、超過時はエラーで拒否すること', () => {
+      const base = createInitialBottleFormValues();
+      const validValues = {
+        ...base,
+        name: '銘'.repeat(BOTTLE_TEXT_MAX_LENGTHS.name),
+        tastingNote: '感'.repeat(BOTTLE_TEXT_MAX_LENGTHS.tastingNote),
+        purchasePlace: '店'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText),
+        referencePriceNote: '補'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText),
+        summary: '要'.repeat(BOTTLE_TEXT_MAX_LENGTHS.descriptionSection),
+        attributes: { brewery: '蔵'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText) },
+      };
+      expect(validateAndBuildBottleSubmission(validValues, baseCtx).ok).toBe(true);
+
+      expect(
+        validateAndBuildBottleSubmission(
+          { ...base, name: '銘'.repeat(BOTTLE_TEXT_MAX_LENGTHS.name + 1) },
+          baseCtx
+        ).ok
+      ).toBe(false);
+      expect(
+        validateAndBuildBottleSubmission(
+          { ...base, name: '日本酒', tastingNote: '感'.repeat(BOTTLE_TEXT_MAX_LENGTHS.tastingNote + 1) },
+          baseCtx
+        ).ok
+      ).toBe(false);
+      expect(
+        validateAndBuildBottleSubmission(
+          { ...base, name: '日本酒', summary: '要'.repeat(BOTTLE_TEXT_MAX_LENGTHS.descriptionSection + 1) },
+          baseCtx
+        ).ok
+      ).toBe(false);
+      expect(
+        validateAndBuildBottleSubmission(
+          {
+            ...base,
+            name: '日本酒',
+            attributes: { brewery: '蔵'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText + 1) },
+          },
+          baseCtx
+        ).ok
+      ).toBe(false);
+
+      const overUrl = `https://example.com/${'a'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText)}`;
+      expect(validateSourceUrlInput(overUrl).valid).toBe(false);
     });
   });
 

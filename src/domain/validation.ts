@@ -16,6 +16,14 @@ const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/;
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const HASH_HEX_REGEX = /^[0-9a-f]{64}$/i;
 
+/** ボトルの自由記述フィールド文字数上限（GAS セル上限 49,000 未満に収めるクライアント防御） */
+export const BOTTLE_TEXT_MAX_LENGTHS = {
+  name: 200,
+  descriptionSection: 5000,
+  tastingNote: 5000,
+  generalText: 1000,
+} as const;
+
 /**
  * ISO 8601 UTC 日時文字列（YYYY-MM-DDTHH:mm:ss(.sss)Z）が実在する日時か判定する
  */
@@ -111,9 +119,15 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
     return { success: false, error: `${prefix}ID が不正です（UUID形式である必要があります: ${String(b['id'])}）。` };
   }
 
-  // 名前 (必須・非空)
+  // 名前 (必須・非空・上限200字)
   if (typeof b['name'] !== 'string' || b['name'].trim().length === 0) {
     return { success: false, error: `${prefix}名前は空にできません (id: ${b['id']})。` };
+  }
+  if (b['name'].length > BOTTLE_TEXT_MAX_LENGTHS.name) {
+    return {
+      success: false,
+      error: `${prefix}名前は ${BOTTLE_TEXT_MAX_LENGTHS.name} 文字以内で入力してください (id: ${b['id']})。`,
+    };
   }
 
   // 種類 (固定12種)
@@ -222,6 +236,11 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
         success: false,
         error: `${prefix}種類 '${category}' の属性 '${k}' は文字列である必要があります。`,
       };
+    } else if (typeof attrVal === 'string' && attrVal.length > BOTTLE_TEXT_MAX_LENGTHS.generalText) {
+      return {
+        success: false,
+        error: `${prefix}種類 '${category}' の属性 '${k}' は ${BOTTLE_TEXT_MAX_LENGTHS.generalText} 文字以内である必要があります。`,
+      };
     }
   }
 
@@ -235,6 +254,12 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
   }
   if (typeof pInfo['purchasePlace'] !== 'string') {
     return { success: false, error: `${prefix}購入場所 (purchasePlace) は文字列である必要があります。` };
+  }
+  if (pInfo['purchasePlace'].length > BOTTLE_TEXT_MAX_LENGTHS.generalText) {
+    return {
+      success: false,
+      error: `${prefix}購入場所 (purchasePlace) は ${BOTTLE_TEXT_MAX_LENGTHS.generalText} 文字以内である必要があります。`,
+    };
   }
   if (
     pInfo['purchasePriceYen'] !== null &&
@@ -285,6 +310,15 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
         error: `${prefix}相場目安の補足 (note) は文字列である必要があります。`,
       };
     }
+    if (
+      typeof rPrice['note'] === 'string' &&
+      rPrice['note'].length > BOTTLE_TEXT_MAX_LENGTHS.generalText
+    ) {
+      return {
+        success: false,
+        error: `${prefix}相場目安の補足 (note) は ${BOTTLE_TEXT_MAX_LENGTHS.generalText} 文字以内である必要があります。`,
+      };
+    }
   }
 
   // 写真参照 (photoIds, primaryPhotoId)
@@ -309,6 +343,12 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
   if (typeof b['tastingNote'] !== 'string') {
     return { success: false, error: `${prefix}tastingNote は文字列である必要があります。` };
   }
+  if (b['tastingNote'].length > BOTTLE_TEXT_MAX_LENGTHS.tastingNote) {
+    return {
+      success: false,
+      error: `${prefix}tastingNote は ${BOTTLE_TEXT_MAX_LENGTHS.tastingNote} 文字以内である必要があります。`,
+    };
+  }
   if (typeof b['wantToBuyAgain'] !== 'boolean') {
     return { success: false, error: `${prefix}wantToBuyAgain は真偽値である必要があります。` };
   }
@@ -318,6 +358,12 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
   for (const field of b['userEditedFields']) {
     if (typeof field !== 'string') {
       return { success: false, error: `${prefix}userEditedFields の各要素は文字列である必要があります。` };
+    }
+    if (field.length > BOTTLE_TEXT_MAX_LENGTHS.generalText) {
+      return {
+        success: false,
+        error: `${prefix}userEditedFields の各要素は ${BOTTLE_TEXT_MAX_LENGTHS.generalText} 文字以内である必要があります。`,
+      };
     }
   }
 
@@ -335,6 +381,14 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
     ) {
       return { success: false, error: `${prefix}解説 (description) の 4部構成フィールド (summary, tasteProfile, background, servingSuggestion) は文字列である必要があります。` };
     }
+    for (const descKey of ['summary', 'tasteProfile', 'background', 'servingSuggestion'] as const) {
+      if ((desc[descKey] as string).length > BOTTLE_TEXT_MAX_LENGTHS.descriptionSection) {
+        return {
+          success: false,
+          error: `${prefix}解説 (description.${descKey}) は ${BOTTLE_TEXT_MAX_LENGTHS.descriptionSection} 文字以内である必要があります。`,
+        };
+      }
+    }
   }
 
   if (!Array.isArray(b['sources'])) {
@@ -349,8 +403,20 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
     if (!isValidHttpUrl(s['url'])) {
       return { success: false, error: `${prefix}出典URL (sources[${i}].url) は http または https の有効なURL文字列である必要があります: ${String(s['url'])}` };
     }
+    if ((s['url'] as string).length > BOTTLE_TEXT_MAX_LENGTHS.generalText) {
+      return {
+        success: false,
+        error: `${prefix}出典URL (sources[${i}].url) は ${BOTTLE_TEXT_MAX_LENGTHS.generalText} 文字以内である必要があります。`,
+      };
+    }
     if (s['title'] !== undefined && typeof s['title'] !== 'string') {
       return { success: false, error: `${prefix}出典タイトル (sources[${i}].title) は文字列である必要があります。` };
+    }
+    if (typeof s['title'] === 'string' && s['title'].length > BOTTLE_TEXT_MAX_LENGTHS.generalText) {
+      return {
+        success: false,
+        error: `${prefix}出典タイトル (sources[${i}].title) は ${BOTTLE_TEXT_MAX_LENGTHS.generalText} 文字以内である必要があります。`,
+      };
     }
   }
 

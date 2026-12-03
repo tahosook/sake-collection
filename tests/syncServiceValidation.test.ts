@@ -17,7 +17,7 @@ import {
   getPendingRemotePhotos,
 } from '../src/storage/db';
 import { createNewBottle } from '../src/domain/bottleUtils';
-import { validateBackupData } from '../src/domain/validation';
+import { BOTTLE_TEXT_MAX_LENGTHS, validateBackupData } from '../src/domain/validation';
 import { BottleRecord, PhotoRecord, SyncConnectionConfig } from '../src/types/sake';
 import { createGasTestHarness } from './helpers/gasTestHarness';
 import {
@@ -423,6 +423,35 @@ describe('同期クライアントサービス: Phase 1 送受信厳密検証・
       }
       expect(skeletonErr).toBeInstanceOf(SyncError);
       expect((skeletonErr as SyncError).errorCode).toBe('LOCAL_BOTTLE_INVALID');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('自由記述フィールドが文字数上限を超えるボトルは GAS 通信前に LOCAL_BOTTLE_INVALID で銘柄名付きで停止すること', async () => {
+      await saveSyncConfig(sharedConfig);
+
+      const targetName = '長文メモテスト酒';
+      const overLimitBottle = createTestBottle({
+        id: '00000000-0000-4000-8000-000000008301',
+        name: targetName,
+        tastingNote: 'あ'.repeat(BOTTLE_TEXT_MAX_LENGTHS.tastingNote + 1),
+        createdAt: '2026-12-03T09:30:00.000Z',
+        updatedAt: '2026-12-03T09:30:00.000Z',
+      });
+      await saveBottle(overLimitBottle);
+
+      const fetchSpy = vi.fn();
+      globalThis.fetch = fetchSpy;
+
+      let errCaught: unknown;
+      try {
+        await executeFullSync({ config: sharedConfig });
+      } catch (err) {
+        errCaught = err;
+      }
+
+      expect(errCaught).toBeInstanceOf(SyncError);
+      expect((errCaught as SyncError).errorCode).toBe('LOCAL_BOTTLE_INVALID');
+      expect((errCaught as SyncError).message).toContain(targetName);
       expect(fetchSpy).not.toHaveBeenCalled();
     });
   });
