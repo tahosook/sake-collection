@@ -244,6 +244,7 @@ export interface SyncMetadataRequest {
   bottles: BottleRecord[];
   photoMetas: PhotoSyncMeta[];
   pendingDeletedPhotos?: PhotoSyncMeta[];
+  massDeleteOverrideToken?: string;
 }
 
 /** Phase 1: メタデータ同期レスポンス */
