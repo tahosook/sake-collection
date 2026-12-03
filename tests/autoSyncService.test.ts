@@ -503,4 +503,60 @@ describe('autoSyncService (自動同期オーケストレーター)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('自動同期の事前評価中（getSyncConfig 等の読み込み完了前）に手動同期が失敗した場合もクールダウンが記録され、直後に自動同期が再実行されないこと', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(baseNowMs);
+    try {
+      await saveSyncConfig(dummyConfig);
+      await saveBottle(
+        createNewBottle(
+          { name: '評価中競合テスト酒', category: '日本酒' },
+          {
+            id: '00000000-0000-4000-8000-000000009102',
+            nowIso: '2026-12-02T11:50:00.000Z',
+          }
+        )
+      );
+
+      const fetchSpy = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: false,
+          errorCode: 'MASS_DELETE_BLOCKED',
+          message: '安全保護のため同期を中止しました',
+        }),
+      } as Response);
+      globalThis.fetch = fetchSpy;
+
+      const autoExecSpy = vi.fn<() => Promise<SyncResult>>().mockResolvedValue({
+        success: true,
+        syncedAt: '2026-12-02T12:00:00.000Z',
+        uploadedCount: 0,
+        downloadedCount: 0,
+      });
+
+      // 自動同期の事前評価中に手動 executeFullSync() が開始して失敗する競合を模擬
+      const autoRes = await triggerAutoSync('background', {
+        now: () => baseNowMs,
+        isOnline: () => true,
+        getLastSyncAt: async () => {
+          await expect(executeFullSync()).rejects.toThrow('安全保護のため同期を中止しました');
+          return null;
+        },
+        executeFullSync: autoExecSpy,
+      });
+
+      expect(autoRes).toEqual({
+        status: 'skipped',
+        trigger: 'background',
+        reason: 'failure_cooldown',
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(autoExecSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
