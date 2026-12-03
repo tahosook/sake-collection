@@ -1,5 +1,5 @@
 import { BottleRecord, PhotoRecord, PhotoSyncMeta } from '../types/sake';
-import { SAMPLE_BOTTLES } from '../data/sampleData';
+import { SAMPLE_BOTTLE_ID_SET } from '../data/sampleMeta';
 
 /**
  * 削除済みボトルのトームストーンを正規化する純粋関数
@@ -396,9 +396,6 @@ export function reconcilePhotosWithBottles(options: ReconcilePhotosOptions): Rec
     localPhotoIdsToKeep: localPhotoIdsToKeep.sort(),
   };
 }
-
-/** 受入確認用サンプルデータの固定 ID 集合（混入検出用） */
-const SAMPLE_BOTTLE_ID_SET = new Set(SAMPLE_BOTTLES.map((b) => b.id));
 
 /**
  * ボトル配列の中に受入確認用サンプルデータが含まれているかを判定する純粋関数

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { executeFullSync, isSyncInProgress, tryAcquireDestructiveSyncLock } from '../services/syncService';
 import { useSyncInProgress } from '../hooks/useSyncInProgress';
-import { SAMPLE_BOTTLES } from '../data/sampleData';
+import { SAMPLE_BOTTLE_COUNT } from '../data/sampleMeta';
 import { ArrowPathIcon, CloudIcon } from './Icons';
 
 export interface EmptyCollectionBannerProps {
@@ -107,7 +107,7 @@ export const EmptyCollectionBanner: React.FC<EmptyCollectionBannerProps> = ({
           disabled={isAnySyncRunning}
           className="w-full min-h-touch bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-900 border border-amber-200 font-bold text-xs py-2.5 rounded-xl transition"
         >
-          受入確認用サンプルデータを読み込む（{SAMPLE_BOTTLES.length}本）
+          受入確認用サンプルデータを読み込む（{SAMPLE_BOTTLE_COUNT}本）
         </button>
       </div>
     </div>
