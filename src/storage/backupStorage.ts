@@ -16,7 +16,7 @@ import {
   validateBottleRecord,
   validatePhotoRecord,
 } from '../domain/validation';
-import { getDb, setMeta, abortTransactionSafely } from './dbConnection';
+import { getDb, setMeta, runReadWriteTx } from './dbConnection';
 
 // ==========================================
 // バックアップ書き出し・読み込み (Export / Import)
@@ -265,166 +265,163 @@ export async function importBackupData(
   }
 
   const { bottles, photos } = valResult.data;
-  const db = await getDb();
 
   // 2. 単一トランザクション内で既存退避・クリア・昇格投入
-  const tx = db.transaction(['bottles', 'photos', 'meta'], 'readwrite');
   try {
-    const bottleStore = tx.objectStore('bottles');
-    const photoStore = tx.objectStore('photos');
-    const metaStore = tx.objectStore('meta');
+    return await runReadWriteTx(['bottles', 'photos', 'meta'], async (tx) => {
+      const bottleStore = tx.objectStore('bottles');
+      const photoStore = tx.objectStore('photos');
+      const metaStore = tx.objectStore('meta');
 
-    const existingBottles = await bottleStore.getAll();
-    const existingPhotos = await photoStore.getAll();
-    const existingPendingMeta = await metaStore.get('pendingDeletedPhotos');
-    const lastSyncRec = await metaStore.get('lastSyncAt');
+      const existingBottles = await bottleStore.getAll();
+      const existingPhotos = await photoStore.getAll();
+      const existingPendingMeta = await metaStore.get('pendingDeletedPhotos');
+      const lastSyncRec = await metaStore.get('lastSyncAt');
 
-    const baseNowMs = nowIsoInput ? Date.parse(nowIsoInput) : Date.now();
-    let maxExistingMs = Number.isFinite(baseNowMs) ? baseNowMs : Date.now();
+      const baseNowMs = nowIsoInput ? Date.parse(nowIsoInput) : Date.now();
+      let maxExistingMs = Number.isFinite(baseNowMs) ? baseNowMs : Date.now();
 
-    const considerTimestamp = (iso: unknown) => {
-      if (typeof iso === 'string') {
-        const ms = Date.parse(iso);
-        if (Number.isFinite(ms) && ms >= maxExistingMs) {
-          maxExistingMs = ms + 1;
+      const considerTimestamp = (iso: unknown) => {
+        if (typeof iso === 'string') {
+          const ms = Date.parse(iso);
+          if (Number.isFinite(ms) && ms >= maxExistingMs) {
+            maxExistingMs = ms + 1;
+          }
+        }
+      };
+
+      for (const eb of existingBottles) {
+        considerTimestamp(eb.updatedAt);
+      }
+      for (const ep of existingPhotos) {
+        considerTimestamp(ep.updatedAt);
+      }
+      for (const ib of bottles) {
+        considerTimestamp(ib.updatedAt);
+      }
+      for (const ip of photos) {
+        considerTimestamp(ip.updatedAt);
+      }
+      considerTimestamp(lastSyncRec?.value);
+
+      const restoredAt = new Date(maxExistingMs).toISOString();
+
+      const activePhotos = photos.filter((p) => !p.deleted);
+      const importedBottleIdSet = new Set(bottles.map((b) => b.id));
+      const importedPhotoIdSet = new Set(activePhotos.map((p) => p.id));
+
+      const bottlesToPut: BottleRecord[] = bottles.map((b) => {
+        const sanitized = sanitizeDeletedBottle({
+          ...b,
+          updatedAt: restoredAt,
+        });
+        if (sanitized.deleted) {
+          return sanitized;
+        }
+        const cleanedPhotoIds = sanitized.photoIds.filter((pid) =>
+          importedPhotoIdSet.has(pid)
+        );
+        return {
+          ...sanitized,
+          photoIds: cleanedPhotoIds,
+          primaryPhotoId: resolveEffectivePrimaryPhotoId(
+            cleanedPhotoIds,
+            sanitized.primaryPhotoId
+          ),
+        };
+      });
+
+      // 復元前にこの端末に存在したバックアップ外ボトルをトームストーンとして残す
+      for (const eb of existingBottles) {
+        if (!importedBottleIdSet.has(eb.id)) {
+          bottlesToPut.push({
+            ...eb,
+            deleted: true,
+            updatedAt: restoredAt,
+            photoIds: [],
+            primaryPhotoId: null,
+          });
         }
       }
-    };
 
-    for (const eb of existingBottles) {
-      considerTimestamp(eb.updatedAt);
-    }
-    for (const ep of existingPhotos) {
-      considerTimestamp(ep.updatedAt);
-    }
-    for (const ib of bottles) {
-      considerTimestamp(ib.updatedAt);
-    }
-    for (const ip of photos) {
-      considerTimestamp(ip.updatedAt);
-    }
-    considerTimestamp(lastSyncRec?.value);
+      // deleted: true の写真は保存対象から除外（書き出し・同期側の物理削除方針と整合）
+      const photosToPut: PhotoRecord[] = activePhotos.map((p) => ({
+        ...p,
+        driveFileId: null,
+        updatedAt: restoredAt,
+      }));
 
-    const restoredAt = new Date(maxExistingMs).toISOString();
+      // pendingDeletedPhotos の更新（復元対象写真 ID の古い削除予約を除外し、今回消える同期済み写真を追記）
+      const existingPendingList = Array.isArray(existingPendingMeta?.value)
+        ? (existingPendingMeta.value as PhotoSyncMeta[])
+        : [];
+      const pendingMap = new Map<string, PhotoSyncMeta>();
+      for (const pm of existingPendingList) {
+        if (!importedPhotoIdSet.has(pm.id)) {
+          pendingMap.set(pm.id, pm);
+        }
+      }
+      for (const ep of existingPhotos) {
+        if (!importedPhotoIdSet.has(ep.id) && ep.driveFileId !== null) {
+          pendingMap.set(ep.id, {
+            ...toPhotoSyncMeta(ep),
+            deleted: true,
+            updatedAt: restoredAt,
+          });
+        }
+      }
 
-    const activePhotos = photos.filter((p) => !p.deleted);
-    const importedBottleIdSet = new Set(bottles.map((b) => b.id));
-    const importedPhotoIdSet = new Set(activePhotos.map((p) => p.id));
+      await bottleStore.clear();
+      await photoStore.clear();
 
-    const bottlesToPut: BottleRecord[] = bottles.map((b) => {
-      const sanitized = sanitizeDeletedBottle({
-        ...b,
+      for (const bottle of bottlesToPut) {
+        await bottleStore.put(bottle);
+      }
+      for (const photo of photosToPut) {
+        await photoStore.put(photo);
+      }
+
+      await metaStore.put({
+        key: 'pendingDeletedPhotos',
+        value: Array.from(pendingMap.values()),
         updatedAt: restoredAt,
       });
-      if (sanitized.deleted) {
-        return sanitized;
-      }
-      const cleanedPhotoIds = sanitized.photoIds.filter((pid) =>
-        importedPhotoIdSet.has(pid)
-      );
-      return {
-        ...sanitized,
-        photoIds: cleanedPhotoIds,
-        primaryPhotoId: resolveEffectivePrimaryPhotoId(
-          cleanedPhotoIds,
-          sanitized.primaryPhotoId
-        ),
-      };
-    });
-
-    // 復元前にこの端末に存在したバックアップ外ボトルをトームストーンとして残す
-    for (const eb of existingBottles) {
-      if (!importedBottleIdSet.has(eb.id)) {
-        bottlesToPut.push({
-          ...eb,
-          deleted: true,
-          updatedAt: restoredAt,
-          photoIds: [],
-          primaryPhotoId: null,
-        });
-      }
-    }
-
-    // deleted: true の写真は保存対象から除外（書き出し・同期側の物理削除方針と整合）
-    const photosToPut: PhotoRecord[] = activePhotos.map((p) => ({
-      ...p,
-      driveFileId: null,
-      updatedAt: restoredAt,
-    }));
-
-    // pendingDeletedPhotos の更新（復元対象写真 ID の古い削除予約を除外し、今回消える同期済み写真を追記）
-    const existingPendingList = Array.isArray(existingPendingMeta?.value)
-      ? (existingPendingMeta.value as PhotoSyncMeta[])
-      : [];
-    const pendingMap = new Map<string, PhotoSyncMeta>();
-    for (const pm of existingPendingList) {
-      if (!importedPhotoIdSet.has(pm.id)) {
-        pendingMap.set(pm.id, pm);
-      }
-    }
-    for (const ep of existingPhotos) {
-      if (!importedPhotoIdSet.has(ep.id) && ep.driveFileId !== null) {
-        pendingMap.set(ep.id, {
-          ...toPhotoSyncMeta(ep),
-          deleted: true,
-          updatedAt: restoredAt,
-        });
-      }
-    }
-
-    await bottleStore.clear();
-    await photoStore.clear();
-
-    for (const bottle of bottlesToPut) {
-      await bottleStore.put(bottle);
-    }
-    for (const photo of photosToPut) {
-      await photoStore.put(photo);
-    }
-
-    await metaStore.put({
-      key: 'pendingDeletedPhotos',
-      value: Array.from(pendingMap.values()),
-      updatedAt: restoredAt,
-    });
-    const isSample = hasSampleDataRecords(bottles);
-    await metaStore.put({
-      key: 'isSampleDataLoaded',
-      value: isSample,
-      updatedAt: restoredAt,
-    });
-    await metaStore.put({
-      key: 'syncDirty',
-      value: !isSample,
-      updatedAt: restoredAt,
-    });
-    if (isSample) {
-      await metaStore.delete('pendingBackupRestoreAt');
-    } else {
+      const isSample = hasSampleDataRecords(bottles);
       await metaStore.put({
-        key: 'pendingBackupRestoreAt',
+        key: 'isSampleDataLoaded',
+        value: isSample,
+        updatedAt: restoredAt,
+      });
+      await metaStore.put({
+        key: 'syncDirty',
+        value: !isSample,
+        updatedAt: restoredAt,
+      });
+      if (isSample) {
+        await metaStore.delete('pendingBackupRestoreAt');
+      } else {
+        await metaStore.put({
+          key: 'pendingBackupRestoreAt',
+          value: restoredAt,
+          updatedAt: restoredAt,
+        });
+      }
+      await metaStore.put({
+        key: 'lastImportAt',
         value: restoredAt,
         updatedAt: restoredAt,
       });
-    }
-    await metaStore.put({
-      key: 'lastImportAt',
-      value: restoredAt,
-      updatedAt: restoredAt,
+      await metaStore.delete('syncDownloadCache');
+
+      return {
+        success: true,
+        count: {
+          bottles: bottles.length,
+          photos: photosToPut.length,
+        },
+      };
     });
-    await metaStore.delete('syncDownloadCache');
-
-    await tx.done;
-
-    return {
-      success: true,
-      count: {
-        bottles: bottles.length,
-        photos: photosToPut.length,
-      },
-    };
   } catch (err) {
-    await abortTransactionSafely(tx);
     return {
       success: false,
       error: `データベースへの書き込み中にエラーが発生しました: ${err instanceof Error ? err.message : String(err)}`,
@@ -440,48 +437,44 @@ export async function importBackupData(
  * 受入確認用サンプルデータを IndexedDB に一括投入する
  */
 export async function loadSampleData(): Promise<{ bottles: number; photos: number }> {
-  const db = await getDb();
-  const tx = db.transaction(['bottles', 'photos', 'meta'], 'readwrite');
+  return runReadWriteTx(['bottles', 'photos', 'meta'], async (tx) => {
+    await tx.objectStore('bottles').clear();
+    await tx.objectStore('photos').clear();
 
-  await tx.objectStore('bottles').clear();
-  await tx.objectStore('photos').clear();
+    for (const b of SAMPLE_BOTTLES) {
+      await tx.objectStore('bottles').put(b);
+    }
+    for (const p of SAMPLE_PHOTOS) {
+      await tx.objectStore('photos').put(p);
+    }
 
-  for (const b of SAMPLE_BOTTLES) {
-    await tx.objectStore('bottles').put(b);
-  }
-  for (const p of SAMPLE_PHOTOS) {
-    await tx.objectStore('photos').put(p);
-  }
+    const nowIso = new Date().toISOString();
+    await tx.objectStore('meta').put({
+      key: 'isSampleDataLoaded',
+      value: true,
+      updatedAt: nowIso,
+    });
+    await tx.objectStore('meta').put({
+      key: 'syncDirty',
+      value: false,
+      updatedAt: nowIso,
+    });
+    await tx.objectStore('meta').delete('pendingBackupRestoreAt');
 
-  const nowIso = new Date().toISOString();
-  await tx.objectStore('meta').put({
-    key: 'isSampleDataLoaded',
-    value: true,
-    updatedAt: nowIso,
+    return {
+      bottles: SAMPLE_BOTTLES.length,
+      photos: SAMPLE_PHOTOS.length,
+    };
   });
-  await tx.objectStore('meta').put({
-    key: 'syncDirty',
-    value: false,
-    updatedAt: nowIso,
-  });
-  await tx.objectStore('meta').delete('pendingBackupRestoreAt');
-
-  await tx.done;
-
-  return {
-    bottles: SAMPLE_BOTTLES.length,
-    photos: SAMPLE_PHOTOS.length,
-  };
 }
 
 /**
  * データベースの全ストアを完全にクリアする
  */
 export async function clearDatabase(): Promise<void> {
-  const db = await getDb();
-  const tx = db.transaction(['bottles', 'photos', 'meta'], 'readwrite');
-  await tx.objectStore('bottles').clear();
-  await tx.objectStore('photos').clear();
-  await tx.objectStore('meta').clear();
-  await tx.done;
+  return runReadWriteTx(['bottles', 'photos', 'meta'], async (tx) => {
+    await tx.objectStore('bottles').clear();
+    await tx.objectStore('photos').clear();
+    await tx.objectStore('meta').clear();
+  });
 }

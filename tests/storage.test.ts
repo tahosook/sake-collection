@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   getDb,
   closeDb,
@@ -38,6 +38,7 @@ import {
   hasUnsyncedLocalChanges,
 } from '../src/storage/db';
 import { SAMPLE_BOTTLES, SAMPLE_PHOTOS } from '../src/data/sampleData';
+import { runReadWriteTx } from '../src/storage/dbConnection';
 import { createNewBottle } from '../src/domain/bottleUtils';
 import { generateGroupKey } from '../src/domain/sortAndGroup';
 import { mergeBottleCollections, toPhotoSyncMeta } from '../src/domain/syncMerge';
@@ -1499,6 +1500,143 @@ describe('storage (IndexedDB 永続化レイヤー) テスト', () => {
       expect(await getSyncDirtyFlag()).toBe(true);
       expect(await getMeta<string>('pendingBackupRestoreAt')).toBeDefined();
       expect(await hasUnsyncedLocalChanges()).toBe(true);
+    });
+  });
+
+  describe('R-S4: runReadWriteTx 統一と異常系ロールバック保護', () => {
+    const injectMidTxMetaPutFailure = (errorMessage: string) => {
+      const origPut = IDBObjectStore.prototype.put;
+      return vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+        this: IDBObjectStore,
+        value: unknown,
+        key?: IDBValidKey
+      ) {
+        if (this.name === 'meta') {
+          throw new Error(errorMessage);
+        }
+        return origPut.call(this, value, key);
+      });
+    };
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('runReadWriteTx 内で例外が発生した場合、先行 put がロールバックされ tx.done の Unhandled Rejection を起こさず例外伝播すること', async () => {
+      const existing = createNewBottle(
+        { name: '既存維持ボトル', category: '日本酒' },
+        { id: '00000000-0000-4000-8000-000000004001', nowIso: '2026-12-03T00:00:00.000Z' }
+      );
+      await saveBottle(existing);
+
+      const newBottle = createNewBottle(
+        { name: '途中失敗ボトル', category: '焼酎' },
+        { id: '00000000-0000-4000-8000-000000004002', nowIso: '2026-12-03T01:00:00.000Z' }
+      );
+
+      const unhandledErrors: unknown[] = [];
+      const onUnhandled = (reason: unknown) => {
+        unhandledErrors.push(reason);
+      };
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        await expect(
+          runReadWriteTx(['bottles', 'meta'], async (tx) => {
+            await tx.objectStore('bottles').put(newBottle);
+            throw new Error('simulated mid-tx failure');
+          })
+        ).rejects.toThrow('simulated mid-tx failure');
+
+        // イベントループを1拍待っても unhandledRejection が発生しないこと
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(unhandledErrors).toEqual([]);
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+      }
+
+      const bottles = await getAllBottles(true);
+      expect(bottles).toEqual([existing]);
+    });
+
+    it('saveBottleWithPhotos / deleteBottle / commitSyncResultToDb / loadSampleData が途中失敗時にロールバックし部分書き込みを残さないこと', async () => {
+      const initialBottle = createNewBottle(
+        { name: '保護対象ボトル', category: 'ウイスキー' },
+        { id: '00000000-0000-4000-8000-000000004101', nowIso: '2026-12-03T00:00:00.000Z' }
+      );
+      await saveBottle(initialBottle);
+      const initialLastSync = '2026-12-02T00:00:00.000Z';
+      await setMeta('lastSyncAt', initialLastSync, initialLastSync);
+      await setMeta('syncDirty', false, initialLastSync);
+
+      const spy = injectMidTxMetaPutFailure('QuotaExceededError simulated');
+
+      // 1. saveBottleWithPhotos（bottles への put 成功後、meta への put で失敗）
+      const newBottle = createNewBottle(
+        { name: '保存失敗ボトル', category: 'ジン' },
+        { id: '00000000-0000-4000-8000-000000004102', nowIso: '2026-12-03T02:00:00.000Z' }
+      );
+      await expect(saveBottleWithPhotos(newBottle, [])).rejects.toThrow('QuotaExceededError simulated');
+      expect(await getAllBottles(true)).toEqual([initialBottle]);
+
+      // 2. deleteBottle（bottles の deleted=true 書込後、meta で失敗 → deleted=false のまま保護）
+      await expect(deleteBottle(initialBottle.id, '2026-12-03T03:00:00.000Z')).rejects.toThrow(
+        'QuotaExceededError simulated'
+      );
+      expect((await getBottle(initialBottle.id))?.deleted).toBe(false);
+
+      // 3. commitSyncResultToDb（bottles put 後、meta で失敗 → 既存データと lastSyncAt を保護）
+      await expect(
+        commitSyncResultToDb({
+          bottles: [
+            initialBottle,
+            createNewBottle(
+              { name: '同期途中ボトル', category: 'ビール' },
+              { id: '00000000-0000-4000-8000-000000004103', nowIso: '2026-12-03T04:00:00.000Z' }
+            ),
+          ],
+          syncedAtIso: '2026-12-03T04:00:00.000Z',
+        })
+      ).rejects.toThrow('QuotaExceededError simulated');
+      expect(await getAllBottles(true)).toEqual([initialBottle]);
+      expect(await getMeta('lastSyncAt')).toBe(initialLastSync);
+
+      // 4. loadSampleData（bottles/photos の clear + put 後、meta で失敗 → 既存データ保護）
+      await expect(loadSampleData()).rejects.toThrow('QuotaExceededError simulated');
+      expect(await getAllBottles(true)).toEqual([initialBottle]);
+      expect(await getMeta('isSampleDataLoaded')).toBeUndefined();
+
+      spy.mockRestore();
+    });
+
+    it('importBackupData のトランザクション途中失敗時は例外を送出せず { success: false, error } を返し既存データを保護すること', async () => {
+      const existingBottle = createNewBottle(
+        { name: '復元前既存ボトル', category: 'ワイン' },
+        { id: '00000000-0000-4000-8000-000000004201', nowIso: '2026-12-03T00:00:00.000Z' }
+      );
+      await saveBottle(existingBottle);
+
+      const backupToImport: BackupData = {
+        schemaVersion: 1,
+        exportedAt: '2026-12-03T05:00:00.000Z',
+        bottles: [
+          createNewBottle(
+            { name: '復元対象ボトル', category: '日本酒' },
+            { id: '00000000-0000-4000-8000-000000004202', nowIso: '2026-12-03T05:00:00.000Z' }
+          ),
+        ],
+        photos: [],
+      };
+
+      const spy = injectMidTxMetaPutFailure('import tx write error');
+      const res = await importBackupData(backupToImport, '2026-12-03T05:00:00.000Z');
+      spy.mockRestore();
+
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error).toContain('データベースへの書き込み中にエラーが発生しました');
+        expect(res.error).toContain('import tx write error');
+      }
+      expect(await getAllBottles(true)).toEqual([existingBottle]);
     });
   });
 });
