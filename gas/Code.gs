@@ -1085,6 +1085,14 @@ function readDeletionWindowLog(syncMetaSheet, nowMs) {
  */
 function writeDeletionWindowLog(syncMetaSheet, events, isoString) {
   var serialized = JSON.stringify(events);
+  var lengthCheck = validateRowsCellLength(
+    [[SYNC_META_DELETION_WINDOW_LOG_KEY, serialized, isoString]],
+    'SyncMeta'
+  );
+  if (!lengthCheck.ok) {
+    return lengthCheck;
+  }
+
   var values = syncMetaSheet.getDataRange().getValues();
   var foundRow = -1;
   for (var i = 1; i < values.length; i++) {
@@ -1096,8 +1104,12 @@ function writeDeletionWindowLog(syncMetaSheet, events, isoString) {
   if (foundRow !== -1) {
     syncMetaSheet.getRange(foundRow, 2, 1, 2).setValues([[serialized, isoString]]);
   } else {
-    syncMetaSheet.appendRow([SYNC_META_DELETION_WINDOW_LOG_KEY, serialized, isoString]);
+    var targetRow = Math.max(2, syncMetaSheet.getLastRow() + 1);
+    syncMetaSheet.getRange(targetRow, 1, 1, 3).setValues([
+      [SYNC_META_DELETION_WINDOW_LOG_KEY, serialized, isoString],
+    ]);
   }
+  return { ok: true };
 }
 
 // ==========================================
@@ -1389,17 +1401,7 @@ function handleSyncMetadata(request, ssContext, driveContext) {
     return makeJsonResponse(photoLenCheck.error);
   }
 
-  // J. シート非破壊一括上書き (M2)
-  var writeBottlesRes = writeSheetRowsSafely(ssContext.bottlesSheet, BOTTLE_HEADERS, bottleRows, 'Bottles');
-  if (!writeBottlesRes.ok) {
-    return makeJsonResponse(writeBottlesRes.error);
-  }
-  var writePhotosRes = writeSheetRowsSafely(ssContext.photosSheet, PHOTO_HEADERS, photoRows, 'Photos');
-  if (!writePhotosRes.ok) {
-    return makeJsonResponse(writePhotosRes.error);
-  }
-  updateLastSyncedAt(ssContext.syncMetaSheet, nowIso);
-
+  // J. 累積削除ログ先行確定（fail-closed: ログ書込失敗時はデータ確定に進まない）＋シート非破壊一括上書き (M2)
   var nextWindowEvents = deletionWindowRes.activeEvents.slice();
   var windowNeedsUpdate = nextWindowEvents.length !== deletionWindowRes.events.length;
   if (massDeleteRes.newlyDeletedCount > 0 || driveIdsToTrash.length > 0) {
@@ -1412,8 +1414,21 @@ function handleSyncMetadata(request, ssContext, driveContext) {
     windowNeedsUpdate = true;
   }
   if (windowNeedsUpdate) {
-    writeDeletionWindowLog(ssContext.syncMetaSheet, nextWindowEvents, nowIso);
+    var writeLogRes = writeDeletionWindowLog(ssContext.syncMetaSheet, nextWindowEvents, nowIso);
+    if (!writeLogRes.ok) {
+      return makeJsonResponse(writeLogRes.error);
+    }
   }
+
+  var writeBottlesRes = writeSheetRowsSafely(ssContext.bottlesSheet, BOTTLE_HEADERS, bottleRows, 'Bottles');
+  if (!writeBottlesRes.ok) {
+    return makeJsonResponse(writeBottlesRes.error);
+  }
+  var writePhotosRes = writeSheetRowsSafely(ssContext.photosSheet, PHOTO_HEADERS, photoRows, 'Photos');
+  if (!writePhotosRes.ok) {
+    return makeJsonResponse(writePhotosRes.error);
+  }
+  updateLastSyncedAt(ssContext.syncMetaSheet, nowIso);
 
   // K. シート確定後に孤立した Drive ファイルをゴミ箱へ移動 (setTrashed(true))
   driveIdsToTrash.forEach(function (fileId) {

@@ -1203,5 +1203,54 @@ describe('GAS バックエンド (gas/Code.gs) 恒常テスト (M2 / M3 / M5 / D
       expect(res2['ok']).toBe(false);
       expect(res2['errorCode']).toBe('CORRUPTED_SHEET_DATA');
     });
+
+    it('8. deletionWindowLog の書き込みに失敗した場合、Bottles・Photos・Drive ファイルを変更せず同期がエラーで中止されること (fail-closed)', () => {
+      const harness = createGasTestHarness({ nowIso: '2026-12-03T08:00:00.000Z' });
+      const bottles: BottleRecord[] = [];
+      const metas: PhotoSyncMeta[] = [];
+      for (let i = 1; i <= 5; i++) {
+        const bId = makeBottleUuid(i);
+        const pId = makePhotoUuid(i);
+        const driveId = `drive-log-fail-${i}`;
+        harness.seedDriveFile(driveId, new Uint8Array([1, 2, 3]));
+        metas.push(makePhotoMeta(i, bId, { driveFileId: driveId }));
+        bottles.push(makeBottle(i, { photoIds: [pId], primaryPhotoId: pId }));
+      }
+      seedBottlesOnServer(harness, bottles, metas);
+
+      const bottlesBefore = harness.getSheet('Bottles').getRawRows();
+      const photosBefore = harness.getSheet('Photos').getRawRows();
+
+      // SyncMeta への deletionWindowLog 書き込み時だけ例外を発生させる
+      harness.faults.onBeforeSetValues = (sheetName) => {
+        if (sheetName === 'SyncMeta') {
+          throw new Error('SyncMeta write permission/quota error');
+        }
+      };
+
+      const attemptDeleteOne = bottles.map((b, i) =>
+        i === 0
+          ? {
+              ...b,
+              deleted: true,
+              photoIds: [],
+              primaryPhotoId: null,
+              updatedAt: '2026-12-03T08:05:00.000Z',
+            }
+          : b
+      );
+      const res = harness.post({
+        action: 'sync_metadata',
+        passphrase: TEST_PASSPHRASE,
+        isInitialEmptyClient: false,
+        bottles: attemptDeleteOne,
+        photoMetas: [],
+      });
+
+      expect(res['ok']).toBe(false);
+      expect(harness.getSheet('Bottles').getRawRows()).toEqual(bottlesBefore);
+      expect(harness.getSheet('Photos').getRawRows()).toEqual(photosBefore);
+      expect(harness.listActiveDriveFileIds()).toHaveLength(5);
+    });
   });
 });
