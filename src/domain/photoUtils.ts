@@ -182,6 +182,7 @@ export function collectListPrimaryPhotoIds(bottles: readonly BottleRecord[]): st
   const historyBottles: BottleRecord[] = [];
 
   for (const bottle of bottles) {
+    if (bottle.deleted) continue;
     if (isInStockBottle(bottle)) {
       inventoryBottles.push(bottle);
     } else if (bottle.status === 'finished' || bottle.status === 'disposed') {
