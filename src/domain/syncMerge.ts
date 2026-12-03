@@ -196,7 +196,7 @@ export interface ReconcilePhotosResult {
  * 親ボトルの photoIds に基づいて写真の整合性を正規化し、
  * アップロード要否・不足ダウンロード対象・contentHash 重複排除・ローカル物理削除対象を算出する純粋関数
  *
- * 設計条件（docs/step3-4-design.md §3(2), §3(3)）:
+ * 設計条件（docs/archive/step3-4-design.md §3(2), §3(3)）:
  * 1. 写真メタデータの LWW マージ。
  * 2. 親ボトルの photoIds による正規化ルール:
  *    - ボトル b が存在し、b.photoIds.includes(photo.id) のとき: photo.deleted = b.deleted。
@@ -400,7 +400,7 @@ export function reconcilePhotosWithBottles(options: ReconcilePhotosOptions): Rec
 /**
  * ボトル配列の中に受入確認用サンプルデータが含まれているかを判定する純粋関数
  *
- * 要件（docs/step3-4-design.md §3(3)3）:
+ * 要件（docs/archive/step3-4-design.md §3(3)3）:
  * - 本番 Sheet / Drive へのサンプルデータ混入を防止するため、
  *   SAMPLE_BOTTLES に含まれる固定 UUID が1件でもあれば true を返す。
  */

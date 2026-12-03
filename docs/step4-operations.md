@@ -2,7 +2,7 @@
 
 作成日: 2026-11-10
 対象: ステップ4（クラウド同期と本人限定公開）
-正本設計書: [docs/architecture.md](architecture.md)（自動同期の詳細設計は [docs/auto-sync-design.md](auto-sync-design.md)、導入時の経緯は [docs/step3-4-design.md](step3-4-design.md) を参照）
+正本設計書: [docs/architecture.md](architecture.md)（自動同期の詳細設計は [docs/archive/auto-sync-design.md](archive/auto-sync-design.md)、導入時の経緯は [docs/archive/step3-4-design.md](archive/step3-4-design.md) を参照）
 
 本書は、sake-collection のクラウド同期バックエンド（Google Drive / Sheets / GAS）およびホスティング・アクセス制御（Cloudflare Pages + Access）の初期構築、公開設定、受入確認、完全分離検証、および日常の運用・保守手順を定める正本手順書です。
 
@@ -292,7 +292,7 @@ Pages Functions（`/api/sync-config`）が Access JWT の完全検証を行い�
 3. Google Drive のゴミ箱を確認し、外された古い写真ファイルが Drive のゴミ箱（`setTrashed(true)`）に移動していることを確認します。
 4. 「データ管理」>「バックアップを書き出す（JSON）」を実行し、出力された JSON 内でボトルの `photoIds` と写真リストが完全に双方向一致している（未参照のゴミ写真が残っていない）ことを確認します。
 
-### シナリオ 6: PWA（ホーム画面追加・オフライン起動・同期非汚染）の受入確認（`docs/pwa-design.md` §6.2）
+### シナリオ 6: PWA（ホーム画面追加・オフライン起動・同期非汚染）の受入確認（`docs/archive/pwa-design.md` §6.2）
 1. **Cloudflare Access ログインと Service Worker 登録の確認**:
    - スマートフォン（iOS Safari / Android Chrome）で `https://sake-collection-cs2.pages.dev` を開きます。
    - Access セッション切れ時は通常どおりメール宛ワンタイムログインコード認証画面が表示され、認証後にアプリが開くこと（認証ループや白画面にならないこと）を確認します。
@@ -442,13 +442,14 @@ GAS の合言葉（`SYNC_PASSPHRASE`）が漏洩した、または漏洩の疑�
 2. **GAS スクリプトプロパティの即時変更**:
    - Google Apps Script エディタ（`https://script.google.com/`）> `sake-collection-sync` > **プロジェクトの設定**（歯車アイコン）> **スクリプト プロパティ** を開きます。
    - `SYNC_PASSPHRASE` を新しい合言葉に編集して保存します（保存した瞬間から、漏洩した旧合言葉による全リクエストは `UNAUTHORIZED` で遮断されます）。
+   - あわせて、`MASS_DELETE_OVERRIDE` プロパティが意図せず残っていないか確認し、存在する場合は直ちに削除します。
 3. **（必要時）Web アプリ公開の一時停止**:
    - 不正アクセスの調査中にエンドポイント自体を完全に止めたい場合は、**デプロイ** > **デプロイを管理** > 対象デプロイの編集（鉛筆アイコン）で **「アクセスできるユーザー」** を一時的に **「自分のみ」** へ変更して保存します。
 
 #### Step 2: 被害範囲の確認
 1. **Google スプレッドシート（`sake-collection-db`）の確認**:
    - 「ファイル」>「変更履歴」>「変更履歴を表示」を開き、覚えのない日時の書き換え・削除がないか確認します。
-   - ※ GAS 側にはスキーマ検証・未来日時ガード（+24時間超を `INVALID_TIMESTAMP` で拒否）・大量削除ガード（`MASS_DELETE_BLOCKED`）が組み込まれており、単発リクエストによる全件消去や永久 LWW 乗っ取りは遮断されます。
+   - ※ GAS 側にはスキーマ検証・未来日時ガード（+24時間超を `INVALID_TIMESTAMP` で拒否）・単発および 24 時間累積の大量削除ガード（`MASS_DELETE_BLOCKED`）が組み込まれており、単発または 24 時間以内の分割削除による全件消去・大量削除や永久 LWW 乗っ取りは遮断されます（`+24h` 以内の内容改ざんや 24 時間ウィンドウを跨ぐ低速削除の有無は変更履歴で確認してください）。
 2. **Google Drive（`sake-collection-photos` とゴミ箱）の確認**:
    - `sake-collection-photos` フォルダおよび Drive の **ゴミ箱** を開き、不審な新規ファイル作成や大量のゴミ箱移動がないか確認します（GAS は物理削除ではなく `setTrashed(true)` を用いるため、30日以内であればゴミ箱から復元可能です）。
 3. **Cloudflare Access ログの確認**:

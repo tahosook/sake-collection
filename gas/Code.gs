@@ -1,7 +1,7 @@
 /**
  * sake-collection GAS バックエンド (Google Apps Script)
  *
- * 設計: docs/step3-4-design.md §2, §3 / docs/audit-fixes-design.md (M2, M3, M5, D3)
+ * 設計: docs/archive/step3-4-design.md §2, §3 / docs/archive/audit-fixes-design.md (M2, M3, M5, D3)
  * 役割:
  * - 単一エンドポイント (doPost) による同期・バックアップサーバー
  * - 合言葉による fail-closed 認証 (定数時間比較)

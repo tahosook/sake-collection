@@ -12,7 +12,7 @@ export interface UseAutoSyncOptions {
 /**
  * 起動時・フォアグラウンド復帰時・バックグラウンド移行時の低頻度自動同期を接続するフック
  *
- * 設計: docs/auto-sync-design.md §2, §3.3
+ * 設計: docs/archive/auto-sync-design.md §2, §3.3
  * - 起動時: 初回 DB 読み込み完了後に 1 回だけ 'startup' を発火（1時間以上経過時のみ同期）
  * - visibilitychange: 'visible' -> 'foreground' / 'hidden' -> 'background' を発火
  * - 失敗時も例外を投げず UI をブロックしない

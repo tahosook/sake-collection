@@ -1,6 +1,7 @@
 # sake-collection 開発ルール
 
 本書が `sake-collection` における開発・運用ルールの正本。現行システムの仕様正本は [docs/architecture.md](docs/architecture.md)、要件の正本は [docs/requirements.md](docs/requirements.md)、公開・運用手順の正本は [docs/step4-operations.md](docs/step4-operations.md) とする。
+※ `docs/archive/` 配下の履歴設計書・過去監査レポートは導入時の経緯記録であり、通常の仕様確認・コード探索では原則除外して上記正本 4 文書（＋[docs/decisions-and-incidents.md](docs/decisions-and-incidents.md)）のみを参照する（過去の設計経緯・不採用案を調査する場合を除く）。
 
 ## 1. 基本原則
 

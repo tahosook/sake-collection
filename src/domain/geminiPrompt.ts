@@ -3,7 +3,7 @@ import { getCategoryAttributeDefs } from './categories';
 import { MAX_GEMINI_BATCH_SIZE } from './geminiParser';
 
 /**
- * 種類別の解説の軸定義（正本: docs/step2-design.md §2）
+ * 種類別の解説の軸定義（正本: docs/archive/step2-design.md §2）
  */
 export interface DescriptionAxis {
   tasteAxis: string;      // ② 味わいの軸

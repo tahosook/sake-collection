@@ -1,7 +1,7 @@
 /**
  * sake-collection 自動同期オーケストレーター
  *
- * 設計: docs/auto-sync-design.md §2, §3
+ * 設計: docs/archive/auto-sync-design.md §2, §3
  * - 既存の executeFullSync() をそのまま再利用し、新規の同期経路を作らない
  * - 失敗時は例外を外に投げず status: 'failed' を返し、syncDirty を保持してクールダウンを記録する
  * - 手動同期を含む executeFullSync() 成功時は失敗クールダウンを自動解除する

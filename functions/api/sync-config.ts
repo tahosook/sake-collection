@@ -1,7 +1,7 @@
 /**
  * Cloudflare Pages Function: GET /api/sync-config
  *
- * 設計: docs/step3-4-design.md §4(2)
+ * 設計: docs/archive/step3-4-design.md §4(2)
  * レビュー指摘対応 (PR #12):
  * - 単なるヘッダー存在確認ではなく、Cloudflare Access の JWT (Cf-Access-Jwt-Assertion) の署名・issuer・audience・有効期限を完全検証
  * - fail-closed: チームドメイン・audience・GAS 設定が未設定または検証失敗時は設定を一切返さない

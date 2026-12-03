@@ -1,7 +1,7 @@
 /**
  * PWA Service Worker キャッシュ・バイパス判定ポリシー（純粋関数）
  *
- * 設計: docs/pwa-design.md §3.2
+ * 設計: docs/archive/pwa-design.md §3.2
  * 目的:
  * - /api/*（/api/sync-config 等）、GAS（script.google.com 等）、/cdn-cgi/*（Cloudflare Access）を
  *   絶対にキャッシュさせない（NetworkOnly / Service Worker 非介入）。

@@ -1,6 +1,6 @@
 /**
  * sake-collection データモデル定義（ステップ1〜4共通・確定版）
- * docs/architecture.md および docs/step1-design.md に準拠
+ * docs/architecture.md および docs/archive/step1-design.md に準拠
  */
 
 export const SAKE_CATEGORIES = [

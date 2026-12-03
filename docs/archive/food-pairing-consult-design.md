@@ -3,14 +3,14 @@
 作成日: 2026-11-29  
 作成者: Argon (Antigravity)  
 ステータス: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）  
-参照文書: [AGENTS.md](../AGENTS.md) ／ [requirements.md](requirements.md) ／ [architecture.md](architecture.md) ／ [step1-design.md](step1-design.md) ／ [step2-design.md](step2-design.md) ／ [wide-layout-design.md](wide-layout-design.md) ／ [reference-price-inference-design.md](reference-price-inference-design.md)
+参照文書: [AGENTS.md](../../AGENTS.md) ／ [requirements.md](../requirements.md) ／ [architecture.md](../architecture.md) ／ [step1-design.md](step1-design.md) ／ [step2-design.md](step2-design.md) ／ [wide-layout-design.md](wide-layout-design.md) ／ [reference-price-inference-design.md](reference-price-inference-design.md)
 
 ---
 
 ## 1. 目的・完了条件・不変条件
 
 ### 1.1 背景と目的
-`sake-collection` の主目的は「手持ちのお酒が何本あって、それぞれ何なのかがすぐ分かること」であり、初期要件（[requirements.md](requirements.md) §3）ではペアリング相談を「必要になったら後付け」として対象外としていた。
+`sake-collection` の主目的は「手持ちのお酒が何本あって、それぞれ何なのかがすぐ分かること」であり、初期要件（[requirements.md](../requirements.md) §3）ではペアリング相談を「必要になったら後付け」として対象外としていた。
 
 コレクションが多数のボトルを抱える大規模な構成になると、その日の食事（献立・味付け・気分）に合う一本を手持ち在庫の中から見つけ出すのに一覧を端から見返す手間がかかる。そこで本設計では、**いま持っているお酒（未開封・開封済み）の一覧と、ユーザーが入力した食事の内容・希望条件をまとめた Gemini 用プロンプトをアプリから出力（コピー）できる機能**を追加する。
 

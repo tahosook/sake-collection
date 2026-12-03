@@ -5,10 +5,10 @@
 - **対象ベースライン**: `main`（`2a37823`、A-1〜A-4 および PR #56 反映済み）
   - 標準検証ベースライン: `npm run verify` exit 0（6 ステップ: `verify:data` → `verify:types` → `verify:lint` → `verify:test` → `verify:build` → `verify:dist`）
 - **参照元監査レポート**: [docs/codebase-audit-2026-11-29.md](codebase-audit-2026-11-29.md)（第 4 部・優先度 B）
-- **現行仕様の正本**: [docs/architecture.md](architecture.md) / [AGENTS.md](../AGENTS.md)
+- **現行仕様の正本**: [docs/architecture.md](../architecture.md) / [AGENTS.md](../../AGENTS.md)
 
 > [!NOTE]
-> 本設計の全 6 PR（PR #57〜#62）は実装・マージ済みです。各節のチェックリストは導入設計当時の計画記録であり、現行仕様の正本は [docs/architecture.md](architecture.md) を参照してください。
+> 本設計の全 6 PR（PR #57〜#62）は実装・マージ済みです。各節のチェックリストは導入設計当時の計画記録であり、現行仕様の正本は [docs/architecture.md](../architecture.md) を参照してください。
 
 ---
 
@@ -512,4 +512,4 @@ src/
 1. **データ形式・同期・GAS 不変**: `src/types/sake.ts` の永続化データ構造、`gas/Code.gs`、`functions/api/sync-config.ts`、`DB_VERSION = 1` に破壊的変更がないこと。
 2. **外部振る舞い不変**: 画面操作・保存結果・購入価格と相場目安の分離・背景写り込み注意・外部 LLM API 直接呼び出し禁止を維持していること。
 3. **検証完全通過**: `npm run verify`（全 6 ステップ）が exit 0 であり、抑制コメント・明示的 `any`・新規外部依存・秘密情報・実データの混入がないこと。
-4. **ドキュメント追従**: B-1〜B-4 完了時（または各 PR 完了時）、必要に応じて [docs/architecture.md](architecture.md) §6 のリポジトリ構成図を最小限に最新化すること。
+4. **ドキュメント追従**: B-1〜B-4 完了時（または各 PR 完了時）、必要に応じて [docs/architecture.md](../architecture.md) §6 のリポジトリ構成図を最小限に最新化すること。

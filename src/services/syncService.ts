@@ -1,7 +1,7 @@
 /**
  * sake-collection 同期クライアントサービス (Sync Orchestrator)
  *
- * 設計: docs/step3-4-design.md §3, §4 / docs/audit-fixes-design.md (S1, S2, M4)
+ * 設計: docs/archive/step3-4-design.md §3, §4 / docs/archive/audit-fixes-design.md (S1, S2, M4)
  * 役割:
  * - /api/sync-config からの接続設定自動取得とローカル meta ストア保存
  * - GAS バックエンドとの通信 (ping / sync_metadata / upload_photo / download_photos)
