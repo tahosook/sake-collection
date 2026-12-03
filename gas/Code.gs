@@ -29,6 +29,10 @@ var MASS_DELETE_MIN_EXISTING_FOR_MAJORITY = 5;
 var MASS_DELETE_MIN_COUNT_FOR_MAJORITY = 5;
 var MASS_DELETE_MIN_EXISTING_FOR_FULL_WIPE = 3;
 var MASS_TRASH_MAX_FILES_PER_SYNC = 20;
+var MASS_DELETE_WINDOW_MS = 24 * 60 * 60 * 1000; // 24時間スライディングウィンドウ
+var MASS_DELETE_MAX_BOTTLES_PER_WINDOW = 20;      // 24時間あたりの累積ボトル論理削除上限
+var MASS_TRASH_MAX_FILES_PER_WINDOW = 20;         // 24時間あたりの累積 Drive ゴミ箱移動上限
+var SYNC_META_DELETION_WINDOW_LOG_KEY = 'deletionWindowLog';
 
 var VALID_CATEGORIES = [
   '日本酒',
@@ -514,10 +518,14 @@ function validateDownloadPhotosRequest(request) {
   return { ok: true };
 }
 
+function isNonNegativeInteger(val) {
+  return typeof val === 'number' && Number.isInteger(val) && Number.isFinite(val) && val >= 0;
+}
+
 /**
- * 大量削除・全消去防止ガード (M5)
+ * 大量削除・全消去防止ガード (M5: 単一要求 + 24時間スライディングウィンドウ累積検査)
  */
-function checkMassDeleteGuard(serverBottles, mergedBottles, driveTrashCount) {
+function checkMassDeleteGuard(serverBottles, mergedBottles, driveTrashCount, recentWindowEvents, nowMs) {
   var existingActiveMap = Object.create(null);
   var existingActiveCount = 0;
   for (var i = 0; i < serverBottles.length; i++) {
@@ -546,35 +554,85 @@ function checkMassDeleteGuard(serverBottles, mergedBottles, driveTrashCount) {
     }
   }
 
+  // 削除・ゴミ箱移動が 0 件の通常同期・新規登録は過去の累積履歴にかかわらず許可
+  if (newlyDeletedCount === 0 && driveTrashCount === 0) {
+    return {
+      ok: true,
+      existingActiveCount: existingActiveCount,
+      newlyDeletedCount: 0,
+    };
+  }
+
+  var activeEvents = [];
+  var cumDeletedPrior = 0;
+  var cumTrashedPrior = 0;
+  if (Array.isArray(recentWindowEvents)) {
+    for (var w = 0; w < recentWindowEvents.length; w++) {
+      var ev = recentWindowEvents[w];
+      var evMs = Date.parse(ev.at);
+      if (Number.isFinite(evMs) && nowMs - evMs < MASS_DELETE_WINDOW_MS) {
+        activeEvents.push(ev);
+        cumDeletedPrior += ev.deletedBottles;
+        cumTrashedPrior += ev.trashedFiles;
+      }
+    }
+  }
+
+  var cumDeletedBottles = cumDeletedPrior + newlyDeletedCount;
+  var cumTrashedFiles = cumTrashedPrior + driveTrashCount;
+  var windowInitialActive = activeEvents.length > 0 ? activeEvents[0].beforeActiveCount : existingActiveCount;
+
+  // G1: 単一／累積 全消去ガード
   if (
-    existingActiveCount >= MASS_DELETE_MIN_EXISTING_FOR_FULL_WIPE &&
-    resultingActiveCount === 0
+    newlyDeletedCount > 0 &&
+    resultingActiveCount === 0 &&
+    Math.max(existingActiveCount, windowInitialActive) >= MASS_DELETE_MIN_EXISTING_FOR_FULL_WIPE
   ) {
     return makePayloadError(
       'MASS_DELETE_BLOCKED',
-      '安全保護のため、既存の全ボトル（' + existingActiveCount + '本）を一度にすべて削除する同期を中止しました。'
+      '安全保護のため、既存の全ボトル（' + Math.max(existingActiveCount, windowInitialActive) + '本）を短時間で削除する同期を中止しました。'
     );
   }
 
-  if (
+  // G2: 単一／累積 過半数ガード
+  var isSingleMajority =
     existingActiveCount >= MASS_DELETE_MIN_EXISTING_FOR_MAJORITY &&
     newlyDeletedCount >= MASS_DELETE_MIN_COUNT_FOR_MAJORITY &&
-    newlyDeletedCount * 2 > existingActiveCount
-  ) {
+    newlyDeletedCount * 2 > existingActiveCount;
+  var isCumulativeMajority =
+    windowInitialActive >= MASS_DELETE_MIN_EXISTING_FOR_MAJORITY &&
+    cumDeletedBottles >= MASS_DELETE_MIN_COUNT_FOR_MAJORITY &&
+    cumDeletedBottles * 2 > windowInitialActive;
+
+  if (newlyDeletedCount > 0 && (isSingleMajority || isCumulativeMajority)) {
     return makePayloadError(
       'MASS_DELETE_BLOCKED',
-      '安全保護のため、過半数のボトル（' + existingActiveCount + '本中 ' + newlyDeletedCount + '本）を一度に削除する同期を中止しました。'
+      '安全保護のため、短時間で過半数のボトル（累積 ' + cumDeletedBottles + '本 / 基準 ' + windowInitialActive + '本）を削除する同期を中止しました。'
     );
   }
 
-  if (driveTrashCount > MASS_TRASH_MAX_FILES_PER_SYNC) {
+  // G3: 24時間 累積ボトル削除絶対上限ガード
+  if (newlyDeletedCount > 0 && cumDeletedBottles > MASS_DELETE_MAX_BOTTLES_PER_WINDOW) {
     return makePayloadError(
       'MASS_DELETE_BLOCKED',
-      '安全保護のため、1回の同期で上限（' + MASS_TRASH_MAX_FILES_PER_SYNC + '件）を超える写真ファイル（' + driveTrashCount + '件）をゴミ箱へ移動する操作を中止しました。'
+      '安全保護のため、24時間あたりの削除上限（' + MASS_DELETE_MAX_BOTTLES_PER_WINDOW + '本）を超えるボトル削除（累積 ' + cumDeletedBottles + '本）を中止しました。'
     );
   }
 
-  return { ok: true };
+  // G4: 単一／累積 Drive ゴミ箱移動上限ガード
+  var effectiveTrashLimit = Math.min(MASS_TRASH_MAX_FILES_PER_SYNC, MASS_TRASH_MAX_FILES_PER_WINDOW);
+  if (driveTrashCount > 0 && (driveTrashCount > MASS_TRASH_MAX_FILES_PER_SYNC || cumTrashedFiles > effectiveTrashLimit)) {
+    return makePayloadError(
+      'MASS_DELETE_BLOCKED',
+      '安全保護のため、24時間あたりの上限（' + effectiveTrashLimit + '件）を超える写真ファイル（累積 ' + cumTrashedFiles + '件）をゴミ箱へ移動する操作を中止しました。'
+    );
+  }
+
+  return {
+    ok: true,
+    existingActiveCount: existingActiveCount,
+    newlyDeletedCount: newlyDeletedCount,
+  };
 }
 
 // ==========================================
@@ -944,6 +1002,104 @@ function getLastSyncedAt(syncMetaSheet) {
   return null;
 }
 
+/**
+ * SyncMeta シートから 24時間累積削除ウィンドウログを読み込み・検証する
+ * - 行未存在時は空配列（@10 互換）
+ * - 行存在時に JSON/配列/要素型が破損している場合は fail-closed (CORRUPTED_SHEET_DATA)
+ */
+function readDeletionWindowLog(syncMetaSheet, nowMs) {
+  var values = syncMetaSheet.getDataRange().getValues();
+  var rawValue = null;
+  var found = false;
+
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]).trim() === SYNC_META_DELETION_WINDOW_LOG_KEY) {
+      rawValue = String(values[i][1]).trim();
+      found = true;
+      break;
+    }
+  }
+
+  if (!found) {
+    return { ok: true, events: [], activeEvents: [] };
+  }
+
+  var parsed;
+  try {
+    if (!rawValue) {
+      throw new Error('empty');
+    }
+    parsed = JSON.parse(rawValue);
+  } catch (_e) {
+    return makePayloadError(
+      'CORRUPTED_SHEET_DATA',
+      'SyncMeta シートの deletionWindowLog が破損しているため同期を中止しました'
+    );
+  }
+
+  if (!Array.isArray(parsed)) {
+    return makePayloadError(
+      'CORRUPTED_SHEET_DATA',
+      'SyncMeta シートの deletionWindowLog が配列形式ではないため同期を中止しました'
+    );
+  }
+
+  var validEvents = [];
+  var activeEvents = [];
+  for (var j = 0; j < parsed.length; j++) {
+    var ev = parsed[j];
+    if (
+      !isPlainObject(ev) ||
+      !isValidIsoUtc(ev.at) ||
+      !isNonNegativeInteger(ev.beforeActiveCount) ||
+      !isNonNegativeInteger(ev.deletedBottles) ||
+      !isNonNegativeInteger(ev.trashedFiles)
+    ) {
+      return makePayloadError(
+        'CORRUPTED_SHEET_DATA',
+        'SyncMeta シートの deletionWindowLog に不正なエントリが含まれているため同期を中止しました'
+      );
+    }
+    var evMs = Date.parse(ev.at);
+    if (!Number.isFinite(evMs)) {
+      return makePayloadError(
+        'CORRUPTED_SHEET_DATA',
+        'SyncMeta シートの deletionWindowLog の日時が不正なため同期を中止しました'
+      );
+    }
+    validEvents.push(ev);
+    if (nowMs - evMs < MASS_DELETE_WINDOW_MS) {
+      activeEvents.push(ev);
+    }
+  }
+
+  return {
+    ok: true,
+    events: validEvents,
+    activeEvents: activeEvents,
+  };
+}
+
+/**
+ * SyncMeta シートの deletionWindowLog を更新する
+ */
+function writeDeletionWindowLog(syncMetaSheet, events, isoString) {
+  var serialized = JSON.stringify(events);
+  var values = syncMetaSheet.getDataRange().getValues();
+  var foundRow = -1;
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]).trim() === SYNC_META_DELETION_WINDOW_LOG_KEY) {
+      foundRow = i + 1;
+      break;
+    }
+  }
+  if (foundRow !== -1) {
+    syncMetaSheet.getRange(foundRow, 2, 1, 2).setValues([[serialized, isoString]]);
+  } else {
+    syncMetaSheet.appendRow([SYNC_META_DELETION_WINDOW_LOG_KEY, serialized, isoString]);
+  }
+}
+
 // ==========================================
 // アクションハンドラー
 // ==========================================
@@ -1008,6 +1164,10 @@ function handleSyncMetadata(request, ssContext, driveContext) {
   var serverPhotoMetasRes = readServerPhotoMetas(ssContext.photosSheet);
   if (!serverPhotoMetasRes.ok) {
     return makeJsonResponse(serverPhotoMetasRes.error);
+  }
+  var deletionWindowRes = readDeletionWindowLog(ssContext.syncMetaSheet, nowMs);
+  if (!deletionWindowRes.ok) {
+    return makeJsonResponse(deletionWindowRes.error);
   }
 
   var serverBottles = serverBottlesRes.records;
@@ -1184,8 +1344,14 @@ function handleSyncMetadata(request, ssContext, driveContext) {
     }
   });
 
-  // F. 大量削除・全消去防止ガード (M5: シート書込・Drive ゴミ箱移動より前に検査)
-  var massDeleteRes = checkMassDeleteGuard(serverBottles, mergedBottles, driveIdsToTrash.length);
+  // F. 大量削除・全消去防止ガード (M5: 単一要求 + 24時間累積検査、シート書込・Drive ゴミ箱移動より前に検査)
+  var massDeleteRes = checkMassDeleteGuard(
+    serverBottles,
+    mergedBottles,
+    driveIdsToTrash.length,
+    deletionWindowRes.activeEvents,
+    nowMs
+  );
   if (!massDeleteRes.ok) {
     return makeJsonResponse(massDeleteRes.error);
   }
@@ -1233,6 +1399,21 @@ function handleSyncMetadata(request, ssContext, driveContext) {
     return makeJsonResponse(writePhotosRes.error);
   }
   updateLastSyncedAt(ssContext.syncMetaSheet, nowIso);
+
+  var nextWindowEvents = deletionWindowRes.activeEvents.slice();
+  var windowNeedsUpdate = nextWindowEvents.length !== deletionWindowRes.events.length;
+  if (massDeleteRes.newlyDeletedCount > 0 || driveIdsToTrash.length > 0) {
+    nextWindowEvents.push({
+      at: nowIso,
+      beforeActiveCount: massDeleteRes.existingActiveCount,
+      deletedBottles: massDeleteRes.newlyDeletedCount,
+      trashedFiles: driveIdsToTrash.length,
+    });
+    windowNeedsUpdate = true;
+  }
+  if (windowNeedsUpdate) {
+    writeDeletionWindowLog(ssContext.syncMetaSheet, nextWindowEvents, nowIso);
+  }
 
   // K. シート確定後に孤立した Drive ファイルをゴミ箱へ移動 (setTrashed(true))
   driveIdsToTrash.forEach(function (fileId) {
