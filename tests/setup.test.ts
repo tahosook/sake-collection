@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import { describe, it, expect } from 'vitest';
 import { SAMPLE_BOTTLES, SAMPLE_PHOTOS } from '../src/data/sampleData';
+import {
+  SAMPLE_BOTTLE_IDS,
+  SAMPLE_BOTTLE_COUNT,
+  SAMPLE_BOTTLE_ID_SET,
+} from '../src/data/sampleMeta';
 import { SAKE_CATEGORIES, BOTTLE_STATUSES, BottleRecord } from '../src/types/sake';
 import {
   CATEGORY_ORDER,
@@ -180,5 +185,15 @@ describe('PR #1 検証環境セットアップテスト', () => {
     const nihonshu: BottleRecord<'日本酒'> = SAMPLE_BOTTLES[0] as BottleRecord<'日本酒'>;
     expect(nihonshu.category).toBe('日本酒');
     expect(nihonshu.categoryAttributes.brewery).toBe('鳳凰酒造');
+  });
+
+  it('R-S2: sampleMeta (SAMPLE_BOTTLE_IDS / COUNT / ID_SET) が sampleData (SAMPLE_BOTTLES) と完全一致すること', () => {
+    const expectedIds = SAMPLE_BOTTLES.map((b) => b.id);
+    expect([...SAMPLE_BOTTLE_IDS]).toEqual(expectedIds);
+    expect(SAMPLE_BOTTLE_COUNT).toBe(SAMPLE_BOTTLES.length);
+    expect(SAMPLE_BOTTLE_ID_SET.size).toBe(SAMPLE_BOTTLES.length);
+    for (const id of expectedIds) {
+      expect(SAMPLE_BOTTLE_ID_SET.has(id)).toBe(true);
+    }
   });
 });

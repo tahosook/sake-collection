@@ -4,7 +4,6 @@ import {
   PhotoRecord,
   PhotoSyncMeta,
 } from '../types/sake';
-import { SAMPLE_BOTTLES, SAMPLE_PHOTOS } from '../data/sampleData';
 import { resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
 import {
   hasSampleDataRecords,
@@ -437,6 +436,9 @@ export async function importBackupData(
  * 受入確認用サンプルデータを IndexedDB に一括投入する
  */
 export async function loadSampleData(): Promise<{ bottles: number; photos: number }> {
+  // IDB トランザクション開始前に動的 import を解決する（TX 内の非 IDB await 回避）
+  const { SAMPLE_BOTTLES, SAMPLE_PHOTOS } = await import('../data/sampleData');
+
   return runReadWriteTx(['bottles', 'photos', 'meta'], async (tx) => {
     await tx.objectStore('bottles').clear();
     await tx.objectStore('photos').clear();
