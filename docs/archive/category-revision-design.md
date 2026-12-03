@@ -4,7 +4,7 @@
 作成者: Argon (Antigravity)  
 ステータス: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）  
 前提ブランチ / 設計: `main` および `fix/gemini-prompt-category-hint`（[category-hint-fix-design.md](category-hint-fix-design.md) の中立 4 部ガイド方式を前提とする）  
-参照文書: [AGENTS.md](../AGENTS.md) ／ [step1-design.md](step1-design.md) ／ [step2-design.md](step2-design.md) ／ [step3-4-design.md](step3-4-design.md) ／ [explanation-correction-design.md](explanation-correction-design.md) ／ [category-hint-fix-design.md](category-hint-fix-design.md) ／ [step4-operations.md](step4-operations.md)
+参照文書: [AGENTS.md](../../AGENTS.md) ／ [step1-design.md](step1-design.md) ／ [step2-design.md](step2-design.md) ／ [step3-4-design.md](step3-4-design.md) ／ [explanation-correction-design.md](explanation-correction-design.md) ／ [category-hint-fix-design.md](category-hint-fix-design.md) ／ [step4-operations.md](../step4-operations.md)
 
 ---
 
@@ -230,7 +230,7 @@ export function migrateCategoryAttributesOnChange(
 ### 4.2 採用する移行運用手順（リリース後の実運用）
 
 1. **事前準備**:
-   - PR 1 マージ後、GAS を `clasp` で先行再デプロイし（[step4-operations.md](step4-operations.md) §6.4）、`ping` 疎通確認する。
+   - PR 1 マージ後、GAS を `clasp` で先行再デプロイし（[step4-operations.md](../step4-operations.md) §6.4）、`ping` 疎通確認する。
    - PR 2 マージ後、Cloudflare Pages へ自動公開されるのを確認し、利用する **すべての端末（PC・スマホ PWA）で再読み込み（新版 12 種へ更新）** する。
    - 念のためメイン端末で「バックアップを書き出す（JSON）」を取得しておく。
 2. **泡ワイン（複数本）の移行**:

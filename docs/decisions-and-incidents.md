@@ -42,7 +42,7 @@
 - **採用方針**:
   - サーバー（GAS）側にはクライアント指示で無条件全置換できるバイパスフラグを**設けない**。
   - M1 対策はクライアント側で完結させ、`importBackupData`（`src/storage/db.ts`）で復元レコードの `updatedAt` を既存 DB・バックアップ内最大値より新しい `restoredAt` へ昇格、復元写真の `driveFileId` を `null` 化、復元前にその端末へ存在したバックアップ外ボトルをトームストーン化（同期済み写真は `pendingDeletedPhotos` へ退避）し、さらに復元直後の同期開始時に `ping.serverTime` との比較によるクロックスキュー補正（`bumpLocalRecordsUpdatedAt`）を行う。
-  - M5 対策は GAS 側（`gas/Code.gs`）にスキーマ検証・サーバー時刻 `+24h` 超の未来日時拒否（`INVALID_TIMESTAMP`）・大量削除ガード（`MASS_DELETE_BLOCKED`: 既存 5 本以上の過半数かつ 5 本以上削除、既存 3 本以上からの全件 0 本化、Drive 20 件超のゴミ箱移動を拒否）を配置した。なお正規操作「全データを削除して初期化」（`clearDatabase()`）はローカル初期化のみであり次回同期が `isInitialEmptyClient: true` となるため、`MASS_DELETE_BLOCKED` に抵触しない。
+  - M5 対策は GAS 側（`gas/Code.gs`）にスキーマ検証・サーバー時刻 `+24h` 超の未来日時拒否（`INVALID_TIMESTAMP`）・大量削除ガード（`MASS_DELETE_BLOCKED`: 既存 5 本以上の過半数かつ 5 本以上削除、既存 3 本以上からの全件 0 本化、Drive 20 件超のゴミ箱移動を拒否）を配置した。なお正規操作「全データを削除して初期化」（`clearDatabase()`）はローカル初期化のみであり次回同期が `isInitialEmptyClient: true` となるため、`MASS_DELETE_BLOCKED` に抵触しない（その後 `DEC-019` で 24 時間累積ガードおよび GAS スクリプトプロパティ経由のワンタイム許可 `MASS_DELETE_OVERRIDE` へ拡張済み）。
 - **不採用とした代替案**: リクエストに `forceReplaceAll: true` 等のサーバー側全置換フラグを足す案（合言葉が漏洩した攻撃者も同フラグを送信でき M5 が無力化されるため不採用）。
 - **制約・トレードオフ**: 復元前に端末内に無かったクラウド側の別ボトルは和集合マージで合流し、非常に大規模な削除を含む復元は安全装置によりブロックされる（詳細を `docs/step4-operations.md` §6.2 に明記）。
 - **関連 PR**: PR #30（`b25b0df`）, PR #32（`df888fc`）
@@ -119,7 +119,7 @@
 
 ### DEC-012（2026-11-29）: コードベース全体監査と実害バグ・SW キャッシュ保護の先行修正（A-1）
 
-- **背景**: 51 PR 蓄積後の全体コードベース・ドキュメント・AI 開発運用監査（`docs/codebase-audit-2026-11-29.md`）により、テスト緑のまま潜伏する UI リセット・画面アンマウント、Access 期限切れ時の SW キャッシュ消失リスク、クロスレイヤー検証不整合が特定された。
+- **背景**: 51 PR 蓄積後の全体コードベース・ドキュメント・AI 開発運用監査（`docs/archive/codebase-audit-2026-11-29.md`）により、テスト緑のまま潜伏する UI リセット・画面アンマウント、Access 期限切れ時の SW キャッシュ消失リスク、クロスレイヤー検証不整合が特定された。
 - **採用方針**:
   - `BottleFormModal` / `ReferencePriceEstimateModal` の再初期化条件修正、`useCollection` の初回ロード／再取得分離、`public/sw.js` の `install` 失敗時キャッシュ保護（＋ `pwaPolicy.ts` との挙動一致テスト）、URL 検証共通化（`isValidHttpUrl`）、バックアップファイル名のローカル暦日統一、GAS 写真寸法正整数検証・定数時間比較修正・`Object.create(null)` 統一、`functions/api/sync-config.ts` のエラー情報露出削減を実施した。
   - なお、当時未決事項として残した `mergePhotoSyncMetas`（`src/domain/syncMerge.ts`）と `gas/Code.gs` 間の `driveFileId` タイブレーク優先順は、後続の DEC-015（PR #64 `ad3ad58`）にてサーバー優先に統一され解消済み（`getDb()` × `closeDb()` の競合動作は既存テスト契約維持のため現状維持）。
@@ -131,7 +131,7 @@
 - **採用方針**:
   - 開発・レビューの重さを変更規模に応じたゲート 3 段階（重・中・軽）へ改定し、特定の固定モデル名・人格名に依存しない役割分担および構造・不変条件ベースのテスト方針へ整合させた（`AGENTS.md`、`docs/architecture.md` 現行化）。
   - 静的データ・型一致（GAS `VALID_CATEGORIES` / `VALID_STATUSES`）・抑制コメント禁止・`dist/` 汚染防止検査を `scripts/verify-data.ts`（`verify:data` / `verify:dist`）として標準検証 6 ステップへ統合し、URL・在庫遷移検証も共通化した。
-  - `BottleCard` へグループ内相場目安サマリー（同額時は `相場目安 ¥X`、異額時は `¥最小〜¥最大`、購入価格とは完全分離）を追加した（`docs/list-reference-price-design.md`）。
+  - `BottleCard` へグループ内相場目安サマリー（同額時は `相場目安 ¥X`、異額時は `¥最小〜¥最大`、購入価格とは完全分離）を追加した（`docs/archive/list-reference-price-design.md`）。
 - **関連 PR**: PR #54（`915b87f`）, PR #55（`b6a3fa4`）, PR #56（`2a37823`）
 
 ### DEC-014（2026-12-02）: 優先度 B 構造リファクタリングと代表写真限定ロード・ストレージ分割（B-1〜B-4b）
@@ -140,7 +140,7 @@
 - **採用方針**:
   - **B-1〜B-3**: `ModalShell` / `GeminiWizardModal` / `BottleFormModal` セクション分割、`src/domain/bottleForm.ts`・`CATEGORY_ATTRIBUTE_DEFS` 単一正本化、`useBulkOpenSelection`・`EmptyCollectionBanner` 抽出、デッドコード削除を実施した。
   - **B-4a**: `src/storage/db.ts` を `dbConnection.ts` / `photoStore.ts` / `bottleStore.ts` / `syncStorage.ts` / `backupStorage.ts` へ責務分割し、`db.ts` 互換バレルと `DB_VERSION = 1`・単一トランザクション原子性を維持した。
-  - **B-4b**: `collectListPrimaryPhotoIds`・`getPhotosByIds`・`countPhotos` を導入し、一覧では代表写真 ID のみ差分ロード（`useCollection` `primaryPhotoMap`）し、複数枚写真は詳細・編集時のみ `useBottlePhotos` でオンデマンド取得する方式へ移行した（`docs/audit-b-refactor-design.md`）。
+  - **B-4b**: `collectListPrimaryPhotoIds`・`getPhotosByIds`・`countPhotos` を導入し、一覧では代表写真 ID のみ差分ロード（`useCollection` `primaryPhotoMap`）し、複数枚写真は詳細・編集時のみ `useBottlePhotos` でオンデマンド取得する方式へ移行した（`docs/archive/audit-b-refactor-design.md`）。
 - **関連 PR**: PR #57（`acc891c`）, PR #58（`ec019ca`）, PR #59（`555cf96`）, PR #60（`cc52b62`）, PR #61（`fd0a69f`）, PR #62（`0ef6c41`）
 
 ### DEC-015（2026-12-02）: バックアップ復元時の削除済み写真除外と同期 `driveFileId` タイブレーク統一
@@ -157,15 +157,37 @@
 - **採用方針**:
   - 既存 `executeFullSync()` を変更・複製せず再利用し、同期プロトコル・`gas/Code.gs`・データ形式は一切変更しない。
   - 起動・フォアグラウンド復帰（`visible`）は `meta.lastSyncAt` から 1 時間経過時のみ実行、バックグラウンド移行（`hidden`）は `meta.syncDirty`（および `pendingDeletedPhotos` / `pendingBackupRestoreAt` フォールバック）が真のときのみ Push 実行する方式とした。
-  - 排他は既存 `isSyncInProgress()`（`syncService.ts`）に統一し、接続設定未保存・オフライン・サンプルデータ読み込み時・失敗後 5 分クールダウン中は静かにスキップし UI をブロックしない（`docs/auto-sync-design.md`）。
+  - 排他は既存 `isSyncInProgress()`（`syncService.ts`）に統一し、接続設定未保存・オフライン・サンプルデータ読み込み時・失敗後 5 分クールダウン中は静かにスキップし UI をブロックしない（`docs/archive/auto-sync-design.md`）。
 - **関連 PR**: PR #65（`df9a8a7`）, PR #66（`9673c23`）, PR #67（`afbd899`）
 
 ### DEC-017（2026-12-03）: 2026-12-02 全体監査と修正パッケージ 1・2 の実施
 
-- **背景**: 自動同期・リファクタリング完了後の `main`（`afbd899`）を対象に、コードベース品質・文書ドリフト・Gemini 相談プロンプトコストの 3 観点で全体監査を実施した（`docs/codebase-audit-2026-12-02.md`）。
+- **背景**: 自動同期・リファクタリング完了後の `main`（`afbd899`）を対象に、コードベース品質・文書ドリフト・Gemini 相談プロンプトコストの 3 観点で全体監査を実施した（`docs/archive/codebase-audit-2026-12-02.md`）。
 - **採用方針**:
-  - **修正パッケージ 1（同期・UI 整合・メモリ負荷）**: `sync_metadata` / 写真同期準備で全写真 `dataUrl` を不要ロードしない軽量メタ読込（`R-M3`）、サンプル入りバックアップ復元時の `pendingBackupRestoreAt` 残留解消（`R-S9`）、`clearAll()` 後の `SyncSection` / `syncConfig` 状態整合（`R-M1`）、`useSyncInProgress` 導入による自動同期中と破壊的操作／空端末復元の排他保護（`R-M2`）、復元確認時の削除済み写真除外カウント（`R-S8`）、詳細ギャラリー代表表示初期位置（`R-M4`）および本数調整編集中リセット防止（`R-S3`）を実施した（`docs/audit-fix-package1-design.md`）。
-  - **修正パッケージ 2（Gemini 相談プロンプト最適化）**: 正確さ原則・4 部構成・購入価格分離・取り込み JSON 後方互換を維持したまま、JSON 抽出堅牢化と数値単位文字列の警告付き正規化・登録プロンプト軽量化・7 本超過時先頭 6 本部分取り込み（`C-S2`, `C-M2`, `C-S3`）、解説修正プロンプトの対象外セクション・既知 URL エコー削減と部分 `null` 救済（`C-M3`）、相場再推定の失敗形式・`fetchedDate` 削減（`C-S1`）、食事ペアリング相談の 60 グループ閾値・未開封要約抑制・45 字制限・重複排除（`C-M1`, `C-N1`）および構造ベーステスト置換（`C-Dev-S1`）を完了した（`docs/audit-fix-package2-design.md`）。
+  - **修正パッケージ 1（同期・UI 整合・メモリ負荷）**: `sync_metadata` / 写真同期準備で全写真 `dataUrl` を不要ロードしない軽量メタ読込（`R-M3`）、サンプル入りバックアップ復元時の `pendingBackupRestoreAt` 残留解消（`R-S9`）、`clearAll()` 後の `SyncSection` / `syncConfig` 状態整合（`R-M1`）、`useSyncInProgress` 導入による自動同期中と破壊的操作／空端末復元の排他保護（`R-M2`）、復元確認時の削除済み写真除外カウント（`R-S8`）、詳細ギャラリー代表表示初期位置（`R-M4`）および本数調整編集中リセット防止（`R-S3`）を実施した（`docs/archive/audit-fix-package1-design.md`）。
+  - **修正パッケージ 2（Gemini 相談プロンプト最適化）**: 正確さ原則・4 部構成・購入価格分離・取り込み JSON 後方互換を維持したまま、JSON 抽出堅牢化と数値単位文字列の警告付き正規化・登録プロンプト軽量化・7 本超過時先頭 6 本部分取り込み（`C-S2`, `C-M2`, `C-S3`）、解説修正プロンプトの対象外セクション・既知 URL エコー削減と部分 `null` 救済（`C-M3`）、相場再推定の失敗形式・`fetchedDate` 削減（`C-S1`）、食事ペアリング相談の 60 グループ閾値・未開封要約抑制・45 字制限・重複排除（`C-M1`, `C-N1`）および構造ベーステスト置換（`C-Dev-S1`）を完了した（`docs/archive/audit-fix-package2-design.md`）。
 - **関連 PR**: PR #68（`0deaa38`）, PR #69（`640edce`）〜PR #72（`a8780f3`）, PR #73（`e208a52`）〜PR #76（`739354e`）
+
+### DEC-018（2026-12-03）: 2026-12-02 全体監査 修正パッケージ 3・4 の完了
+
+- **背景**: 2026-12-02 全体監査の残件（ドキュメント正本同期および堅牢化・バンドル軽量化・重複整理）を、リスク境界に基づきゲート別に分割実施する必要があった（`docs/archive/audit-fix-package4-design.md`）。
+- **採用方針**:
+  - **修正パッケージ 3（ドキュメント同期）**: 正本設計書・要件・運用手順・判断ログ・過去設計書ステータスを `main`（PR #54〜#67 完了時点）へ現行化した。
+  - **修正パッケージ 4（リスク境界ベース 6 PR）**: Phase 1 受信ボトルの `validateBottleRecord` fail-closed 検証（`R-S1`）、全 `readwrite` トランザクションの `runReadWriteTx` ロールバック統一（`R-S4`）、`executeFullSyncInternal` の Phase 1〜4 分割（`R-S6`）、`sampleMeta.ts` 分離と `sampleData.ts` 動的 `import()`（`R-S2`）、`geminiParser.ts` 分離・ドメイン共通化・`gas/**/*.gs` の ESLint 対象化（`R-S6`, `R-S7`, `R-N1`, `R-N2`）、UI 日付入力共通化・流用検索の属性対応・`useSupplementaryPhotos` / `resolvePhotosWithCache` 集約（`R-S5`, `R-S7`, `R-N1`, `R-N3`）を完了した。
+- **関連 PR**: PR #77（`431b37f`）, PR #78（`154658a`）, PR #79（`de0ce33`）, PR #80（`07a44a5`）, PR #82（`6f10088`）, PR #83（`8fd3ec3`）, PR #84（`2515414`）, PR #85（`744a2b6`）
+
+### DEC-019（2026-12-03）: Opus 5.5 再監査 3 件対応・脅威モデル境界・GAS `@11` デプロイ
+
+- **背景**: Opus 5.5 による再監査で特定された ①他端末の写真アップロード未完了時の写真消失連鎖（新規 2）、②単一要求単位の大量削除ガードを分割実行で迂回できる脆弱性（M5 残件）、③正規のまとめ削除・古いバックアップ復元で大量削除ガードが解除できない運用課題（新規 1）を、現行プロトコル・`DB_VERSION = 1`・既存シートスキーマとの完全互換を保ったまま解消する必要があった（`docs/archive/opus-reaudit-fixes-design.md`）。
+- **採用方針**:
+  - **未到着写真参照の退避・合流（新規 2）**: ローカル `bottles.photoIds` に実体なし ID を残すと既存 M4 契約やフォーム／一覧読み込みが崩れるため、ローカル `bottles` は実在写真のみを保持しつつ、除外した未到着写真参照を IndexedDB `meta.pendingRemotePhotos` へ原子的に退避（S2 保護時も維持）し、Phase 1 送信直前に `!b.deleted` ボトルへ合流する方式＋詳細／編集画面での保護案内バナーを採用した。
+  - **24 時間累積削除ガード（M5 残件）**: 既存 `SyncMeta` シートにキー `'deletionWindowLog'` を追加し、24 時間スライディングウィンドウで累積全消去（G1）・累積過半数（G2、初期有効本数ベースライン固定で分母縮小・水増しを無効化）・24 時間ボトル削除上限 20 本（G3）・24 時間 Drive ゴミ箱移動上限 20 件（G4）を `withScriptLock` 内で検査する。ログ破損時は `CORRUPTED_SHEET_DATA` で停止し、ログ書き込みはシート確定前に fail-closed で実行する順序とした。
+  - **`MASS_DELETE_OVERRIDE` ワンタイム一時許可（新規 1）**: 合言葉のみを持つ攻撃者に利用させないため、`DEC-001` 方針を維持してリクエスト内単純バイパスフラグは採用せず、Google アカウント所有者のみが編集できる GAS スクリプトプロパティ `MASS_DELETE_OVERRIDE`（`<token>|<expiresAtIso>`、最小トークン長 16 文字・最大 TTL 60 分・定数時間比較）＋クライアント側 UI 経由のインメモリ専用トークン（自動同期非送信、`finally` で即破棄）を採用した。GAS 側は `deletionWindowLog` のリセット書き込み成功確認後にプロパティを 1 回限り自動消費する。
+  - **本番 GAS デプロイ `@11`**: マニフェスト差分ゼロ（`webapp` 設定一致）を確認した上で既存デプロイ URL 不変のまま `@10` → `@11` へ更新し、fail-closed 疎通を確認した。
+- **不採用とした代替案・脅威モデル境界**:
+  - `bottles.photoIds` への未到着写真 ID 直接混入は既存 M4 契約および UI 整合を壊すため不採用。
+  - 一時許可のトークン値を `SyncMeta` シートやクライアント永続ストレージ（`localStorage` / IndexedDB）へ保存する案はシート履歴残留・XSS／端末残留リスクのため不採用。
+  - なお、署名なし LWW の構造的限界である「`+24h` 以内の未来日時による内容上書き改ざん」および「24 時間ウィンドウを跨ぐ超低速な分割削除」は、予防（Cloudflare Access・合言葉秘匿）と事後復旧（Sheets 変更履歴・Drive ゴミ箱 30 日保持・ローカルバックアップ・`docs/step4-operations.md` §6.5 合言葉ローテーション）の責務境界として明示的に位置づけた。
+- **関連 PR / デプロイ**: PR #81（`af51abe`）, PR #86（`7d6019c`）, PR #87（`b2ac75c`）, PR #88（`554d6b7`）, PR #89（`558e7a3`）, PR #90（`5faab66`）, 本番 GAS デプロイ `@11`
 
 

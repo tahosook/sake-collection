@@ -1,6 +1,6 @@
 # sake-collection 全体設計書（現行システムの正本）
 
-作成: 2026-11-08（最終現行化: 2026-12-03、監査・修正パッケージ反映）  
+作成: 2026-11-08（最終現行化: 2026-12-03、監査修正パッケージ 1〜4・Opus 再監査 PR #86〜#90・GAS `@11` 反映）  
 開発ルール: [AGENTS.md](../AGENTS.md) ／ 要件定義: [docs/requirements.md](requirements.md) ／ 公開・運用手順: [docs/step4-operations.md](step4-operations.md) ／ 判断・障害ログ: [docs/decisions-and-incidents.md](decisions-and-incidents.md)
 
 本書は **`sake-collection` の現行システム仕様（As-Is）の正本** です。各機能導入時の経緯・詳細検討は機能設計アーカイブ（[README.md](../README.md) 参照）に残しつつ、現在のデータモデル・画面構成・同期方式・検証基盤の正本は本書に集約します。
@@ -168,18 +168,22 @@ export interface BackupData {
 ### 写真保存・ローカル整合・読み込み最適化
 - 選択画像はクライアント側 Canvas で長辺最大 1600px にリサイズ・JPEG 圧縮（品質 0.82 固定、`mimeType: 'image/jpeg'` 出力、データ型・取り込み検証上は `image/jpeg` / `image/webp` を許容）し、EXIF を除去して IndexedDB `photos` ストアへ保持します。
 - ローカル IndexedDB 上の不要写真は論理削除を残さず物理削除し、Drive 同期済みだった写真のみ `meta` ストアの `pendingDeletedPhotos` に退避して `bottles.photoIds` との双方向整合を常に保ちます。
-- **一覧時の代表写真限定ロードとオンデマンド取得（`useCollection` / `useBottlePhotos`）**：一覧表示時は全件の `PhotoRecord` を一括読み込みせず、`collectListPrimaryPhotoIds`（`photoUtils.ts`）で抽出した代表写真 ID のみを `getPhotosByIds`（`photoStore.ts`）で差分読み込み・`primaryPhotoMap` に保持し、総写真枚数は `countPhotos()` で `dataUrl` を読まずに取得します。単一ボトルの 2 枚目以降の写真表示・全枚数編集は、詳細・編集モーダル表示時に `useBottlePhotos` でオンデマンド取得します。
+- **一覧時の代表写真限定ロードとオンデマンド取得（`useCollection` / `useBottlePhotos`）**：一覧表示時は全件の `PhotoRecord` を一括読み込みせず、`collectListPrimaryPhotoIds`（`photoUtils.ts`）で抽出した代表写真 ID のみを `getPhotosByIds`（`photoStore.ts`）で差分読み込み・`primaryPhotoMap` に保持し、総写真枚数は `countPhotos()` で `dataUrl` を読まずに取得します。単一ボトル・編集・流用ピッカーでの追加写真取得は `useBottlePhotos.ts` の `useBottlePhotos` / `useSupplementaryPhotos`（`resolvePhotosWithCache` による差分ロード）へ集約し、UI コンポーネントから `storage/db` の `getPhotosByIds` を直接呼び出さない構成としています。
 
 ### 同期プロトコル（4 フェーズ同期：`src/services/syncService.ts` / `src/domain/syncMerge.ts` / `gas/Code.gs`）
-1. **接続設定解決**：Cloudflare Access 認証済みのブラウザでは `GET /api/sync-config`（`functions/api/sync-config.ts`）で JWT 検証後に `gasUrl`・`passphrase` を自動取得し `meta` ストアへ保持（ローカル開発時は手動入力可）。
-2. **Phase 1（`sync_metadata`）**：`bottles`・`photoMetas`・`pendingDeletedPhotos`・`isInitialEmptyClient` を送信。GAS 側でスキーマ検証・未来日時（`+24h`）ガード・大量削除ガード（`MASS_DELETE_BLOCKED`）・LWW マージ・Drive 3 値状態確認（`'active' | 'missing' | 'error'`）・`contentHash` 重複排除を行い、結果と `photosToUpload` を返却。
+1. **接続設定解決**：Cloudflare Access 認証済みのブラウザでは `GET /api/sync-config`（`functions/api/sync-config.ts`）で JWT 検証後に `gasUrl`・`passphrase` を自動取得し `meta` ストアへ保持（ローカル開発時は手動入力可）。同期前準備では `getAllPhotoSyncEntries` 等を用いて全写真の Base64 `dataUrl` を一括読み込みせず軽量メタ情報のみで処理します。
+2. **Phase 1（`sync_metadata`）**：`bottles`・`photoMetas`・`pendingDeletedPhotos`・`isInitialEmptyClient`（＋後述の明示 UI 操作時のみオプショナルな `massDeleteOverrideToken`）を送信。
+   - **未到着写真参照の保護（`meta.pendingRemotePhotos`）**：他端末が Phase 2 未完了のためローカル `photos` ストアに未到着（`driveFileId === null`）の写真参照は、ローカル `bottles.photoIds` から除外して M4 契約を保ちつつ IndexedDB `meta.pendingRemotePhotos` へ原子的に退避（S2 保護時も維持）し、Phase 1 送信直前に `!b.deleted` のボトルへ再合流します。これにより別端末が編集・先行同期しても未到着写真がクラウド・Drive 上で削除されず、到着確定・削除・バックアップ復元・サンプル投入時に自動クリアされます。
+   - **GAS 側検証と 24 時間累積削除ガード**：GAS 側でスキーマ検証・未来日時（`+24h`）ガード・単発および `SyncMeta.deletionWindowLog` による 24 時間スライディングウィンドウ累積削除ガード（累積全消去・累積過半数・24 時間ボトル削除上限 20 本・24 時間 Drive ゴミ箱移動上限 20 件、シート確定前 fail-closed 記録）・LWW マージ・Drive 3 値状態確認（`'active' | 'missing' | 'error'`）・`contentHash` 重複排除を行い、結果と `photosToUpload` を返却します。
+   - **`MASS_DELETE_OVERRIDE` 一時許可（1 回限り迂回）**：正規のまとめ削除や古いバックアップ復元で `MASS_DELETE_BLOCKED` が発動した場合、Google アカウント所有者が GAS スクリプトプロパティ `MASS_DELETE_OVERRIDE`（`<token>|<expiresAtIso>`、最小トークン長 16 文字・最大 TTL 60 分）を設定し、`SyncSection` の UI から生成したインメモリ専用トークンを 1 回限り送信して通常ガードを通過できます（通常同期・自動同期からは一切送信しない。GAS 側は定数時間比較で検証し、シート確定＋`deletionWindowLog` リセット成功確認後にプロパティを自動消去）。
+   - **クライアント側 fail-closed 受信検証と `SyncError`**：GAS エラー応答時は `errorCode` を保持した `SyncError` を送出します。正常応答時も受信した `bottles` / `photoMetas` の配列検証および全ボトルの `validateBottleRecord` を実施し、不正レコード時はコミットせず同期を中止します。
 3. **Phase 2（`upload_photo`）**：未送信写真を 1 枚ずつアップロードし、成功ごとに `driveFileId` をローカル保存（途中中断からのレジューム対応）。
 4. **Phase 3（`download_photos`）**：不足写真を最大 3 枚チャンクで取得し、`validatePhotoRecord` で検証して `syncDownloadCache` に逐次保存。
-5. **Phase 4（コミット）**：単一トランザクション（`commitSyncResultToDb`）で一括反映。同期中のローカル編集スナップショットを保護し（`hasPendingLocalChanges`）、`pendingDeletedPhotos` を差分クリアします。
+5. **Phase 4（コミット）**：単一トランザクション（`commitSyncResultToDb`、全 `readwrite` トランザクションは `dbConnection.ts` の `runReadWriteTx` に統一）で一括反映。同期中のローカル編集スナップショットを保護し（`hasPendingLocalChanges`）、`pendingDeletedPhotos` を差分クリアします。
 - バックアップ復元時（`importBackupData`）は復元時に `deleted: true` 写真を除外して `photoIds` / `primaryPhotoId` の参照整合を清掃し、復元レコードの `updatedAt` を昇格させ、次回同期時に `ping.serverTime` でクロックスキュー補正（`bumpLocalRecordsUpdatedAt`）を行うことでクラウド側への巻き戻りを防ぎます。
 
 ### 低頻度自動同期（`src/domain/autoSyncPolicy.ts` / `src/services/autoSyncService.ts` / `src/hooks/useAutoSync.ts`）
-- 既存の `executeFullSync()` をそのまま再利用し、新規の同期経路・データ形式・GAS 変更は行わず、手動同期 UI もすべて維持します（詳細設計：[docs/auto-sync-design.md](auto-sync-design.md)）。
+- 既存の `executeFullSync()` をそのまま再利用し、新規の同期経路・データ形式・GAS 変更は行わず、手動同期 UI もすべて維持します（詳細設計：[docs/archive/auto-sync-design.md](archive/auto-sync-design.md)）。
 - **トリガーと頻度**：
   - **起動時・フォアグラウンド復帰時（`visibilitychange` → `visible`）**：`meta.lastSyncAt` から 1 時間（`3,600,000 ms`）以上空いている場合のみ実行（未送信変更ありは Push、なしは Pull）。
   - **バックグラウンド移行時（`visibilitychange` → `hidden`）**：未送信変更がある（`dirty`）場合のみ 1 時間待機せず Push 実行（30 秒スロットル・変更直後の即時 Push・定期ポーリングは行いません）。
@@ -207,12 +211,12 @@ export interface BackupData {
 - **飲んだ記録**：
   - 飲み切りの時系列一覧と「手放した酒」の画面内サブタブ切り替え、「また買いたいのみ」絞り込み（`BottleHistoryList`）。
 - **ボトル詳細**（`BottleDetailModal`）：
-  - 写真ギャラリー（代表表示）、基本スペック・種類別属性、開封日欄での開封日数補助表示（`opened` かつ開封日あり時のみ；同一銘柄シート `GroupDetailSheet` 内の各ボトル行でも同様に補助表示し、一覧カードでは非表示）、状態変更、4 部構成解説＋出典、購入情報と相場目安（根拠区分バッジ・補足メモ）の分離表示、「また買いたい」トグル。
+  - 写真ギャラリー（代表写真優先表示）、他端末からの未到着写真保護案内バナー（`pendingRemotePhotoCount > 0` 時）、基本スペック・種類別属性、開封日欄での開封日数補助表示（`opened` かつ開封日あり時のみ；同一銘柄シート `GroupDetailSheet` 内の各ボトル行でも同様に補助表示し、一覧カードでは非表示）、状態変更、4 部構成解説＋出典、購入情報と相場目安（根拠区分バッジ・補足メモ）の分離表示、「また買いたい」トグル。
   - 詳細起点のサブフロー：**本数の直接調整**（`BottleCountAdjustmentModal`：在庫の増減・開封数変更を原子的計画で実行）、**URL 指定による説明の修正**（`ExplanationCorrectionModal`：公開 URL を基にした再生成 JSON の差分確認反映）、**相場目安の専用再推定**（`ReferencePriceEstimateModal`）。
 - **登録・編集**（`BottleFormModal`）：
-  - 最小手入力、複数写真登録・差し替え・代表指定（`PhotoManagerSection`）、単体 Gemini 相談＋JSON 取り込み（`userEditedFields` 保護つき、`GeminiConsultSection`）、Gemini 一括取り込み＋`cropBox` 切り出し（`GeminiBatchImportModal`）、既存銘柄流用（`ReuseBottlePickerModal`）、複数本一括登録、編集時の説明修正／相場再推定連携。
+  - 最小手入力、複数写真登録・差し替え・代表指定・未到着写真の保護案内バナー（`PhotoManagerSection`）、単体 Gemini 相談＋JSON 取り込み（`userEditedFields` 保護つき、`GeminiConsultSection`）、Gemini 一括取り込み＋`cropBox` 切り出し（`GeminiBatchImportModal`）、既存銘柄流用（`ReuseBottlePickerModal`）、複数本一括登録、編集時の説明修正／相場再推定連携。
 - **データ管理・設定**（`DataManagementView` / `SyncSection`）：
-  - 「今すぐ同期」ワンタップ実行・進捗表示、自動取得／手動接続設定・接続テスト（`ping`）、省メモリ JSON バックアップ書き出し・2 段階検証＋確認モーダル付き復元、サンプルデータ投入・初期化。
+  - 「今すぐ同期」ワンタップ実行・進捗表示、自動取得／手動接続設定・接続テスト（`ping`）、`MASS_DELETE_BLOCKED` 検知時の緊急警告・インメモリ一時解除コード生成／コピー・1 回限り一時許可同期 UI、省メモリ JSON バックアップ書き出し・2 段階検証＋確認モーダル付き復元、サンプルデータ投入・初期化。
 
 ---
 
@@ -223,7 +227,7 @@ export interface BackupData {
 sake-collection/
 ├── .github/workflows/verify.yml       # CI 検証ワークフロー
 ├── AGENTS.md / README.md              # 開発ルール正本・案内
-├── docs/                              # 設計・運用・監査ドキュメント群
+├── docs/                              # 現行正本・運用文書群 (archive/ に履歴設計書・過去監査を分離)
 ├── functions/api/sync-config.ts       # Cloudflare Pages Functions (Access JWT 検証)
 ├── gas/                               # Code.gs, appsscript.json (clasp デプロイ対象)
 ├── public/                            # sw.js, manifest.webmanifest, _headers, icons/
@@ -232,11 +236,11 @@ sake-collection/
 │   ├── types/sake.ts                  # 全データモデル・同期型定義
 │   ├── utils/                         # 汎用ブラウザ・表示整形 (clipboard.ts, format.ts)
 │   ├── hooks/                         # 画面・ライフサイクルフック (useBulkOpenSelection.ts, useAutoSync.ts, useSyncInProgress.ts)
-│   ├── domain/                        # 純粋ドメインロジック (20 モジュール)
-│   ├── storage/                       # IndexedDB 分割層 (dbConnection / photoStore / bottleStore / syncStorage / backupStorage + db.ts 互換バレル), useCollection.ts, useBottlePhotos.ts
+│   ├── domain/                        # 純粋ドメインロジック (21 モジュール；geminiParser.ts 分離を含む)
+│   ├── storage/                       # IndexedDB 分割層 (dbConnection [runReadWriteTx] / photoStore / bottleStore / syncStorage / backupStorage + db.ts 公開ファサード), useCollection.ts, useBottlePhotos.ts
 │   ├── services/                      # 同期オーケストレーター (syncService.ts / autoSyncService.ts)
-│   ├── data/sampleData.ts             # 受入確認用サンプルデータ (17 本・写真 4 枚)
-│   ├── components/                    # UI コンポーネント (27 ファイル + bottle-form/ 4 セクション)
+│   ├── data/                          # サンプルメタ定義 (sampleMeta.ts) + 受入確認用サンプルデータ本体 (sampleData.ts 動的 import・17 本・写真 4 枚)
+│   ├── components/                    # UI コンポーネント (28 ファイル + bottle-form/ 4 セクション；DateInputWithShortcuts.tsx 追加)
 │   ├── App.tsx / main.tsx / index.css
 └── tests/                             # Vitest 恒常テスト (28 ファイル) + GAS vm ハーネス
 ```
@@ -251,7 +255,7 @@ sake-collection/
    - 秘密情報（実 GAS URL・`VITE_GAS_`）および他アプリ識別子混入防止検査
    - `gas/Code.gs` の `VALID_CATEGORIES` / `VALID_STATUSES` と `src/types/sake.ts` の完全一致検査
 2. `verify:types`（`tsc --noEmit`）
-3. `verify:lint`（`eslint . --max-warnings 0`：`no-explicit-any`・`ban-ts-comment` 強制）
+3. `verify:lint`（`eslint . --max-warnings 0`：`gas/**/*.gs` を含む JS/TS/GAS 全域検査、`no-explicit-any`・`ban-ts-comment` 強制）
 4. `verify:test`（`vitest run`：ロジック・ストレージ・PWA ポリシー・GAS `node:vm` 結合テスト）
 5. `verify:build`（`vite build`：本番ビルド＋SW プリキャッシュ注入）
 6. `verify:dist`（`tsx scripts/verify-data.ts --dist`：ビルド後の `dist/` に対する許可外画像・JSON・LLM API 参照・秘密情報・`VITE_GAS_`・他アプリ識別子の混入検査）

@@ -3,10 +3,10 @@
 作成日: 2026-12-02  
 ステータス: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）  
 開発ゲート区分: **重**（`AGENTS.md` §4：同期に関わる新機能。要件確認→設計確定→PR 実装→`npm run verify` exit 0→2 者レビュー→マージ）  
-参照正本: [AGENTS.md](../AGENTS.md) ／ [全体設計書](architecture.md) ／ [要件定義書](requirements.md) ／ [ステップ3・4設計書](step3-4-design.md) ／ [公開・運用手順](step4-operations.md)
+参照正本: [AGENTS.md](../../AGENTS.md) ／ [全体設計書](../architecture.md) ／ [要件定義書](../requirements.md) ／ [ステップ3・4設計書](step3-4-design.md) ／ [公開・運用手順](../step4-operations.md)
 
 > [!NOTE]
-> 本設計は PR #66（`9673c23`）・PR #67（`afbd899`）で実装・マージ済みです。以下は導入時の履歴記録であり、現行仕様の正本は [docs/architecture.md](architecture.md) を参照してください。
+> 本設計は PR #66（`9673c23`）・PR #67（`afbd899`）で実装・マージ済みです。以下は導入時の履歴記録であり、現行仕様の正本は [docs/architecture.md](../architecture.md) を参照してください。
 
 ---
 

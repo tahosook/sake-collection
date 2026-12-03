@@ -282,7 +282,7 @@ export async function deleteBottle(
 /**
  * ボトルと関連写真を単一トランザクションで保存する
  *
- * 要件（設計 docs/step3-4-design.md §3(2) 確定仕様）:
+ * 要件（設計 docs/archive/step3-4-design.md §3(2) 確定仕様）:
  * - ボトルレコードを保存
  * - newPhotos に渡された新規・更新写真を保存
  * - ボトルの photoIds から外された写真について:

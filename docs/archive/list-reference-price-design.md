@@ -3,7 +3,7 @@
 作成日: 2026-12-02  
 ステータス: 実装済（履歴記録・現行仕様は docs/architecture.md を参照）  
 開発ゲート区分: **中**（`AGENTS.md` §4：単一機能内に閉じ、データ形式・同期・保存先を変えず、承認済み表示仕様から実装が一意で、失敗してもデータ損失がない変更）  
-参照正本: [AGENTS.md](../AGENTS.md) ／ [全体設計書](architecture.md) ／ [要件定義書](requirements.md) ／ [ワイド画面レイアウト設計書](wide-layout-design.md) ／ [一覧からのまとめて開封 設計書](bulk-open-design.md)
+参照正本: [AGENTS.md](../../AGENTS.md) ／ [全体設計書](../architecture.md) ／ [要件定義書](../requirements.md) ／ [ワイド画面レイアウト設計書](wide-layout-design.md) ／ [一覧からのまとめて開封 設計書](bulk-open-design.md)
 
 ---
 

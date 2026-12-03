@@ -1,7 +1,7 @@
 /**
  * 自動同期の判定ポリシー（純粋関数群）
  *
- * 設計: docs/auto-sync-design.md §2, §3.3
+ * 設計: docs/archive/auto-sync-design.md §2, §3.3
  * - 起動時・フォアグラウンド復帰時: 前回同期から1時間以上空いている場合のみ実行
  *   (未送信変更があれば push、なければ pull)
  * - バックグラウンド移行時 (visibilitychange: hidden): dirty の場合のみ1時間待機せず push
