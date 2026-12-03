@@ -1,10 +1,10 @@
 # 監査後続パッケージ 2（検証堅牢化）設計書
 
 - **作成日**: 2026-12-03
-- **ステータス**: 設計案（承認待ち・実装前）
+- **ステータス**: 実装完了（PR #94〜#96、履歴記録・現行仕様は [docs/architecture.md](../architecture.md) を参照）
 - **対象ベースライン**: `main`（`88d5803`、PR #92 マージ時点）／ 本番 GAS `@11`
-- **参照元**: [docs/codebase-audit-2026-12-03.md](codebase-audit-2026-12-03.md)（`[R2-M1]`, `[R2-S1]`）および PR #78 Codex 指摘（Phase 1 受信 `photoMetas`・相互参照整合）
-- **参照正本**: [AGENTS.md](../AGENTS.md) ／ [docs/architecture.md](architecture.md) ／ [docs/requirements.md](requirements.md) ／ [docs/decisions-and-incidents.md](decisions-and-incidents.md)
+- **参照元**: [docs/codebase-audit-2026-12-03.md](../codebase-audit-2026-12-03.md)（`[R2-M1]`, `[R2-S1]`）および PR #78 Codex 指摘（Phase 1 受信 `photoMetas`・相互参照整合）
+- **参照正本**: [AGENTS.md](../../AGENTS.md) ／ [docs/architecture.md](../architecture.md) ／ [docs/requirements.md](../requirements.md) ／ [docs/decisions-and-incidents.md](../decisions-and-incidents.md)
 - **開発ゲート区分（`AGENTS.md` §4）**: パッケージ全体＝**重**（PR 1 のみローカル入力検証単独＝**中**、PR 2・PR 3 は同期検証・制御に触れるため各々**重**・2 者レビュー必須）
 
 ---
