@@ -4,6 +4,7 @@ import {
   getAllBottles,
   getBottle,
   getPhotosByIds,
+  getPendingRemotePhotos,
   countPhotos,
   saveBottle,
   saveBottleWithPhotos,
@@ -38,6 +39,8 @@ export interface UseCollectionReturn {
   allBottles: BottleRecord[];
   /** 一覧表示用の代表写真マップ（ID -> PhotoRecord） */
   primaryPhotoMap: ReadonlyMap<string, PhotoRecord>;
+  /** ボトル ID ごとの他端末アップロード未完了写真枚数 */
+  pendingRemotePhotoCountMap: ReadonlyMap<string, number>;
   /** 端末内に保存されている総写真枚数 */
   photoCount: number;
   /** 初回読み込み中フラグ（再取得時は true に戻さず画面をアンマウントしない） */
@@ -109,6 +112,9 @@ export function useCollection(): UseCollectionReturn {
   const [primaryPhotoMap, setPrimaryPhotoMap] = useState<ReadonlyMap<string, PhotoRecord>>(
     () => new Map()
   );
+  const [pendingRemotePhotoCountMap, setPendingRemotePhotoCountMap] = useState<
+    ReadonlyMap<string, number>
+  >(() => new Map());
   const [photoCount, setPhotoCount] = useState<number>(0);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -129,9 +135,10 @@ export function useCollection(): UseCollectionReturn {
     setError(null);
 
     try {
-      const [loadedBottles, totalPhotos] = await Promise.all([
+      const [loadedBottles, totalPhotos, pendingRemotePhotos] = await Promise.all([
         getAllBottles(true), // 全件取得
         countPhotos(),
+        getPendingRemotePhotos(),
       ]);
       if (seq !== refreshSeqRef.current) {
         return;
@@ -176,9 +183,17 @@ export function useCollection(): UseCollectionReturn {
         }
       }
 
+      const nextPendingCountMap = new Map<string, number>();
+      for (const [bottleId, entry] of Object.entries(pendingRemotePhotos)) {
+        if (entry.photoIds.length > 0) {
+          nextPendingCountMap.set(bottleId, entry.photoIds.length);
+        }
+      }
+
       photoCacheRef.current = nextMap;
       setAllBottles(loadedBottles);
       setPrimaryPhotoMap(nextMap);
+      setPendingRemotePhotoCountMap(nextPendingCountMap);
       setPhotoCount(totalPhotos);
       hasLoadedOnceRef.current = true;
     } catch (err) {
@@ -327,6 +342,7 @@ export function useCollection(): UseCollectionReturn {
     bottles,
     allBottles,
     primaryPhotoMap,
+    pendingRemotePhotoCountMap,
     photoCount,
     isLoading,
     isRefreshing,

@@ -65,6 +65,7 @@ export interface BottleFormModalProps {
   initialBottle?: BottleRecord | null;
   allBottles?: BottleRecord[];
   primaryPhotoMap?: ReadonlyMap<string, PhotoRecord>;
+  pendingRemotePhotoCount?: number;
   isOpen: boolean;
   onClose: () => void;
   onSubmit: (
@@ -86,6 +87,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
   initialBottle,
   allBottles = [],
   primaryPhotoMap = EMPTY_PHOTO_MAP,
+  pendingRemotePhotoCount = 0,
   isOpen,
   onClose,
   onSubmit,
@@ -493,6 +495,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
             <PhotoManagerSection
               photos={draftPhotos}
               primaryPhotoId={primaryPhotoId}
+              pendingRemotePhotoCount={isEditing ? pendingRemotePhotoCount : 0}
               isProcessing={isProcessingPhotos}
               onAddFiles={handleAddPhotos}
               onRemovePhoto={handleRemovePhoto}

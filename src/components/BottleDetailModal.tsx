@@ -24,6 +24,7 @@ import { ReferencePriceDisplay } from './ReferencePriceDisplay';
 export interface BottleDetailModalProps {
   bottle: BottleRecord | null;
   primaryPhotoMap: ReadonlyMap<string, PhotoRecord>;
+  pendingRemotePhotoCount?: number;
   onClose: () => void;
   onEdit: (bottle: BottleRecord) => void;
   onDelete: (bottleId: string) => Promise<void>;
@@ -52,6 +53,7 @@ export interface BottleDetailModalProps {
 export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
   bottle,
   primaryPhotoMap,
+  pendingRemotePhotoCount = 0,
   onClose,
   onEdit,
   onDelete,
@@ -231,6 +233,13 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
 
             {isLoadingPhotos && (bottle?.photoIds.length ?? 0) > 1 && (
               <p className="text-[11px] text-stone-500">残りの写真を読み込み中...</p>
+            )}
+
+            {pendingRemotePhotoCount > 0 && (
+              <p className="p-3 bg-amber-50 border border-amber-200 text-amber-950 text-xs rounded-xl leading-relaxed">
+                他端末からアップロード未完了の写真が {pendingRemotePhotoCount}
+                枚あります。元の端末で同期が完了すると自動で表示されます（このまま編集しても未到着の写真は消えずに保護されます）。
+              </p>
             )}
 
             {/* サムネイル一覧（複数枚ある場合） */}
