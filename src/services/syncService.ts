@@ -53,7 +53,12 @@ import {
 } from '../domain/syncMerge';
 import { STATUS_LABELS } from '../domain/status';
 import { resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
-import { validateBottleRecord, validatePhotoRecord } from '../domain/validation';
+import {
+  validateBottleRecord,
+  validatePhotoRecord,
+  validatePhotoSyncMeta,
+  validateSyncMetadataPhotoIntegrity,
+} from '../domain/validation';
 
 export type SyncStep =
   | 'idle'
@@ -741,11 +746,31 @@ async function runPhase1SyncMetadata(
     validatedBottles.push(valRes.data);
   }
 
+  // 受信した写真メタデータの厳密スキーマ検証 (fail-closed)
+  const validatedPhotoMetas: PhotoSyncMeta[] = [];
+  for (let i = 0; i < metaResponse.photoMetas.length; i++) {
+    const valRes = validatePhotoSyncMeta(metaResponse.photoMetas[i], i);
+    if (!valRes.success) {
+      const errMsg = `受信した写真メタデータが不正です: ${valRes.error}`;
+      notify('error', errMsg);
+      throw new SyncError(errMsg, 'INVALID_REMOTE_METADATA');
+    }
+    validatedPhotoMetas.push(valRes.data);
+  }
+
+  // 受信したボトル・写真メタ間の相互参照整合と ID 一意性の検証 (fail-closed)
+  const integrityRes = validateSyncMetadataPhotoIntegrity(validatedBottles, validatedPhotoMetas);
+  if (!integrityRes.success) {
+    const errMsg = `受信したメタデータの写真整合性が不正です: ${integrityRes.error}`;
+    notify('error', errMsg);
+    throw new SyncError(errMsg, 'INVALID_REMOTE_METADATA');
+  }
+
   // クライアント側ドメイン計算で双方向整合性を正規化
   const reconciled = reconcilePhotosWithBottles({
     mergedBottles: validatedBottles,
     localPhotos: localCtx.allPhotoEntries,
-    remotePhotoMetas: metaResponse.photoMetas,
+    remotePhotoMetas: validatedPhotoMetas,
     pendingDeletedPhotos: localCtx.pendingDeletedPhotos,
   });
 

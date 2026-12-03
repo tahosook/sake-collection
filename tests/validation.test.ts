@@ -5,9 +5,11 @@ import {
   validateBackupData,
   validateBottleRecord,
   validatePhotoRecord,
+  validatePhotoSyncMeta,
+  validateSyncMetadataPhotoIntegrity,
 } from '../src/domain/validation';
 import { SAMPLE_BOTTLES, SAMPLE_PHOTOS } from '../src/data/sampleData';
-import { BackupData, BottleRecord } from '../src/types/sake';
+import { BackupData, BottleRecord, PhotoSyncMeta } from '../src/types/sake';
 
 describe('validation ドメインロジックテスト', () => {
   const validBackup: BackupData = {
@@ -589,6 +591,186 @@ describe('validation ドメインロジックテスト', () => {
 
       const pNumber = { ...SAMPLE_PHOTOS[0], driveFileId: 12345 };
       expect(validatePhotoRecord(pNumber).success).toBe(false);
+    });
+  });
+
+  describe('validatePhotoSyncMeta', () => {
+    const createMeta = (overrides: Partial<PhotoSyncMeta> = {}): PhotoSyncMeta => {
+      const base = SAMPLE_PHOTOS[0]!;
+      return {
+        id: base.id,
+        bottleId: base.bottleId,
+        mimeType: base.mimeType,
+        width: base.width,
+        height: base.height,
+        byteSize: base.byteSize,
+        contentHash: base.contentHash,
+        driveFileId: null,
+        createdAt: base.createdAt,
+        updatedAt: base.updatedAt,
+        deleted: false,
+        ...overrides,
+      };
+    };
+
+    it('正常な PhotoSyncMeta（driveFileId: null / 文字列）を通過し、入力に dataUrl があっても返却値に含めないこと', () => {
+      const resNull = validatePhotoSyncMeta({
+        ...createMeta({ driveFileId: null }),
+        dataUrl: SAMPLE_PHOTOS[0]!.dataUrl,
+      });
+      expect(resNull.success).toBe(true);
+      if (resNull.success) {
+        expect('dataUrl' in resNull.data).toBe(false);
+        expect(resNull.data.driveFileId).toBeNull();
+      }
+
+      const resWebp = validatePhotoSyncMeta(
+        createMeta({ mimeType: 'image/webp', driveFileId: 'drive-id-1' })
+      );
+      expect(resWebp.success).toBe(true);
+    });
+
+    it.each([
+      { label: 'null', input: null },
+      { label: '不正 id', input: createMeta({ id: 'invalid-uuid' }) },
+      { label: '不正 bottleId', input: createMeta({ bottleId: 'invalid-uuid' }) },
+      { label: '不正 mimeType', input: { ...createMeta(), mimeType: 'image/png' } },
+      { label: '不正 contentHash', input: createMeta({ contentHash: 'abc123' }) },
+      { label: 'width が 0', input: createMeta({ width: 0 }) },
+      { label: 'height が小数', input: createMeta({ height: 100.5 }) },
+      { label: 'byteSize が負数', input: createMeta({ byteSize: -1 }) },
+      { label: 'driveFileId が空文字', input: createMeta({ driveFileId: '' }) },
+      { label: 'driveFileId が空白のみ', input: createMeta({ driveFileId: '   ' }) },
+      { label: 'driveFileId が undefined', input: { ...createMeta(), driveFileId: undefined } },
+      { label: '不正 createdAt', input: createMeta({ createdAt: '2026-02-30T00:00:00.000Z' }) },
+      { label: '不正 updatedAt', input: createMeta({ updatedAt: 'invalid-date' }) },
+      { label: 'deleted が非真偽値', input: { ...createMeta(), deleted: 'false' } },
+    ])('不正な入力（$label）を拒否すること', ({ input }) => {
+      expect(validatePhotoSyncMeta(input).success).toBe(false);
+    });
+  });
+
+  describe('validateSyncMetadataPhotoIntegrity', () => {
+    const b1Id = '00000000-0000-4000-8000-000000000101';
+    const b2Id = '00000000-0000-4000-8000-000000000102';
+    const p1Id = '11111111-0000-4000-8000-000000000101';
+    const p2Id = '11111111-0000-4000-8000-000000000102';
+    const p3Id = '11111111-0000-4000-8000-000000000103';
+
+    const makeBottle = (overrides: Partial<BottleRecord> = {}): BottleRecord => ({
+      ...(SAMPLE_BOTTLES[0]! as BottleRecord),
+      id: b1Id,
+      photoIds: [],
+      primaryPhotoId: null,
+      deleted: false,
+      ...overrides,
+    } as BottleRecord);
+
+    const makeMeta = (overrides: Partial<PhotoSyncMeta> = {}): PhotoSyncMeta => ({
+      id: p1Id,
+      bottleId: b1Id,
+      mimeType: 'image/jpeg',
+      width: 800,
+      height: 600,
+      byteSize: 1024,
+      contentHash: 'a'.repeat(64),
+      driveFileId: 'drive-101',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      deleted: false,
+      ...overrides,
+    });
+
+    it('正常な相互参照・未アップロード(driveFileId: null)・削除済みトームストーン・旧削除済みボトル互換を通過すること', () => {
+      const activeBottle = makeBottle({
+        id: b1Id,
+        photoIds: [p1Id],
+        primaryPhotoId: p1Id,
+      });
+      const legacyDeletedBottle = makeBottle({
+        id: b2Id,
+        deleted: true,
+        photoIds: [p2Id],
+        primaryPhotoId: p2Id,
+      });
+
+      const activePendingMeta = makeMeta({ id: p1Id, bottleId: b1Id, driveFileId: null, deleted: false });
+      const deletedTombstoneMeta = makeMeta({ id: p2Id, bottleId: b2Id, deleted: true });
+      const orphanTombstoneMeta = makeMeta({
+        id: p3Id,
+        bottleId: '00000000-0000-4000-8000-000000000999',
+        deleted: true,
+      });
+
+      expect(
+        validateSyncMetadataPhotoIntegrity(
+          [activeBottle, legacyDeletedBottle],
+          [activePendingMeta, deletedTombstoneMeta, orphanTombstoneMeta]
+        ).success
+      ).toBe(true);
+
+      // 旧削除済みボトルが photoMetas 未収載の photoId を持っていても正規化を阻害しないこと
+      expect(validateSyncMetadataPhotoIntegrity([legacyDeletedBottle], []).success).toBe(true);
+    });
+
+    it('重複 ID（bottle.id / photoMeta.id / bottle.photoIds 内重複）を拒否すること', () => {
+      const b1 = makeBottle({ id: b1Id, photoIds: [p1Id], primaryPhotoId: p1Id });
+      const m1 = makeMeta({ id: p1Id, bottleId: b1Id });
+
+      expect(validateSyncMetadataPhotoIntegrity([b1, b1], [m1]).success).toBe(false);
+      expect(validateSyncMetadataPhotoIntegrity([b1], [m1, m1]).success).toBe(false);
+      expect(
+        validateSyncMetadataPhotoIntegrity(
+          [makeBottle({ id: b1Id, photoIds: [p1Id, p1Id], primaryPhotoId: p1Id })],
+          [m1]
+        ).success
+      ).toBe(false);
+    });
+
+    it.each([
+      {
+        label: '孤立した有効写真メタ（親ボトル不在）',
+        bottles: [] as BottleRecord[],
+        metas: [makeMeta({ id: p1Id, bottleId: b1Id, deleted: false })],
+      },
+      {
+        label: '削除済みボトルに紐付く有効写真メタ',
+        bottles: [makeBottle({ id: b1Id, deleted: true, photoIds: [], primaryPhotoId: null })],
+        metas: [makeMeta({ id: p1Id, bottleId: b1Id, deleted: false })],
+      },
+      {
+        label: '親ボトルの photoIds に未収載の有効写真メタ',
+        bottles: [makeBottle({ id: b1Id, deleted: false, photoIds: [], primaryPhotoId: null })],
+        metas: [makeMeta({ id: p1Id, bottleId: b1Id, deleted: false })],
+      },
+      {
+        label: '有効ボトルの photoIds に対応する写真メタ欠損',
+        bottles: [makeBottle({ id: b1Id, deleted: false, photoIds: [p1Id], primaryPhotoId: p1Id })],
+        metas: [] as PhotoSyncMeta[],
+      },
+      {
+        label: '有効ボトルが削除済み写真メタを参照',
+        bottles: [makeBottle({ id: b1Id, deleted: false, photoIds: [p1Id], primaryPhotoId: p1Id })],
+        metas: [makeMeta({ id: p1Id, bottleId: b1Id, deleted: true })],
+      },
+      {
+        label: '有効ボトルの photoIds 参照先の bottleId 不一致',
+        bottles: [
+          makeBottle({ id: b1Id, deleted: false, photoIds: [p1Id], primaryPhotoId: p1Id }),
+          makeBottle({ id: b2Id, deleted: false, photoIds: [p1Id], primaryPhotoId: p1Id }),
+        ],
+        metas: [makeMeta({ id: p1Id, bottleId: b1Id, deleted: false })],
+      },
+      {
+        label: '旧削除済みボトルの photoIds 参照先の bottleId 不一致',
+        bottles: [
+          makeBottle({ id: b1Id, deleted: false, photoIds: [], primaryPhotoId: null }),
+          makeBottle({ id: b2Id, deleted: true, photoIds: [p1Id], primaryPhotoId: p1Id }),
+        ],
+        metas: [makeMeta({ id: p1Id, bottleId: b1Id, deleted: true })],
+      },
+    ])('相互参照不整合（$label）を拒否すること', ({ bottles, metas }) => {
+      expect(validateSyncMetadataPhotoIntegrity(bottles, metas).success).toBe(false);
     });
   });
 });
