@@ -21,6 +21,7 @@ import {
 } from './categories';
 import { ExplanationCorrectionProposal, ExplanationCorrectionTarget } from './explanationCorrection';
 import { GeminiImportPayload, mergeGeminiPayloadIntoBottle } from './geminiPrompt';
+import { createClonedPhotoRecord } from './photoUtils';
 import {
   ReferencePriceEstimateProposal,
   ReferencePriceEstimateTarget,
@@ -316,15 +317,14 @@ export function clonePhotosForBottle(
   for (const ptc of photosToClone) {
     const srcPhoto = sourcePhotos.find((p) => p.id === ptc.sourcePhotoId);
     if (srcPhoto) {
-      clonedRecords.push({
-        ...srcPhoto,
-        id: ptc.newPhotoId,
-        bottleId: targetBottleId,
-        driveFileId: null,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        deleted: false,
-      });
+      clonedRecords.push(
+        createClonedPhotoRecord({
+          sourcePhoto: srcPhoto,
+          newPhotoId: ptc.newPhotoId,
+          bottleId: targetBottleId,
+          nowIso,
+        })
+      );
     }
   }
   return clonedRecords;

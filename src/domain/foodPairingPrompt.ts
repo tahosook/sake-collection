@@ -2,9 +2,10 @@ import { BottleRecord, SAKE_CATEGORIES, SakeCategory } from '../types/sake';
 import { calculateOpenedDays, getTodayDateString } from './bottleUtils';
 import {
   CATEGORY_ATTRIBUTE_LABELS,
+  getBottleVintageYear,
   hasVintageYearCategory,
 } from './categories';
-import { generateGroupKey, normalizeSakeName } from './sortAndGroup';
+import { generateGroupKey, isInStockBottle, normalizeSakeName } from './sortAndGroup';
 import { isValidCalendarDate } from './validation';
 
 export const OPENED_BOTTLE_PREFERENCES = [
@@ -93,10 +94,6 @@ export type BuildFoodPairingPromptResult =
       reason: 'empty_meal' | 'meal_too_long' | 'note_too_long' | 'no_matching_bottles';
       message: string;
     };
-
-function isInStockBottle(bottle: BottleRecord): boolean {
-  return !bottle.deleted && (bottle.status === 'unopened' || bottle.status === 'opened');
-}
 
 function normalizeInlineText(value: string): string {
   return value.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -458,9 +455,9 @@ export function collectPairingSections(
     let vintageYear: number | null = null;
     if (hasVintageYearCategory(primaryBottle.category)) {
       for (const bottle of sortedBottles) {
-        const attrs = bottle.categoryAttributes as { vintageYear?: number | null };
-        if (typeof attrs.vintageYear === 'number' && Number.isFinite(attrs.vintageYear)) {
-          vintageYear = attrs.vintageYear;
+        const y = getBottleVintageYear(bottle);
+        if (y !== null) {
+          vintageYear = y;
           break;
         }
       }

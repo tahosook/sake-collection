@@ -1,6 +1,15 @@
 import { BottleRecord, SakeCategory, BottleStatus } from '../types/sake';
-import { CATEGORY_ORDER, hasVintageYearCategory } from './categories';
+import { CATEGORY_ORDER, getBottleVintageYear, hasVintageYearCategory } from './categories';
 import { resolveEffectivePrimaryPhotoId } from './photoUtils';
+
+/**
+ * ボトルが在庫（未削除かつ未開封または開封済み）かどうかを判定する
+ */
+export function isInStockBottle(
+  bottle: Pick<BottleRecord, 'deleted' | 'status'>
+): boolean {
+  return !bottle.deleted && (bottle.status === 'unopened' || bottle.status === 'opened');
+}
 
 /**
  * 表示用のグループ化されたボトル群
@@ -56,16 +65,16 @@ export function normalizeSakeName(name: string): string {
  * - volumeMl (null のときは 'unknown')
  * - vintageKey (ワイン・スパークリングワインの場合のみ vintageYear ?? 'nv'、それ以外は固定値 '')
  */
-export function generateGroupKey(bottle: BottleRecord): string {
+export function generateGroupKey(
+  bottle: Pick<BottleRecord, 'name' | 'category' | 'volumeMl' | 'categoryAttributes'>
+): string {
   const normName = normalizeSakeName(bottle.name);
   const volKey = bottle.volumeMl !== null ? `${bottle.volumeMl}ml` : 'unknown';
 
   let vintageKey = '';
   if (hasVintageYearCategory(bottle.category)) {
-    const wineAttrs = bottle.categoryAttributes as { vintageYear?: number | null };
-    vintageKey = wineAttrs.vintageYear !== undefined && wineAttrs.vintageYear !== null
-      ? String(wineAttrs.vintageYear)
-      : 'nv';
+    const vintageYear = getBottleVintageYear(bottle);
+    vintageKey = vintageYear !== null ? String(vintageYear) : 'nv';
   }
 
   return `${bottle.category}::${normName}::${volKey}::${vintageKey}`;
@@ -155,9 +164,7 @@ export function compareGroups(a: BottleGroup, b: BottleGroup): number {
  */
 export function groupBottlesForDisplay(bottles: BottleRecord[]): BottleGroup[] {
   // 1. 「いま家にある酒」のみを対象とする（未開封・開封済み かつ 未削除）
-  const inStockBottles = bottles.filter(
-    (b) => !b.deleted && (b.status === 'unopened' || b.status === 'opened')
-  );
+  const inStockBottles = bottles.filter(isInStockBottle);
 
   // 2. グループキーごとに分類
   const groupMap = new Map<string, BottleRecord[]>();
@@ -211,11 +218,7 @@ export function groupBottlesForDisplay(bottles: BottleRecord[]): BottleGroup[] {
       }
     }
 
-    let vintageYear: number | null = null;
-    if (hasVintageYearCategory(primaryBottle.category)) {
-      const wineAttrs = primaryBottle.categoryAttributes as { vintageYear?: number | null };
-      vintageYear = wineAttrs.vintageYear ?? null;
-    }
+    const vintageYear = getBottleVintageYear(primaryBottle);
 
     groups.push({
       groupKey,

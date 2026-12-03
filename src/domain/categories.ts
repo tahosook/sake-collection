@@ -281,3 +281,27 @@ export function migrateUserEditedFieldsOnCategoryChange(
   next.add('category');
   return next;
 }
+
+/**
+ * 指定された酒の種類の属性キーが数値型（inputType === 'number'）かどうかを判定する
+ */
+export function isNumberCategoryAttribute(category: SakeCategory, key: string): boolean {
+  return CATEGORY_ATTRIBUTE_DEFS[category].some(
+    (def) => def.key === key && def.inputType === 'number'
+  );
+}
+
+/**
+ * ボトルのヴィンテージ年を型安全に取得する（対象外種類または未設定/不正値は null）
+ */
+export function getBottleVintageYear(bottle: {
+  category: SakeCategory;
+  categoryAttributes: CategoryAttributes | Record<string, unknown>;
+}): number | null {
+  if (!hasVintageYearCategory(bottle.category)) {
+    return null;
+  }
+  const raw =
+    'vintageYear' in bottle.categoryAttributes ? bottle.categoryAttributes.vintageYear : undefined;
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
+}

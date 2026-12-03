@@ -5,6 +5,7 @@ import {
   generateGroupKey,
   getEffectivePurchaseDate,
   groupBottlesForDisplay,
+  isInStockBottle,
   normalizeSakeName,
   sortHistoryBottles,
   summarizeGroupReferencePrice,
@@ -591,6 +592,51 @@ describe('sortAndGroup ドメインロジックテスト', () => {
           expect(listPrimarySet.has(group.primaryPhotoId)).toBe(true);
         }
       }
+    });
+  });
+
+  describe('isInStockBottle と最小 Pick 引数の generateGroupKey', () => {
+    it('4状態 × deleted=true/false の全8パターンで在庫判定が一貫すること', () => {
+      expect(isInStockBottle({ status: 'unopened', deleted: false })).toBe(true);
+      expect(isInStockBottle({ status: 'opened', deleted: false })).toBe(true);
+      expect(isInStockBottle({ status: 'finished', deleted: false })).toBe(false);
+      expect(isInStockBottle({ status: 'disposed', deleted: false })).toBe(false);
+      expect(isInStockBottle({ status: 'unopened', deleted: true })).toBe(false);
+      expect(isInStockBottle({ status: 'opened', deleted: true })).toBe(false);
+      expect(isInStockBottle({ status: 'finished', deleted: true })).toBe(false);
+      expect(isInStockBottle({ status: 'disposed', deleted: true })).toBe(false);
+    });
+
+    it('generateGroupKey が最小 Pick 入力で完全な BottleRecord と同じキーを返すこと', () => {
+      const fullWine = createNewBottle({
+        name: '  Chateau   Margaux ',
+        category: 'ワイン',
+        volumeMl: 750,
+        categoryAttributes: { vintageYear: 2015, region: 'Bordeaux' },
+      });
+      expect(
+        generateGroupKey({
+          name: '  Chateau   Margaux ',
+          category: 'ワイン',
+          volumeMl: 750,
+          categoryAttributes: { vintageYear: 2015 },
+        })
+      ).toBe(generateGroupKey(fullWine));
+
+      const fullSake = createNewBottle({
+        name: '十四代',
+        category: '日本酒',
+        volumeMl: null,
+        categoryAttributes: { brewery: '高木酒造' },
+      });
+      expect(
+        generateGroupKey({
+          name: '十四代',
+          category: '日本酒',
+          volumeMl: null,
+          categoryAttributes: {},
+        })
+      ).toBe(generateGroupKey(fullSake));
     });
   });
 });

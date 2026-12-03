@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   calculateResizedDimensions,
   computeDataUrlHashAndSize,
+  createClonedPhotoRecord,
   resolveEffectivePrimaryPhotoId,
   resolveDisplayedPhotoId,
   collectListPrimaryPhotoIds,
@@ -12,6 +13,7 @@ import {
   MAX_PHOTO_COUNT,
 } from '../src/domain/photoUtils';
 import { clonePhotosForBottle } from '../src/domain/bottleForm';
+import { buildClonedPhotoRecord } from '../src/storage/photoStore';
 import {
   closeDb,
   clearDatabase,
@@ -566,6 +568,58 @@ describe('写真処理と保存トランザクション (PR #7)', () => {
       expect(collected).not.toContain('p-del-1');
     });
 
+    it('collectListPrimaryPhotoIds: deleted=true の finished / disposed ボトルの primaryPhotoId が除外されること', () => {
+      const activeFinished = createNewBottle(
+        {
+          name: '有効な飲み切り',
+          category: '日本酒',
+          status: 'finished',
+          finishedDate: '2026-11-05',
+          photoIds: ['p-active-fin'],
+          primaryPhotoId: 'p-active-fin',
+        },
+        { id: '00000000-0000-4000-8000-000000003011', nowIso: '2026-11-05T00:00:00Z' }
+      );
+      const deletedFinished: BottleRecord = {
+        ...createNewBottle(
+          {
+            name: '削除済み飲み切り',
+            category: 'ワイン',
+            status: 'finished',
+            finishedDate: '2026-11-05',
+            photoIds: ['p-del-fin'],
+            primaryPhotoId: 'p-del-fin',
+          },
+          { id: '00000000-0000-4000-8000-000000003012', nowIso: '2026-11-05T00:00:00Z' }
+        ),
+        deleted: true,
+      };
+      const deletedDisposed: BottleRecord = {
+        ...createNewBottle(
+          {
+            name: '削除済み手放した',
+            category: 'ジン',
+            status: 'disposed',
+            disposedDate: '2026-11-06',
+            photoIds: ['p-del-disp'],
+            primaryPhotoId: 'p-del-disp',
+          },
+          { id: '00000000-0000-4000-8000-000000003013', nowIso: '2026-11-06T00:00:00Z' }
+        ),
+        deleted: true,
+      };
+
+      const collected = collectListPrimaryPhotoIds([
+        activeFinished,
+        deletedFinished,
+        deletedDisposed,
+      ]);
+
+      expect(collected).toEqual(['p-active-fin']);
+      expect(collected).not.toContain('p-del-fin');
+      expect(collected).not.toContain('p-del-disp');
+    });
+
     it('複数枚写真ボトルの編集・流用シナリオで getPhotosByIds 経由で2枚目以降も複製保存できバックアップ整合すること', async () => {
       const sourceBottleId = crypto.randomUUID();
       const srcPhoto1Id = crypto.randomUUID();
@@ -622,6 +676,54 @@ describe('写真処理と保存トランザクション (PR #7)', () => {
       const backup = await exportBackupData('2026-11-12T10:05:00.000Z');
       expect(validateBackupData(backup).success).toBe(true);
       expect(backup.photos).toHaveLength(4);
+    });
+
+    it('createClonedPhotoRecord が新規 ID/bottleId/driveFileId:null/deleted:false を設定し clonePhotosForBottle・buildClonedPhotoRecord と一致すること', () => {
+      const sourcePhoto: PhotoRecord = {
+        ...createDummyPhoto('src-photo-id', 'src-bottle-id'),
+        driveFileId: 'drive-file-999',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+        deleted: true,
+      };
+      const nowIso = '2026-12-03T12:00:00.000Z';
+      const expected = createClonedPhotoRecord({
+        sourcePhoto,
+        newPhotoId: 'cloned-photo-id',
+        bottleId: 'target-bottle-id',
+        nowIso,
+      });
+
+      expect(expected).toEqual({
+        id: 'cloned-photo-id',
+        bottleId: 'target-bottle-id',
+        mimeType: sourcePhoto.mimeType,
+        dataUrl: sourcePhoto.dataUrl,
+        width: sourcePhoto.width,
+        height: sourcePhoto.height,
+        byteSize: sourcePhoto.byteSize,
+        contentHash: sourcePhoto.contentHash,
+        driveFileId: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deleted: false,
+      });
+
+      const fromStore = buildClonedPhotoRecord({
+        sourcePhoto,
+        newPhotoId: 'cloned-photo-id',
+        bottleId: 'target-bottle-id',
+        nowIso,
+      });
+      const [fromForm] = clonePhotosForBottle(
+        [sourcePhoto],
+        [{ sourcePhotoId: sourcePhoto.id, newPhotoId: 'cloned-photo-id' }],
+        'target-bottle-id',
+        nowIso
+      );
+
+      expect(fromStore).toEqual(expected);
+      expect(fromForm).toEqual(expected);
     });
   });
 });
