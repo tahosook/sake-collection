@@ -1,6 +1,7 @@
 import React from 'react';
 import { SakeCategory } from '../../types/sake';
 import { getCategoryAttributeDefs } from '../../domain/categories';
+import { BOTTLE_TEXT_MAX_LENGTHS } from '../../domain/validation';
 
 export interface CategoryAttributesSectionProps {
   category: SakeCategory;
@@ -38,6 +39,7 @@ export const CategoryAttributesSection: React.FC<CategoryAttributesSectionProps>
                 type={def.inputType}
                 step={def.inputType === 'number' ? 1 : undefined}
                 inputMode={def.inputType === 'number' ? 'numeric' : undefined}
+                maxLength={def.inputType === 'number' ? undefined : BOTTLE_TEXT_MAX_LENGTHS.generalText}
                 value={val}
                 onChange={(e) => {
                   const raw = e.target.value;

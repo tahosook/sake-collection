@@ -1,5 +1,6 @@
 import React from 'react';
 import { ReferencePriceBasis } from '../../types/sake';
+import { BOTTLE_TEXT_MAX_LENGTHS } from '../../domain/validation';
 import { DismissibleBanner } from '../DismissibleBanner';
 import { SparklesIcon } from '../Icons';
 
@@ -148,6 +149,7 @@ export const PricingAndNoteSection: React.FC<PricingAndNoteSectionProps> = ({
             type="text"
             value={referencePriceNote}
             onChange={(e) => onReferencePriceNoteChange(e.target.value)}
+            maxLength={BOTTLE_TEXT_MAX_LENGTHS.generalText}
             placeholder={
               estimationBasis === 'inferred'
                 ? '例: 720ml メーカー希望小売価格（税込定価）から推測'
@@ -197,6 +199,7 @@ export const PricingAndNoteSection: React.FC<PricingAndNoteSectionProps> = ({
             value={purchasePlace}
             onChange={(e) => onPurchasePlaceChange(e.target.value)}
             placeholder="例: 地元の酒販店、やまや"
+            maxLength={BOTTLE_TEXT_MAX_LENGTHS.generalText}
             className="w-full min-h-touch px-3 py-2 bg-white border border-stone-300 rounded-xl text-sm"
           />
         </div>
@@ -211,6 +214,7 @@ export const PricingAndNoteSection: React.FC<PricingAndNoteSectionProps> = ({
             value={tastingNote}
             onChange={(e) => onTastingNoteChange(e.target.value)}
             placeholder="味わいや飲んだ際の感想、合わせたい料理など"
+            maxLength={BOTTLE_TEXT_MAX_LENGTHS.tastingNote}
             rows={2}
             className="w-full px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
           />

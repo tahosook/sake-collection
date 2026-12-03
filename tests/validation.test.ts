@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  BOTTLE_TEXT_MAX_LENGTHS,
   isValidCalendarDate,
   isValidIsoUtc,
   validateBackupData,
@@ -544,6 +545,136 @@ describe('validation ドメインロジックテスト', () => {
           createdAt: '2026-02-30T00:00:00.000Z',
         }).success
       ).toBe(false);
+    });
+
+    it('自由記述フィールドが採用上限以内であれば従来どおり通過すること', () => {
+      const base = SAMPLE_BOTTLES.find((b) => b.category === '日本酒')!;
+      const maxUrl = `https://example.com/${'a'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText - 'https://example.com/'.length)}`;
+      const atMaxBottle: BottleRecord = {
+        ...base,
+        name: '名'.repeat(BOTTLE_TEXT_MAX_LENGTHS.name),
+        categoryAttributes: { brewery: '蔵'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText) },
+        purchaseInfo: {
+          ...base.purchaseInfo,
+          purchasePlace: '店'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText),
+        },
+        referencePrice: {
+          estimatedPriceYen: 3000,
+          fetchedDate: '2026-12-01',
+          note: '補'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText),
+        },
+        tastingNote: '味'.repeat(BOTTLE_TEXT_MAX_LENGTHS.tastingNote),
+        userEditedFields: ['k'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText)],
+        description: {
+          summary: '要'.repeat(BOTTLE_TEXT_MAX_LENGTHS.descriptionSection),
+          tasteProfile: '香'.repeat(BOTTLE_TEXT_MAX_LENGTHS.descriptionSection),
+          background: '背'.repeat(BOTTLE_TEXT_MAX_LENGTHS.descriptionSection),
+          servingSuggestion: '飲'.repeat(BOTTLE_TEXT_MAX_LENGTHS.descriptionSection),
+        },
+        sources: [
+          {
+            url: maxUrl,
+            title: '題'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText),
+          },
+        ],
+      };
+
+      expect(validateBottleRecord(atMaxBottle).success).toBe(true);
+    });
+
+    it.each([
+      {
+        label: '名前が上限超過',
+        mutate: (b: BottleRecord) => ({ ...b, name: 'あ'.repeat(BOTTLE_TEXT_MAX_LENGTHS.name + 1) }),
+      },
+      {
+        label: '種類別文字列属性が上限超過',
+        mutate: (b: BottleRecord) => ({
+          ...b,
+          categoryAttributes: { brewery: 'あ'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText + 1) },
+        }),
+      },
+      {
+        label: '購入場所が上限超過',
+        mutate: (b: BottleRecord) => ({
+          ...b,
+          purchaseInfo: {
+            ...b.purchaseInfo,
+            purchasePlace: 'あ'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText + 1),
+          },
+        }),
+      },
+      {
+        label: '相場目安メモが上限超過',
+        mutate: (b: BottleRecord) => ({
+          ...b,
+          referencePrice: {
+            estimatedPriceYen: 3000,
+            fetchedDate: '2026-12-01',
+            note: 'あ'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText + 1),
+          },
+        }),
+      },
+      {
+        label: '感想メモが上限超過',
+        mutate: (b: BottleRecord) => ({
+          ...b,
+          tastingNote: 'あ'.repeat(BOTTLE_TEXT_MAX_LENGTHS.tastingNote + 1),
+        }),
+      },
+      {
+        label: 'userEditedFields 要素が上限超過',
+        mutate: (b: BottleRecord) => ({
+          ...b,
+          userEditedFields: ['a'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText + 1)],
+        }),
+      },
+      {
+        label: '解説 summary が上限超過',
+        mutate: (b: BottleRecord) => ({
+          ...b,
+          description: {
+            ...(b.description ?? { summary: '', tasteProfile: '', background: '', servingSuggestion: '' }),
+            summary: 'あ'.repeat(BOTTLE_TEXT_MAX_LENGTHS.descriptionSection + 1),
+          },
+        }),
+      },
+      {
+        label: '解説 background が上限超過',
+        mutate: (b: BottleRecord) => ({
+          ...b,
+          description: {
+            ...(b.description ?? { summary: '', tasteProfile: '', background: '', servingSuggestion: '' }),
+            background: 'あ'.repeat(BOTTLE_TEXT_MAX_LENGTHS.descriptionSection + 1),
+          },
+        }),
+      },
+      {
+        label: '出典 URL が上限超過',
+        mutate: (b: BottleRecord) => ({
+          ...b,
+          sources: [
+            {
+              url: `https://example.com/${'a'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText)}`,
+            },
+          ],
+        }),
+      },
+      {
+        label: '出典タイトルが上限超過',
+        mutate: (b: BottleRecord) => ({
+          ...b,
+          sources: [
+            {
+              url: 'https://example.com/sake',
+              title: 'あ'.repeat(BOTTLE_TEXT_MAX_LENGTHS.generalText + 1),
+            },
+          ],
+        }),
+      },
+    ])('自由記述フィールドの上限超過（$label）を拒否すること', ({ mutate }) => {
+      const base = SAMPLE_BOTTLES.find((b) => b.category === '日本酒')!;
+      expect(validateBottleRecord(mutate(base)).success).toBe(false);
     });
   });
 
