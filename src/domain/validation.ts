@@ -2,6 +2,7 @@ import {
   BackupData,
   BottleRecord,
   PhotoRecord,
+  PhotoSyncMeta,
   SakeCategory,
   BottleStatus,
   SAKE_CATEGORIES,
@@ -357,9 +358,12 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
 }
 
 /**
- * 単一写真レコードを厳密にスキーマ検証する
+ * 単一写真同期メタデータ（dataUrl を除く 11 項目）を厳密にスキーマ検証する
  */
-export function validatePhotoRecord(raw: unknown, indexHint?: number | string): ValidationResult<PhotoRecord> {
+export function validatePhotoSyncMeta(
+  raw: unknown,
+  indexHint?: number | string
+): ValidationResult<PhotoSyncMeta> {
   const prefix = indexHint !== undefined ? `[写真 #${indexHint}] ` : '';
 
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
@@ -374,11 +378,9 @@ export function validatePhotoRecord(raw: unknown, indexHint?: number | string): 
   if (typeof p['bottleId'] !== 'string' || !UUID_REGEX.test(p['bottleId'])) {
     return { success: false, error: `${prefix}写真の bottleId が不正です（UUID形式である必要があります）。` };
   }
-  if (p['mimeType'] !== 'image/jpeg' && p['mimeType'] !== 'image/webp') {
+  const mimeType = p['mimeType'];
+  if (mimeType !== 'image/jpeg' && mimeType !== 'image/webp') {
     return { success: false, error: `${prefix}写真の mimeType は 'image/jpeg' または 'image/webp' である必要があります。` };
-  }
-  if (typeof p['dataUrl'] !== 'string' || !p['dataUrl'].startsWith(`data:${p['mimeType']};base64,`)) {
-    return { success: false, error: `${prefix}写真の dataUrl は 'data:${p['mimeType']};base64,' で始まる必要があります。` };
   }
   if (typeof p['contentHash'] !== 'string' || !HASH_HEX_REGEX.test(p['contentHash'])) {
     return { success: false, error: `${prefix}写真の contentHash は64桁の16進数文字列 (SHA-256) である必要があります。` };
@@ -409,7 +411,140 @@ export function validatePhotoRecord(raw: unknown, indexHint?: number | string): 
     return { success: false, error: `${prefix}写真の deleted が真偽値ではありません。` };
   }
 
+  return {
+    success: true,
+    data: {
+      id: p['id'],
+      bottleId: p['bottleId'],
+      mimeType,
+      width,
+      height,
+      byteSize,
+      contentHash: p['contentHash'],
+      driveFileId,
+      createdAt: p['createdAt'],
+      updatedAt: p['updatedAt'],
+      deleted: p['deleted'],
+    },
+  };
+}
+
+/**
+ * 単一写真レコードを厳密にスキーマ検証する
+ */
+export function validatePhotoRecord(raw: unknown, indexHint?: number | string): ValidationResult<PhotoRecord> {
+  const metaResult = validatePhotoSyncMeta(raw, indexHint);
+  if (!metaResult.success) {
+    return metaResult;
+  }
+
+  const prefix = indexHint !== undefined ? `[写真 #${indexHint}] ` : '';
+  const p = raw as Record<string, unknown>;
+  const mimeType = metaResult.data.mimeType;
+  if (typeof p['dataUrl'] !== 'string' || !p['dataUrl'].startsWith(`data:${mimeType};base64,`)) {
+    return { success: false, error: `${prefix}写真の dataUrl は 'data:${mimeType};base64,' で始まる必要があります。` };
+  }
+
   return { success: true, data: raw as PhotoRecord };
+}
+
+/**
+ * Phase 1 同期応答のボトル配列と写真メタデータ配列の相互参照整合・ID一意性を fail-closed で検証する
+ */
+export function validateSyncMetadataPhotoIntegrity(
+  bottles: readonly BottleRecord[],
+  photoMetas: readonly PhotoSyncMeta[]
+): ValidationResult<void> {
+  // 1. ID 重複禁止（bottle.id / bottle.photoIds 内重複 / photoMeta.id）
+  const bottleMap = new Map<string, BottleRecord>();
+  for (const bottle of bottles) {
+    if (bottleMap.has(bottle.id)) {
+      return { success: false, error: `重複するボトル ID が含まれています: ${bottle.id}` };
+    }
+    const seenPhotoIds = new Set<string>();
+    for (const pid of bottle.photoIds) {
+      if (seenPhotoIds.has(pid)) {
+        return {
+          success: false,
+          error: `ボトル ${bottle.id} の photoIds に重複する写真 ID (${pid}) が含まれています。`,
+        };
+      }
+      seenPhotoIds.add(pid);
+    }
+    bottleMap.set(bottle.id, bottle);
+  }
+
+  const photoMetaMap = new Map<string, PhotoSyncMeta>();
+  for (const meta of photoMetas) {
+    if (photoMetaMap.has(meta.id)) {
+      return { success: false, error: `重複する写真メタ ID が含まれています: ${meta.id}` };
+    }
+    photoMetaMap.set(meta.id, meta);
+  }
+
+  // 2. 方向 1（photoMeta -> bottle）
+  for (const meta of photoMetas) {
+    const parent = bottleMap.get(meta.bottleId);
+    if (!meta.deleted) {
+      if (!parent) {
+        return {
+          success: false,
+          error: `有効な写真メタ ${meta.id} の親ボトル ${meta.bottleId} が存在しません。`,
+        };
+      }
+      if (parent.deleted) {
+        return {
+          success: false,
+          error: `削除済みボトル ${parent.id} に有効な写真メタ ${meta.id} が紐付いています。`,
+        };
+      }
+      if (!parent.photoIds.includes(meta.id)) {
+        return {
+          success: false,
+          error: `親ボトル ${parent.id} の photoIds に有効な写真メタ ${meta.id} が含まれていません。`,
+        };
+      }
+    } else if (parent && !parent.deleted && parent.photoIds.includes(meta.id)) {
+      return {
+        success: false,
+        error: `有効なボトル ${parent.id} の photoIds が削除済み写真メタ ${meta.id} を参照しています。`,
+      };
+    }
+  }
+
+  // 3. 方向 2（bottle.photoIds -> photoMeta）
+  for (const bottle of bottles) {
+    for (const pid of bottle.photoIds) {
+      const meta = photoMetaMap.get(pid);
+      if (!bottle.deleted) {
+        if (!meta) {
+          return {
+            success: false,
+            error: `有効なボトル ${bottle.id} の photoId ${pid} に対応する写真メタデータが存在しません。`,
+          };
+        }
+        if (meta.bottleId !== bottle.id) {
+          return {
+            success: false,
+            error: `有効なボトル ${bottle.id} の photoIds に含まれる写真 ${pid} の bottleId (${meta.bottleId}) が一致しません。`,
+          };
+        }
+        if (meta.deleted) {
+          return {
+            success: false,
+            error: `有効なボトル ${bottle.id} の photoIds に削除済み写真メタ ${pid} が含まれています。`,
+          };
+        }
+      } else if (meta && meta.bottleId !== bottle.id) {
+        return {
+          success: false,
+          error: `削除済みボトル ${bottle.id} の photoIds に含まれる写真 ${pid} の bottleId (${meta.bottleId}) が一致しません。`,
+        };
+      }
+    }
+  }
+
+  return { success: true, data: undefined };
 }
 
 /**

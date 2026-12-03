@@ -774,7 +774,7 @@ describe('同期クライアントサービス統合テスト (PR #13)', () => {
         width: 400,
         height: 500,
         byteSize: 1024,
-        contentHash: 'hash-legacy-99',
+        contentHash: '99'.repeat(32),
         driveFileId: 'drive-legacy-99',
         createdAt: '2026-11-09T10:00:00.000Z',
         updatedAt: '2026-11-09T12:00:00.000Z',
@@ -845,7 +845,7 @@ describe('同期クライアントサービス統合テスト (PR #13)', () => {
         width: 400,
         height: 500,
         byteSize: 1024,
-        contentHash: 'hash-del-2',
+        contentHash: 'd2'.repeat(32),
         driveFileId: 'drive-del-2',
         createdAt: '2026-11-09T10:00:00.000Z',
         updatedAt: '2026-11-09T12:00:00.000Z',
@@ -2720,6 +2720,374 @@ describe('同期クライアントサービス統合テスト (PR #13)', () => {
       expect(skeletonErr).toBeInstanceOf(SyncError);
       expect((skeletonErr as SyncError).errorCode).toBe('LOCAL_BOTTLE_INVALID');
       expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('PR #78 Codex 指摘 (audit2 pkg2 PR 3): 受信 photoMetas・相互参照整合の fail-closed 検証', () => {
+    const sharedConfig: SyncConnectionConfig = {
+      gasUrl: 'https://mock-gas.local/sync',
+      passphrase: 'audit2-pkg2-pr3-passphrase-32ch',
+      source: 'manual',
+      updatedAt: '2026-12-03T10:00:00.000Z',
+    };
+
+    const seedLocalStateWithPendingDeduplicationCandidate = async () => {
+      await saveSyncConfig(sharedConfig);
+      const localBottleId = '00000000-0000-4000-8000-000000009301';
+      const localPhotoId = '11111111-0000-4000-8000-000000009301';
+      const sharedHash = 'c'.repeat(64);
+      const tInit = '2026-12-03T09:00:00.000Z';
+
+      const initialSyncedBottle = createTestBottle({
+        id: localBottleId,
+        name: '保護対象ローカルボトル',
+        photoIds: [],
+        primaryPhotoId: null,
+        createdAt: tInit,
+        updatedAt: tInit,
+      });
+      await saveBottleWithPhotos(initialSyncedBottle, []);
+
+      // 先行同期で lastSyncAt を設定済みにしておく
+      globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        const body = JSON.parse(init?.body as string) as { action: string };
+        if (body.action === 'sync_metadata') {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              bottles: [initialSyncedBottle],
+              photoMetas: [],
+              photosToUpload: [],
+              syncedAt: '2026-12-03T09:10:00.000Z',
+            }),
+          } as Response);
+        }
+        return Promise.reject(new Error(`Unexpected action: ${body.action}`));
+      });
+
+      const initialSync = await executeFullSync({ config: sharedConfig });
+      expect(initialSync.success).toBe(true);
+
+      // 不正応答テスト直前に、未アップロード (driveFileId: null) のローカル写真を紐付けて保存する
+      const localBottle: BottleRecord = {
+        ...initialSyncedBottle,
+        photoIds: [localPhotoId],
+        primaryPhotoId: localPhotoId,
+        updatedAt: '2026-12-03T09:15:00.000Z',
+      };
+      const localPhoto = createTestPhotoRecord({
+        id: localPhotoId,
+        bottleId: localBottleId,
+        contentHash: sharedHash,
+        driveFileId: null, // 不整合時に重複排除で updatePhotoDriveFileId が走らないことも検証する
+        createdAt: '2026-12-03T09:15:00.000Z',
+        updatedAt: '2026-12-03T09:15:00.000Z',
+      });
+      await saveBottleWithPhotos(localBottle, [localPhoto]);
+
+      return {
+        localBottle,
+        localPhoto,
+        sharedHash,
+        initialLastSyncAt: await getLastSyncAt(),
+      };
+    };
+
+    it.each([
+      {
+        label: 'photoMetas 要素の contentHash 不正（64桁 hex 違反）',
+        buildResponse: (localBottle: BottleRecord, localPhoto: PhotoRecord) => ({
+          bottles: [localBottle],
+          photoMetas: [
+            {
+              id: localPhoto.id,
+              bottleId: localPhoto.bottleId,
+              mimeType: localPhoto.mimeType,
+              width: localPhoto.width,
+              height: localPhoto.height,
+              byteSize: localPhoto.byteSize,
+              contentHash: 'not-a-sha256-hex',
+              driveFileId: 'drive-remote-1',
+              createdAt: localPhoto.createdAt,
+              updatedAt: localPhoto.updatedAt,
+              deleted: false,
+            },
+          ],
+        }),
+      },
+      {
+        label: 'photoMetas 要素の byteSize 非整数',
+        buildResponse: (localBottle: BottleRecord, localPhoto: PhotoRecord) => ({
+          bottles: [localBottle],
+          photoMetas: [
+            {
+              id: localPhoto.id,
+              bottleId: localPhoto.bottleId,
+              mimeType: localPhoto.mimeType,
+              width: localPhoto.width,
+              height: localPhoto.height,
+              byteSize: 12.5,
+              contentHash: localPhoto.contentHash,
+              driveFileId: 'drive-remote-1',
+              createdAt: localPhoto.createdAt,
+              updatedAt: localPhoto.updatedAt,
+              deleted: false,
+            },
+          ],
+        }),
+      },
+      {
+        label: 'photoMetas 要素の driveFileId 空文字',
+        buildResponse: (localBottle: BottleRecord, localPhoto: PhotoRecord) => ({
+          bottles: [localBottle],
+          photoMetas: [
+            {
+              id: localPhoto.id,
+              bottleId: localPhoto.bottleId,
+              mimeType: localPhoto.mimeType,
+              width: localPhoto.width,
+              height: localPhoto.height,
+              byteSize: localPhoto.byteSize,
+              contentHash: localPhoto.contentHash,
+              driveFileId: '   ',
+              createdAt: localPhoto.createdAt,
+              updatedAt: localPhoto.updatedAt,
+              deleted: false,
+            },
+          ],
+        }),
+      },
+      {
+        label: '孤立した有効写真メタ（重複排除が発火しうる状態でも updatePhotoDriveFileId 前に停止すること）',
+        buildResponse: (localBottle: BottleRecord, localPhoto: PhotoRecord, sharedHash: string) => {
+          const validOtherBottleId = '00000000-0000-4000-8000-000000009398';
+          const validOtherPhotoId = '11111111-0000-4000-8000-000000009398';
+          return {
+            bottles: [
+              localBottle,
+              createTestBottle({
+                id: validOtherBottleId,
+                name: '同一ハッシュ既アップロードボトル',
+                photoIds: [validOtherPhotoId],
+                primaryPhotoId: validOtherPhotoId,
+              }),
+            ],
+            photoMetas: [
+              {
+                id: localPhoto.id,
+                bottleId: localPhoto.bottleId,
+                mimeType: localPhoto.mimeType,
+                width: localPhoto.width,
+                height: localPhoto.height,
+                byteSize: localPhoto.byteSize,
+                contentHash: sharedHash,
+                driveFileId: null,
+                createdAt: localPhoto.createdAt,
+                updatedAt: localPhoto.updatedAt,
+                deleted: false,
+              },
+              {
+                id: validOtherPhotoId,
+                bottleId: validOtherBottleId,
+                mimeType: 'image/jpeg',
+                width: 800,
+                height: 600,
+                byteSize: 2048,
+                contentHash: sharedHash,
+                driveFileId: 'drive-valid-dedup-candidate',
+                createdAt: localPhoto.createdAt,
+                updatedAt: localPhoto.updatedAt,
+                deleted: false,
+              },
+              {
+                id: '11111111-0000-4000-8000-000000009399',
+                bottleId: '00000000-0000-4000-8000-000000009399',
+                mimeType: 'image/jpeg',
+                width: 800,
+                height: 600,
+                byteSize: 2048,
+                contentHash: 'd'.repeat(64),
+                driveFileId: 'drive-orphan-9399',
+                createdAt: localPhoto.createdAt,
+                updatedAt: localPhoto.updatedAt,
+                deleted: false,
+              },
+            ],
+          };
+        },
+      },
+      {
+        label: '有効ボトルの photoIds に対応する photoMeta 欠損',
+        buildResponse: (localBottle: BottleRecord) => ({
+          bottles: [localBottle],
+          photoMetas: [],
+        }),
+      },
+      {
+        label: '別ボトル間の photoId 重複所有（bottleId 不一致）',
+        buildResponse: (localBottle: BottleRecord, localPhoto: PhotoRecord) => ({
+          bottles: [
+            localBottle,
+            createTestBottle({
+              id: '00000000-0000-4000-8000-000000009302',
+              name: '別ボトル',
+              photoIds: [localPhoto.id],
+              primaryPhotoId: localPhoto.id,
+            }),
+          ],
+          photoMetas: [
+            {
+              id: localPhoto.id,
+              bottleId: localPhoto.bottleId,
+              mimeType: localPhoto.mimeType,
+              width: localPhoto.width,
+              height: localPhoto.height,
+              byteSize: localPhoto.byteSize,
+              contentHash: localPhoto.contentHash,
+              driveFileId: 'drive-valid-9301',
+              createdAt: localPhoto.createdAt,
+              updatedAt: localPhoto.updatedAt,
+              deleted: false,
+            },
+          ],
+        }),
+      },
+    ])(
+      '不正応答（$label）に対し SyncError(INVALID_REMOTE_METADATA) で停止し、DB と Phase 2/3 へ波及しないこと',
+      async ({ buildResponse }) => {
+        const { localBottle, localPhoto, sharedHash, initialLastSyncAt } =
+          await seedLocalStateWithPendingDeduplicationCandidate();
+
+        const calledActions: string[] = [];
+        globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+          const body = JSON.parse(init?.body as string) as { action: string };
+          calledActions.push(body.action);
+          if (body.action === 'sync_metadata') {
+            const payload = buildResponse(localBottle, localPhoto, sharedHash);
+            return Promise.resolve({
+              ok: true,
+              status: 200,
+              json: async () => ({
+                ok: true,
+                ...payload,
+                photosToUpload: [],
+                syncedAt: '2026-12-03T09:20:00.000Z',
+              }),
+            } as Response);
+          }
+          return Promise.reject(new Error(`Unexpected action: ${body.action}`));
+        });
+
+        const progresses: SyncProgress[] = [];
+        let caughtErr: unknown;
+        try {
+          await executeFullSync({
+            config: sharedConfig,
+            onProgress: (p) => progresses.push(p),
+          });
+        } catch (err) {
+          caughtErr = err;
+        }
+
+        expect(caughtErr).toBeInstanceOf(SyncError);
+        expect((caughtErr as SyncError).errorCode).toBe('INVALID_REMOTE_METADATA');
+        expect(calledActions).toEqual(['sync_metadata']);
+        expect(progresses[progresses.length - 1]?.step).toBe('error');
+
+        // ローカル DB（ボトル・写真の driveFileId: null・lastSyncAt）が一切変更されていないこと
+        expect(await getAllBottles(true)).toEqual([localBottle]);
+        expect(await getAllPhotos(true)).toEqual([localPhoto]);
+        expect(await getLastSyncAt()).toBe(initialLastSyncAt);
+      }
+    );
+
+    it('本番 GAS ハーネス結合（driveFileId: null 未到着写真・削除済みトームストーン混在）が成功すること', async () => {
+      const harness = createGasTestHarness({
+        passphrase: sharedConfig.passphrase,
+        nowIso: '2026-12-03T10:00:00.000Z',
+      });
+
+      const t1 = '2026-12-03T09:00:00.000Z';
+      const t2 = '2026-12-03T09:30:00.000Z';
+      const pendingBottleId = '00000000-0000-4000-8000-000000009401';
+      const pendingPhotoId = '11111111-0000-4000-8000-000000009401';
+      const deletedBottleId = '00000000-0000-4000-8000-000000009402';
+      const deletedPhotoId = '11111111-0000-4000-8000-000000009402';
+
+      // 他端末Aが pendingPhoto（driveFileId: null）と削除済みトームストーンを GAS に投入した状態を作る
+      const setupSyncRes = harness.post<{ ok: boolean }>({
+        action: 'sync_metadata',
+        passphrase: sharedConfig.passphrase,
+        isInitialEmptyClient: false,
+        bottles: [
+          createTestBottle({
+            id: pendingBottleId,
+            name: '他端末未送信写真つき酒',
+            photoIds: [pendingPhotoId],
+            primaryPhotoId: pendingPhotoId,
+            createdAt: t1,
+            updatedAt: t1,
+          }),
+          createTestBottle({
+            id: deletedBottleId,
+            name: '削除済み酒',
+            deleted: true,
+            photoIds: [],
+            primaryPhotoId: null,
+            createdAt: t1,
+            updatedAt: t2,
+          }),
+        ],
+        photoMetas: [
+          {
+            id: pendingPhotoId,
+            bottleId: pendingBottleId,
+            mimeType: 'image/jpeg',
+            width: 800,
+            height: 600,
+            byteSize: 1234,
+            contentHash: 'e'.repeat(64),
+            driveFileId: null,
+            createdAt: t1,
+            updatedAt: t1,
+            deleted: false,
+          },
+          {
+            id: deletedPhotoId,
+            bottleId: deletedBottleId,
+            mimeType: 'image/jpeg',
+            width: 800,
+            height: 600,
+            byteSize: 1234,
+            contentHash: 'f'.repeat(64),
+            driveFileId: 'drive-deleted-9402',
+            createdAt: t1,
+            updatedAt: t2,
+            deleted: true,
+          },
+        ],
+      });
+      expect(setupSyncRes.ok).toBe(true);
+
+      await saveSyncConfig(sharedConfig);
+      globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        const payload = JSON.parse(init?.body as string) as unknown;
+        const gasRes = harness.post(payload);
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => gasRes,
+        } as Response);
+      });
+
+      const syncRes = await executeFullSync({ config: sharedConfig });
+      expect(syncRes.success).toBe(true);
+      expect(await getPendingRemotePhotos()).toEqual({
+        [pendingBottleId]: { photoIds: [pendingPhotoId], primaryPhotoId: pendingPhotoId },
+      });
+      expect(validateBackupData(await exportBackupData()).success).toBe(true);
     });
   });
 });
