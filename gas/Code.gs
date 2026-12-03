@@ -1524,8 +1524,11 @@ function handleSyncMetadata(request, ssContext, driveContext) {
   updateLastSyncedAt(ssContext.syncMetaSheet, nowIso);
 
   if (overrideRes.authorized) {
+    var resetLogRes = writeDeletionWindowLog(ssContext.syncMetaSheet, [], nowIso);
+    if (!resetLogRes.ok) {
+      return makeJsonResponse(resetLogRes.error);
+    }
     PropertiesService.getScriptProperties().deleteProperty(MASS_DELETE_OVERRIDE_PROPERTY);
-    writeDeletionWindowLog(ssContext.syncMetaSheet, [], nowIso);
   }
 
   // K. シート確定後に孤立した Drive ファイルをゴミ箱へ移動 (setTrashed(true))

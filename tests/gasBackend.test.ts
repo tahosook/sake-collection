@@ -1537,5 +1537,61 @@ describe('GAS バックエンド (gas/Code.gs) 恒常テスト (M2 / M3 / M5 / D
       expect(followUpRes.ok).toBe(true);
       expect(followUpRes.bottles.filter((b) => !b.deleted)).toHaveLength(28);
     });
+
+    it('5. 一時許可適用時に deletionWindowLog のリセット書込が失敗した場合、同期がエラーになり MASS_DELETE_OVERRIDE トークンが消費されないこと', () => {
+      const harness = createGasTestHarness({ nowIso: '2026-12-03T15:00:00.000Z' });
+      const bottles = Array.from({ length: 10 }, (_, i) => makeBottle(i + 1));
+      seedBottlesOnServer(harness, bottles);
+
+      // まず通常範囲で2本削除し、deletionWindowLog 行が存在する状態にする
+      const preDelete = bottles.map((b, i) =>
+        i < 2 ? { ...b, deleted: true, updatedAt: '2026-12-03T15:00:00.000Z' } : b
+      );
+      expect(
+        harness.post<{ ok: boolean }>({
+          action: 'sync_metadata',
+          passphrase: TEST_PASSPHRASE,
+          isInitialEmptyClient: false,
+          bottles: preDelete,
+          photoMetas: [],
+        }).ok
+      ).toBe(true);
+
+      const overrideToken = 'reset-fail-override-token-32chars';
+      const propValue = `${overrideToken}|2026-12-03T15:15:00.000Z`;
+      harness.properties['MASS_DELETE_OVERRIDE'] = propValue;
+
+      // Photos 書込後に発生する 2回目の SyncMeta 書込（writeDeletionWindowLog([])）だけ失敗させる
+      let afterPhotosWrite = false;
+      let syncMetaWritesAfterPhotos = 0;
+      harness.faults.onBeforeSetValues = (sheetName) => {
+        if (sheetName === 'Photos') {
+          afterPhotosWrite = true;
+          return;
+        }
+        if (sheetName === 'SyncMeta' && afterPhotosWrite) {
+          syncMetaWritesAfterPhotos += 1;
+          if (syncMetaWritesAfterPhotos === 2) {
+            throw new Error('SyncMeta deletionWindowLog reset write error');
+          }
+        }
+      };
+
+      const bulkDelete = preDelete.map((b, i) =>
+        i >= 2 && i < 8 ? { ...b, deleted: true, updatedAt: '2026-12-03T15:05:00.000Z' } : b
+      );
+      const res = harness.post({
+        action: 'sync_metadata',
+        passphrase: TEST_PASSPHRASE,
+        isInitialEmptyClient: false,
+        bottles: bulkDelete,
+        photoMetas: [],
+        massDeleteOverrideToken: overrideToken,
+      });
+
+      expect(res['ok']).toBe(false);
+      // リセット書込失敗時は MASS_DELETE_OVERRIDE が削除（消費）されていないこと
+      expect(harness.properties['MASS_DELETE_OVERRIDE']).toBe(propValue);
+    });
   });
 });
