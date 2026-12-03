@@ -1,4 +1,4 @@
-import { openDB, DBSchema, IDBPDatabase } from 'idb';
+import { openDB, DBSchema, IDBPDatabase, IDBPTransaction, StoreNames } from 'idb';
 import {
   BottleRecord,
   PhotoRecord,
@@ -150,6 +150,30 @@ export async function abortTransactionSafely(tx: {
     // 既に abort 済みの場合は無視
   }
   await tx.done.catch(() => {});
+}
+
+/**
+ * readwrite トランザクションを実行し、異常系で abortTransactionSafely によるロールバックを統一適用する
+ */
+export async function runReadWriteTx<
+  StoreName extends StoreNames<SakeCollectionDBSchema>,
+  TResult,
+>(
+  storeNames: readonly StoreName[],
+  fn: (
+    tx: IDBPTransaction<SakeCollectionDBSchema, StoreName[], 'readwrite'>
+  ) => Promise<TResult>
+): Promise<TResult> {
+  const db = await getDb();
+  const tx = db.transaction([...storeNames], 'readwrite');
+  try {
+    const result = await fn(tx);
+    await tx.done;
+    return result;
+  } catch (err) {
+    await abortTransactionSafely(tx);
+    throw err;
+  }
 }
 
 // ==========================================

@@ -7,7 +7,7 @@ import {
   buildBottleCountAdjustmentPlan,
   getInStockBottlesForGroup,
 } from '../domain/bottleCountAdjustment';
-import { getDb, abortTransactionSafely } from './dbConnection';
+import { getDb, runReadWriteTx } from './dbConnection';
 import {
   buildClonedPhotoRecord,
   deletePhotosAndQueueSyncInTx,
@@ -43,11 +43,10 @@ export async function getBottle(id: string): Promise<BottleRecord | undefined> {
  * ボトルを保存（新規登録または更新）する
  */
 export async function saveBottle(bottle: BottleRecord): Promise<void> {
-  const db = await getDb();
-  const tx = db.transaction(['bottles', 'meta'], 'readwrite');
-  await tx.objectStore('bottles').put(bottle);
-  await markSyncDirtyInTx(tx.objectStore('meta'), bottle.updatedAt);
-  await tx.done;
+  return runReadWriteTx(['bottles', 'meta'], async (tx) => {
+    await tx.objectStore('bottles').put(bottle);
+    await markSyncDirtyInTx(tx.objectStore('meta'), bottle.updatedAt);
+  });
 }
 
 /**
@@ -57,14 +56,13 @@ export async function saveBottles(bottles: BottleRecord[]): Promise<void> {
   if (bottles.length === 0) {
     return;
   }
-  const db = await getDb();
-  const tx = db.transaction(['bottles', 'meta'], 'readwrite');
-  const bottleStore = tx.objectStore('bottles');
-  for (const bottle of bottles) {
-    await bottleStore.put(bottle);
-  }
-  await markSyncDirtyInTx(tx.objectStore('meta'));
-  await tx.done;
+  return runReadWriteTx(['bottles', 'meta'], async (tx) => {
+    const bottleStore = tx.objectStore('bottles');
+    for (const bottle of bottles) {
+      await bottleStore.put(bottle);
+    }
+    await markSyncDirtyInTx(tx.objectStore('meta'));
+  });
 }
 
 /**
@@ -89,12 +87,10 @@ export async function bulkOpenBottlesInDb(
     return { updatedBottles: [], skippedIds: [] };
   }
 
-  const db = await getDb();
-  const tx = db.transaction(['bottles', 'meta'], 'readwrite');
-  const bottleStore = tx.objectStore('bottles');
-  const metaStore = tx.objectStore('meta');
+  return runReadWriteTx(['bottles', 'meta'], async (tx) => {
+    const bottleStore = tx.objectStore('bottles');
+    const metaStore = tx.objectStore('meta');
 
-  try {
     const fetchedBottles: BottleRecord[] = [];
     for (const id of uniqueIds) {
       const record = await bottleStore.get(id);
@@ -111,12 +107,8 @@ export async function bulkOpenBottlesInDb(
       await markSyncDirtyInTx(metaStore, options.nowIso ?? new Date().toISOString());
     }
 
-    await tx.done;
     return result;
-  } catch (err) {
-    await abortTransactionSafely(tx);
-    throw err;
-  }
+  });
 }
 
 export interface ApplyBottleCountAdjustmentResult {
@@ -163,13 +155,11 @@ export async function applyBottleCountAdjustmentInDb(
   }
 
   const nowIso = options.nowIso ?? new Date().toISOString();
-  const db = await getDb();
-  const tx = db.transaction(['bottles', 'photos', 'meta'], 'readwrite');
-  const bottleStore = tx.objectStore('bottles');
-  const photoStore = tx.objectStore('photos');
-  const metaStore = tx.objectStore('meta');
+  return runReadWriteTx(['bottles', 'photos', 'meta'], async (tx) => {
+    const bottleStore = tx.objectStore('bottles');
+    const photoStore = tx.objectStore('photos');
+    const metaStore = tx.objectStore('meta');
 
-  try {
     const allLiveBottles = await bottleStore.getAll();
     const liveGroupBottles = getInStockBottlesForGroup(allLiveBottles, request.groupKey);
     const plan = buildBottleCountAdjustmentPlan(liveGroupBottles, request, { nowIso });
@@ -241,8 +231,6 @@ export async function applyBottleCountAdjustmentInDb(
       await markSyncDirtyInTx(metaStore, nowIso);
     }
 
-    await tx.done;
-
     const updatedBottleMap: Record<string, BottleRecord> = {};
     for (const b of plan.addedBottles) {
       updatedBottleMap[b.id] = b;
@@ -257,10 +245,7 @@ export async function applyBottleCountAdjustmentInDb(
       remainingOpenedCount: plan.resultingOpened,
       updatedBottleMap,
     };
-  } catch (err) {
-    await abortTransactionSafely(tx);
-    throw err;
-  }
+  });
 }
 
 /**
@@ -273,25 +258,23 @@ export async function deleteBottle(
   id: string,
   nowIso: string = new Date().toISOString()
 ): Promise<void> {
-  const db = await getDb();
-  const tx = db.transaction(['bottles', 'photos', 'meta'], 'readwrite');
-  const bottleStore = tx.objectStore('bottles');
-  const photoStore = tx.objectStore('photos');
-  const metaStore = tx.objectStore('meta');
+  return runReadWriteTx(['bottles', 'photos', 'meta'], async (tx) => {
+    const bottleStore = tx.objectStore('bottles');
+    const photoStore = tx.objectStore('photos');
+    const metaStore = tx.objectStore('meta');
 
-  const bottle = await bottleStore.get(id);
-  if (bottle) {
-    bottle.deleted = true;
-    bottle.updatedAt = nowIso;
-    bottle.photoIds = [];
-    bottle.primaryPhotoId = null;
-    await bottleStore.put(bottle);
+    const bottle = await bottleStore.get(id);
+    if (bottle) {
+      bottle.deleted = true;
+      bottle.updatedAt = nowIso;
+      bottle.photoIds = [];
+      bottle.primaryPhotoId = null;
+      await bottleStore.put(bottle);
 
-    await purgeBottlePhotosInTx(photoStore, metaStore, [id], nowIso);
-    await markSyncDirtyInTx(metaStore, nowIso);
-  }
-
-  await tx.done;
+      await purgeBottlePhotosInTx(photoStore, metaStore, [id], nowIso);
+      await markSyncDirtyInTx(metaStore, nowIso);
+    }
+  });
 }
 
 /**
@@ -311,29 +294,27 @@ export async function saveBottleWithPhotos(
   bottle: BottleRecord,
   newPhotos: PhotoRecord[] = []
 ): Promise<void> {
-  const db = await getDb();
-  const tx = db.transaction(['bottles', 'photos', 'meta'], 'readwrite');
-  const bottleStore = tx.objectStore('bottles');
-  const photoStore = tx.objectStore('photos');
-  const metaStore = tx.objectStore('meta');
+  return runReadWriteTx(['bottles', 'photos', 'meta'], async (tx) => {
+    const bottleStore = tx.objectStore('bottles');
+    const photoStore = tx.objectStore('photos');
+    const metaStore = tx.objectStore('meta');
 
-  // 1. ボトル保存
-  await bottleStore.put(bottle);
+    // 1. ボトル保存
+    await bottleStore.put(bottle);
 
-  // 2. 新規写真保存
-  for (const photo of newPhotos) {
-    await photoStore.put(photo);
-  }
+    // 2. 新規写真保存
+    for (const photo of newPhotos) {
+      await photoStore.put(photo);
+    }
 
-  // 3. このボトルに現在紐づく写真のうち、photoIds から外れた写真を処理
-  const existingPhotos = await photoStore.index('by_bottleId').getAll(bottle.id);
-  const activePhotoIdSet = new Set(bottle.photoIds);
-  const removedPhotos = existingPhotos.filter((p) => !activePhotoIdSet.has(p.id));
+    // 3. このボトルに現在紐づく写真のうち、photoIds から外れた写真を処理
+    const existingPhotos = await photoStore.index('by_bottleId').getAll(bottle.id);
+    const activePhotoIdSet = new Set(bottle.photoIds);
+    const removedPhotos = existingPhotos.filter((p) => !activePhotoIdSet.has(p.id));
 
-  await deletePhotosAndQueueSyncInTx(photoStore, metaStore, removedPhotos, bottle.updatedAt);
-  await markSyncDirtyInTx(metaStore, bottle.updatedAt);
-
-  await tx.done;
+    await deletePhotosAndQueueSyncInTx(photoStore, metaStore, removedPhotos, bottle.updatedAt);
+    await markSyncDirtyInTx(metaStore, bottle.updatedAt);
+  });
 }
 
 /**
@@ -362,13 +343,11 @@ export async function saveBottlesBatchWithPhotos(
   if (bottles.length === 0 && newPhotos.length === 0 && photosToClone.length === 0) {
     return;
   }
-  const db = await getDb();
-  const tx = db.transaction(['bottles', 'photos', 'meta'], 'readwrite');
-  const bottleStore = tx.objectStore('bottles');
-  const photoStore = tx.objectStore('photos');
-  const metaStore = tx.objectStore('meta');
+  return runReadWriteTx(['bottles', 'photos', 'meta'], async (tx) => {
+    const bottleStore = tx.objectStore('bottles');
+    const photoStore = tx.objectStore('photos');
+    const metaStore = tx.objectStore('meta');
 
-  try {
     // 1. クローン対象の写真の検証とオブジェクト生成
     const clonedPhotos: PhotoRecord[] = [];
     if (photosToClone.length > 0) {
@@ -430,10 +409,5 @@ export async function saveBottlesBatchWithPhotos(
     if (bottles.length > 0 || savedNewPhotoCount > 0 || clonedPhotos.length > 0) {
       await markSyncDirtyInTx(metaStore, nowIso);
     }
-
-    await tx.done;
-  } catch (err) {
-    await abortTransactionSafely(tx);
-    throw err;
-  }
+  });
 }

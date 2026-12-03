@@ -7,7 +7,7 @@ import {
 } from '../types/sake';
 import { resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
 import { sanitizeDeletedBottle } from '../domain/syncMerge';
-import { getDb, getMeta, setMeta, SakeCollectionDBSchema } from './dbConnection';
+import { getDb, getMeta, setMeta, runReadWriteTx, SakeCollectionDBSchema } from './dbConnection';
 
 // ==========================================
 // 同期コミット・メタデータ操作 (Sync Commit)
@@ -50,167 +50,166 @@ export async function commitSyncResultToDb(
     sentPendingDeletedPhotos,
     consumedBackupRestoreAt,
   } = input;
-  const db = await getDb();
-  const tx = db.transaction(['bottles', 'photos', 'meta'], 'readwrite');
-  const bottleStore = tx.objectStore('bottles');
-  const photoStore = tx.objectStore('photos');
-  const metaStore = tx.objectStore('meta');
 
-  const existingBottles = await bottleStore.getAll();
-  const existingBottleMap = new Map<string, BottleRecord>(existingBottles.map((b) => [b.id, b]));
-  const existingPhotoKeys = await photoStore.getAllKeys();
-  const effectivePhotoIds = new Set<string>(existingPhotoKeys);
+  return runReadWriteTx(['bottles', 'photos', 'meta'], async (tx) => {
+    const bottleStore = tx.objectStore('bottles');
+    const photoStore = tx.objectStore('photos');
+    const metaStore = tx.objectStore('meta');
 
-  let hasPendingLocalChanges = false;
-  const finalBottleMap = new Map<string, BottleRecord>();
+    const existingBottles = await bottleStore.getAll();
+    const existingBottleMap = new Map<string, BottleRecord>(existingBottles.map((b) => [b.id, b]));
+    const existingPhotoKeys = await photoStore.getAllKeys();
+    const effectivePhotoIds = new Set<string>(existingPhotoKeys);
 
-  // 1. リモートボトルと同期中ローカル編集の競合解決 (S2)
-  for (const b of bottles) {
-    const sanitizedRemote = sanitizeDeletedBottle(b);
-    const existingLocal = existingBottleMap.get(b.id);
+    let hasPendingLocalChanges = false;
+    const finalBottleMap = new Map<string, BottleRecord>();
 
-    if (snapshotBottleUpdatedAt !== undefined && existingLocal !== undefined) {
-      const wasInSnapshot = Object.prototype.hasOwnProperty.call(snapshotBottleUpdatedAt, b.id);
-      const snapshotUpdatedAt = wasInSnapshot ? snapshotBottleUpdatedAt[b.id] : undefined;
-      const modifiedLocallyDuringSync = !wasInSnapshot || existingLocal.updatedAt !== snapshotUpdatedAt;
+    // 1. リモートボトルと同期中ローカル編集の競合解決 (S2)
+    for (const b of bottles) {
+      const sanitizedRemote = sanitizeDeletedBottle(b);
+      const existingLocal = existingBottleMap.get(b.id);
 
-      if (modifiedLocallyDuringSync) {
-        // 同期中にローカル変更が発生したレコードは、リモートの updatedAt が同値・未来であってもローカル版を保持する
-        finalBottleMap.set(b.id, sanitizeDeletedBottle(existingLocal));
-        hasPendingLocalChanges = true;
-        continue;
+      if (snapshotBottleUpdatedAt !== undefined && existingLocal !== undefined) {
+        const wasInSnapshot = Object.prototype.hasOwnProperty.call(snapshotBottleUpdatedAt, b.id);
+        const snapshotUpdatedAt = wasInSnapshot ? snapshotBottleUpdatedAt[b.id] : undefined;
+        const modifiedLocallyDuringSync = !wasInSnapshot || existingLocal.updatedAt !== snapshotUpdatedAt;
+
+        if (modifiedLocallyDuringSync) {
+          // 同期中にローカル変更が発生したレコードは、リモートの updatedAt が同値・未来であってもローカル版を保持する
+          finalBottleMap.set(b.id, sanitizeDeletedBottle(existingLocal));
+          hasPendingLocalChanges = true;
+          continue;
+        }
       }
+
+      finalBottleMap.set(b.id, sanitizedRemote);
     }
 
-    finalBottleMap.set(b.id, sanitizedRemote);
-  }
-
-  // 同期中にローカルで新規作成（または変更）されたがリモート結果に含まれないボトルを保護 (S2)
-  if (snapshotBottleUpdatedAt !== undefined) {
-    for (const [localId, existingLocal] of existingBottleMap.entries()) {
-      if (!finalBottleMap.has(localId)) {
-        const wasInSnapshot = Object.prototype.hasOwnProperty.call(snapshotBottleUpdatedAt, localId);
-        const snapshotUpdatedAt = wasInSnapshot ? snapshotBottleUpdatedAt[localId] : undefined;
-        if (!wasInSnapshot || existingLocal.updatedAt !== snapshotUpdatedAt) {
-          finalBottleMap.set(localId, sanitizeDeletedBottle(existingLocal));
-          hasPendingLocalChanges = true;
+    // 同期中にローカルで新規作成（または変更）されたがリモート結果に含まれないボトルを保護 (S2)
+    if (snapshotBottleUpdatedAt !== undefined) {
+      for (const [localId, existingLocal] of existingBottleMap.entries()) {
+        if (!finalBottleMap.has(localId)) {
+          const wasInSnapshot = Object.prototype.hasOwnProperty.call(snapshotBottleUpdatedAt, localId);
+          const snapshotUpdatedAt = wasInSnapshot ? snapshotBottleUpdatedAt[localId] : undefined;
+          if (!wasInSnapshot || existingLocal.updatedAt !== snapshotUpdatedAt) {
+            finalBottleMap.set(localId, sanitizeDeletedBottle(existingLocal));
+            hasPendingLocalChanges = true;
+          }
         }
       }
     }
-  }
 
-  // 最終的に有効なボトルが参照している写真 ID 集合
-  const activeReferencedPhotoIds = new Set<string>();
-  for (const fb of finalBottleMap.values()) {
-    if (!fb.deleted) {
-      for (const pid of fb.photoIds) {
-        activeReferencedPhotoIds.add(pid);
+    // 最終的に有効なボトルが参照している写真 ID 集合
+    const activeReferencedPhotoIds = new Set<string>();
+    for (const fb of finalBottleMap.values()) {
+      if (!fb.deleted) {
+        for (const pid of fb.photoIds) {
+          activeReferencedPhotoIds.add(pid);
+        }
       }
     }
-  }
 
-  // 2. 孤立・削除済み写真の物理削除 (保護された同期中ローカル変更が参照している写真は削除しない)
-  for (const pid of photosToPurge) {
-    if (!activeReferencedPhotoIds.has(pid)) {
-      await photoStore.delete(pid);
-      effectivePhotoIds.delete(pid);
+    // 2. 孤立・削除済み写真の物理削除 (保護された同期中ローカル変更が参照している写真は削除しない)
+    for (const pid of photosToPurge) {
+      if (!activeReferencedPhotoIds.has(pid)) {
+        await photoStore.delete(pid);
+        effectivePhotoIds.delete(pid);
+      }
     }
-  }
 
-  // 3. 新規ダウンロード・更新写真の保存 (同期中に親ボトルが削除された場合は保存しない)
-  for (const p of photosToUpsert) {
-    const parentBottle = finalBottleMap.get(p.bottleId);
-    if (parentBottle && !parentBottle.deleted && parentBottle.photoIds.includes(p.id)) {
-      await photoStore.put(p);
-      effectivePhotoIds.add(p.id);
-    } else if (effectivePhotoIds.has(p.id)) {
-      await photoStore.delete(p.id);
-      effectivePhotoIds.delete(p.id);
+    // 3. 新規ダウンロード・更新写真の保存 (同期中に親ボトルが削除された場合は保存しない)
+    for (const p of photosToUpsert) {
+      const parentBottle = finalBottleMap.get(p.bottleId);
+      if (parentBottle && !parentBottle.deleted && parentBottle.photoIds.includes(p.id)) {
+        await photoStore.put(p);
+        effectivePhotoIds.add(p.id);
+      } else if (effectivePhotoIds.has(p.id)) {
+        await photoStore.delete(p.id);
+        effectivePhotoIds.delete(p.id);
+      }
     }
-  }
 
-  // 4. ボトル全件 put (M4: ローカル photos ストアに実体が存在しない参照を除外して双方向整合を保持。updatedAt は維持)
-  for (const fb of finalBottleMap.values()) {
-    if (fb.deleted) {
-      await bottleStore.put({
-        ...fb,
-        photoIds: [],
-        primaryPhotoId: null,
-      });
-    } else {
-      const cleanedPhotoIds = fb.photoIds.filter((pid) => effectivePhotoIds.has(pid));
-      const cleanedPrimary = resolveEffectivePrimaryPhotoId(cleanedPhotoIds, fb.primaryPhotoId);
-      if (cleanedPhotoIds.length !== fb.photoIds.length || cleanedPrimary !== fb.primaryPhotoId) {
+    // 4. ボトル全件 put (M4: ローカル photos ストアに実体が存在しない参照を除外して双方向整合を保持。updatedAt は維持)
+    for (const fb of finalBottleMap.values()) {
+      if (fb.deleted) {
         await bottleStore.put({
           ...fb,
-          photoIds: cleanedPhotoIds,
-          primaryPhotoId: cleanedPrimary,
+          photoIds: [],
+          primaryPhotoId: null,
         });
       } else {
-        await bottleStore.put(fb);
+        const cleanedPhotoIds = fb.photoIds.filter((pid) => effectivePhotoIds.has(pid));
+        const cleanedPrimary = resolveEffectivePrimaryPhotoId(cleanedPhotoIds, fb.primaryPhotoId);
+        if (cleanedPhotoIds.length !== fb.photoIds.length || cleanedPrimary !== fb.primaryPhotoId) {
+          await bottleStore.put({
+            ...fb,
+            photoIds: cleanedPhotoIds,
+            primaryPhotoId: cleanedPrimary,
+          });
+        } else {
+          await bottleStore.put(fb);
+        }
       }
     }
-  }
 
-  // 5. pendingDeletedPhotos の差分クリア (S2: 同期中に新しく追加された削除予定は残す)
-  if (sentPendingDeletedPhotos !== undefined) {
-    const sentMap = new Map<string, string>(sentPendingDeletedPhotos.map((item) => [item.id, item.updatedAt]));
-    const existingMetaRecord = await metaStore.get('pendingDeletedPhotos');
-    const currentPending = Array.isArray(existingMetaRecord?.value)
-      ? (existingMetaRecord.value as PhotoSyncMeta[])
-      : [];
-    const remainingPending = currentPending.filter((item) => {
-      const sentAt = sentMap.get(item.id);
-      return sentAt === undefined || item.updatedAt > sentAt;
+    // 5. pendingDeletedPhotos の差分クリア (S2: 同期中に新しく追加された削除予定は残す)
+    if (sentPendingDeletedPhotos !== undefined) {
+      const sentMap = new Map<string, string>(sentPendingDeletedPhotos.map((item) => [item.id, item.updatedAt]));
+      const existingMetaRecord = await metaStore.get('pendingDeletedPhotos');
+      const currentPending = Array.isArray(existingMetaRecord?.value)
+        ? (existingMetaRecord.value as PhotoSyncMeta[])
+        : [];
+      const remainingPending = currentPending.filter((item) => {
+        const sentAt = sentMap.get(item.id);
+        return sentAt === undefined || item.updatedAt > sentAt;
+      });
+      if (remainingPending.length > 0) {
+        hasPendingLocalChanges = true;
+      }
+      await metaStore.put({
+        key: 'pendingDeletedPhotos',
+        value: remainingPending,
+        updatedAt: syncedAtIso,
+      });
+    } else {
+      await metaStore.put({
+        key: 'pendingDeletedPhotos',
+        value: [],
+        updatedAt: syncedAtIso,
+      });
+    }
+
+    // 6. lastSyncAt の更新
+    await metaStore.put({
+      key: 'lastSyncAt',
+      value: syncedAtIso,
+      updatedAt: syncedAtIso,
     });
-    if (remainingPending.length > 0) {
+
+    // 7. 一時ダウンロードキャッシュがあれば削除
+    await metaStore.delete('syncDownloadCache');
+
+    // 8. 処理済み pendingBackupRestoreAt のクリア (同期中の別復元は消さない)
+    if (consumedBackupRestoreAt !== undefined) {
+      const restoreRec = await metaStore.get('pendingBackupRestoreAt');
+      if (restoreRec?.value === consumedBackupRestoreAt) {
+        await metaStore.delete('pendingBackupRestoreAt');
+      }
+    }
+    const remainingRestoreRec = await metaStore.get('pendingBackupRestoreAt');
+    if (typeof remainingRestoreRec?.value === 'string' && remainingRestoreRec.value.length > 0) {
       hasPendingLocalChanges = true;
     }
+
+    // 9. syncDirty の更新 (同期中ローカル編集・別復元を保護した場合は true を維持)
     await metaStore.put({
-      key: 'pendingDeletedPhotos',
-      value: remainingPending,
+      key: 'syncDirty',
+      value: hasPendingLocalChanges,
       updatedAt: syncedAtIso,
     });
-  } else {
-    await metaStore.put({
-      key: 'pendingDeletedPhotos',
-      value: [],
-      updatedAt: syncedAtIso,
-    });
-  }
 
-  // 6. lastSyncAt の更新
-  await metaStore.put({
-    key: 'lastSyncAt',
-    value: syncedAtIso,
-    updatedAt: syncedAtIso,
+    return { hasPendingLocalChanges };
   });
-
-  // 7. 一時ダウンロードキャッシュがあれば削除
-  await metaStore.delete('syncDownloadCache');
-
-  // 8. 処理済み pendingBackupRestoreAt のクリア (同期中の別復元は消さない)
-  if (consumedBackupRestoreAt !== undefined) {
-    const restoreRec = await metaStore.get('pendingBackupRestoreAt');
-    if (restoreRec?.value === consumedBackupRestoreAt) {
-      await metaStore.delete('pendingBackupRestoreAt');
-    }
-  }
-  const remainingRestoreRec = await metaStore.get('pendingBackupRestoreAt');
-  if (typeof remainingRestoreRec?.value === 'string' && remainingRestoreRec.value.length > 0) {
-    hasPendingLocalChanges = true;
-  }
-
-  // 9. syncDirty の更新 (同期中ローカル編集・別復元を保護した場合は true を維持)
-  await metaStore.put({
-    key: 'syncDirty',
-    value: hasPendingLocalChanges,
-    updatedAt: syncedAtIso,
-  });
-
-  await tx.done;
-
-  return { hasPendingLocalChanges };
 }
 
 /**
@@ -226,45 +225,43 @@ export async function getPendingDeletedPhotos(): Promise<PhotoSyncMeta[]> {
  * 復元済みレコードおよび pendingDeletedPhotos の updatedAt を bumpedIso へ引き上げる
  */
 export async function bumpLocalRecordsUpdatedAt(bumpedIso: string): Promise<void> {
-  const db = await getDb();
-  const tx = db.transaction(['bottles', 'photos', 'meta'], 'readwrite');
-  const bottleStore = tx.objectStore('bottles');
-  const photoStore = tx.objectStore('photos');
-  const metaStore = tx.objectStore('meta');
+  return runReadWriteTx(['bottles', 'photos', 'meta'], async (tx) => {
+    const bottleStore = tx.objectStore('bottles');
+    const photoStore = tx.objectStore('photos');
+    const metaStore = tx.objectStore('meta');
 
-  const bottles = await bottleStore.getAll();
-  for (const b of bottles) {
-    if (b.updatedAt < bumpedIso) {
-      await bottleStore.put({ ...b, updatedAt: bumpedIso });
+    const bottles = await bottleStore.getAll();
+    for (const b of bottles) {
+      if (b.updatedAt < bumpedIso) {
+        await bottleStore.put({ ...b, updatedAt: bumpedIso });
+      }
     }
-  }
 
-  const photos = await photoStore.getAll();
-  for (const p of photos) {
-    if (p.updatedAt < bumpedIso) {
-      await photoStore.put({ ...p, updatedAt: bumpedIso });
+    const photos = await photoStore.getAll();
+    for (const p of photos) {
+      if (p.updatedAt < bumpedIso) {
+        await photoStore.put({ ...p, updatedAt: bumpedIso });
+      }
     }
-  }
 
-  const pendingRec = await metaStore.get('pendingDeletedPhotos');
-  if (Array.isArray(pendingRec?.value)) {
-    const updatedPending = (pendingRec.value as PhotoSyncMeta[]).map((pm) =>
-      pm.updatedAt < bumpedIso ? { ...pm, updatedAt: bumpedIso } : pm
-    );
+    const pendingRec = await metaStore.get('pendingDeletedPhotos');
+    if (Array.isArray(pendingRec?.value)) {
+      const updatedPending = (pendingRec.value as PhotoSyncMeta[]).map((pm) =>
+        pm.updatedAt < bumpedIso ? { ...pm, updatedAt: bumpedIso } : pm
+      );
+      await metaStore.put({
+        key: 'pendingDeletedPhotos',
+        value: updatedPending,
+        updatedAt: bumpedIso,
+      });
+    }
+
     await metaStore.put({
-      key: 'pendingDeletedPhotos',
-      value: updatedPending,
+      key: 'pendingBackupRestoreAt',
+      value: bumpedIso,
       updatedAt: bumpedIso,
     });
-  }
-
-  await metaStore.put({
-    key: 'pendingBackupRestoreAt',
-    value: bumpedIso,
-    updatedAt: bumpedIso,
   });
-
-  await tx.done;
 }
 
 // ==========================================
@@ -352,18 +349,17 @@ export async function updatePhotoDriveFileId(
   driveFileId: string,
   nowIso: string = new Date().toISOString()
 ): Promise<void> {
-  const db = await getDb();
-  const tx = db.transaction('photos', 'readwrite');
-  const store = tx.objectStore('photos');
-  const existing = await store.get(photoId);
-  if (existing) {
-    await store.put({
-      ...existing,
-      driveFileId,
-      updatedAt: nowIso,
-    });
-  }
-  await tx.done;
+  return runReadWriteTx(['photos'], async (tx) => {
+    const store = tx.objectStore('photos');
+    const existing = await store.get(photoId);
+    if (existing) {
+      await store.put({
+        ...existing,
+        driveFileId,
+        updatedAt: nowIso,
+      });
+    }
+  });
 }
 
 /**
@@ -381,25 +377,24 @@ export async function saveSyncDownloadCache(
   photos: PhotoRecord[],
   nowIso: string = new Date().toISOString()
 ): Promise<void> {
-  const db = await getDb();
-  const tx = db.transaction('meta', 'readwrite');
-  const metaStore = tx.objectStore('meta');
-  const existingRec = await metaStore.get('syncDownloadCache');
-  const existingList = Array.isArray(existingRec?.value)
-    ? (existingRec.value as PhotoRecord[])
-    : [];
+  return runReadWriteTx(['meta'], async (tx) => {
+    const metaStore = tx.objectStore('meta');
+    const existingRec = await metaStore.get('syncDownloadCache');
+    const existingList = Array.isArray(existingRec?.value)
+      ? (existingRec.value as PhotoRecord[])
+      : [];
 
-  const map = new Map<string, PhotoRecord>(existingList.map((p) => [p.id, p]));
-  for (const p of photos) {
-    map.set(p.id, p);
-  }
+    const map = new Map<string, PhotoRecord>(existingList.map((p) => [p.id, p]));
+    for (const p of photos) {
+      map.set(p.id, p);
+    }
 
-  await metaStore.put({
-    key: 'syncDownloadCache',
-    value: Array.from(map.values()),
-    updatedAt: nowIso,
+    await metaStore.put({
+      key: 'syncDownloadCache',
+      value: Array.from(map.values()),
+      updatedAt: nowIso,
+    });
   });
-  await tx.done;
 }
 
 /**
