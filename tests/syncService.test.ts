@@ -1546,4 +1546,222 @@ describe('同期クライアントサービス統合テスト (PR #13)', () => {
       ]);
     });
   });
+
+  describe('R-S1: Phase 1 受信ボトル厳密検証 (fail-closed)', () => {
+    const seedExistingLocalState = async () => {
+      await saveSyncConfig(dummyConfig);
+      const localBottleId = '00000000-0000-4000-8000-000000000301';
+      const localPhotoId = '11111111-0000-4000-8000-000000000301';
+      const localBottle = createTestBottle({
+        id: localBottleId,
+        name: 'ローカル既存酒',
+        photoIds: [localPhotoId],
+        primaryPhotoId: localPhotoId,
+        createdAt: '2026-11-10T09:00:00.000Z',
+        updatedAt: '2026-11-10T09:00:00.000Z',
+      });
+      const localPhoto = createTestPhotoRecord({
+        id: localPhotoId,
+        bottleId: localBottleId,
+        driveFileId: 'drive-local-301',
+        createdAt: '2026-11-10T09:00:00.000Z',
+        updatedAt: '2026-11-10T09:00:00.000Z',
+      });
+      await saveBottleWithPhotos(localBottle, [localPhoto]);
+
+      // 初回正常同期を通して lastSyncAt を確立
+      globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        const body = JSON.parse(init?.body as string) as { action: string };
+        if (body.action === 'sync_metadata') {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              bottles: [localBottle],
+              photoMetas: [
+                {
+                  id: localPhoto.id,
+                  bottleId: localPhoto.bottleId,
+                  mimeType: localPhoto.mimeType,
+                  width: localPhoto.width,
+                  height: localPhoto.height,
+                  byteSize: localPhoto.byteSize,
+                  contentHash: localPhoto.contentHash,
+                  driveFileId: localPhoto.driveFileId,
+                  createdAt: localPhoto.createdAt,
+                  updatedAt: localPhoto.updatedAt,
+                  deleted: false,
+                },
+              ],
+              photosToUpload: [],
+              syncedAt: '2026-11-10T10:00:00.000Z',
+            }),
+          } as Response);
+        }
+        return Promise.reject(new Error(`Unexpected action: ${body.action}`));
+      });
+      await executeFullSync({ config: dummyConfig });
+
+      return { localBottle, localPhoto, initialLastSyncAt: await getLastSyncAt() };
+    };
+
+    it.each([
+      {
+        label: '未知の category',
+        mutate: (base: BottleRecord) => ({ ...base, category: '未定義カテゴリ' }),
+      },
+      {
+        label: '状態 (unopened) と開封日ありの不整合',
+        mutate: (base: BottleRecord) => ({
+          ...base,
+          status: 'unopened',
+          openedDate: '2026-11-11',
+        }),
+      },
+      {
+        label: 'primaryPhotoId が photoIds に含まれない',
+        mutate: (base: BottleRecord) => ({
+          ...base,
+          photoIds: [],
+          primaryPhotoId: '11111111-0000-4000-8000-000000000399',
+        }),
+      },
+      {
+        label: '必須項目 name 欠落',
+        mutate: (base: BottleRecord) => ({
+          ...base,
+          name: '',
+        }),
+      },
+    ])(
+      '不正な受信ボトル（$label）が含まれる場合、fail-closed でエラーになり Phase 2/3 や DB 更新を行わないこと',
+      async ({ mutate }) => {
+        const { localBottle, localPhoto, initialLastSyncAt } = await seedExistingLocalState();
+        const validRemoteBottle = createTestBottle({
+          id: '00000000-0000-4000-8000-000000000302',
+          name: '正常な別ボトル',
+        });
+        const invalidRemoteBottle = mutate(
+          createTestBottle({
+            id: '00000000-0000-4000-8000-000000000303',
+            name: '壊れたボトル',
+          })
+        );
+
+        const calledActions: string[] = [];
+        globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+          const body = JSON.parse(init?.body as string) as { action: string };
+          calledActions.push(body.action);
+          if (body.action === 'sync_metadata') {
+            return Promise.resolve({
+              ok: true,
+              status: 200,
+              json: async () => ({
+                ok: true,
+                bottles: [validRemoteBottle, invalidRemoteBottle],
+                photoMetas: [],
+                photosToUpload: [],
+                syncedAt: '2026-12-03T09:00:00.000Z',
+              }),
+            } as Response);
+          }
+          return Promise.reject(new Error(`Unexpected action: ${body.action}`));
+        });
+
+        const progresses: SyncProgress[] = [];
+        await expect(
+          executeFullSync({
+            config: dummyConfig,
+            onProgress: (p) => progresses.push(p),
+          })
+        ).rejects.toThrow('受信したボトルレコードが不正です:');
+
+        // Phase 2 / Phase 3 へは進まないこと
+        expect(calledActions).toEqual(['sync_metadata']);
+        expect(progresses[progresses.length - 1]?.step).toBe('error');
+
+        // ローカル IndexedDB（既存ボトル・新規混入なし・既存写真・lastSyncAt）が無変更であること
+        const bottlesAfter = await getAllBottles(true);
+        expect(bottlesAfter).toEqual([localBottle]);
+        const photosAfter = await getAllPhotos(true);
+        expect(photosAfter).toEqual([localPhoto]);
+        expect(await getLastSyncAt()).toBe(initialLastSyncAt);
+      }
+    );
+
+    it.each([
+      { label: 'bottles が非配列 (null)', bottles: null, photoMetas: [] },
+      { label: 'bottles が非配列 (オブジェクト)', bottles: {}, photoMetas: [] },
+      { label: 'photoMetas が非配列 (null)', bottles: [], photoMetas: null },
+    ])(
+      'Phase 1 応答で $label の場合も fail-closed で同期中止しローカル DB を変更しないこと',
+      async ({ bottles, photoMetas }) => {
+        const { localBottle, localPhoto, initialLastSyncAt } = await seedExistingLocalState();
+        const calledActions: string[] = [];
+
+        globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+          const body = JSON.parse(init?.body as string) as { action: string };
+          calledActions.push(body.action);
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              bottles,
+              photoMetas,
+              photosToUpload: [],
+              syncedAt: '2026-12-03T09:00:00.000Z',
+            }),
+          } as Response);
+        });
+
+        await expect(executeFullSync({ config: dummyConfig })).rejects.toThrow(
+          'サーバーから受信したメタデータの形式が不正です'
+        );
+
+        expect(calledActions).toEqual(['sync_metadata']);
+        expect(await getAllBottles(true)).toEqual([localBottle]);
+        expect(await getAllPhotos(true)).toEqual([localPhoto]);
+        expect(await getLastSyncAt()).toBe(initialLastSyncAt);
+      }
+    );
+
+    it('正常な論理削除済みボトル (deleted: true, photoIds: [], primaryPhotoId: null) を含む応答は正常同期できること', async () => {
+      await saveSyncConfig(dummyConfig);
+      const deletedBottle = createTestBottle({
+        id: '00000000-0000-4000-8000-000000000304',
+        name: '正常な削除済みボトル',
+        deleted: true,
+        photoIds: [],
+        primaryPhotoId: null,
+        updatedAt: '2026-12-03T09:00:00.000Z',
+      });
+
+      globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        const body = JSON.parse(init?.body as string) as { action: string };
+        if (body.action === 'sync_metadata') {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              bottles: [deletedBottle],
+              photoMetas: [],
+              photosToUpload: [],
+              syncedAt: '2026-12-03T09:00:00.000Z',
+            }),
+          } as Response);
+        }
+        return Promise.reject(new Error(`Unexpected action: ${body.action}`));
+      });
+
+      const res = await executeFullSync({ config: dummyConfig });
+      expect(res.success).toBe(true);
+      const saved = await getBottle(deletedBottle.id);
+      expect(saved?.deleted).toBe(true);
+      expect(saved?.photoIds).toEqual([]);
+      expect(saved?.primaryPhotoId).toBeNull();
+    });
+  });
 });
