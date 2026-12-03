@@ -34,6 +34,7 @@ import {
   saveSyncDownloadCache,
   getSyncDownloadCache,
   commitSyncResultToDb,
+  getPendingRemotePhotos,
   getSyncDirtyFlag,
   hasUnsyncedLocalChanges,
 } from '../src/storage/db';
@@ -1764,6 +1765,109 @@ describe('storage (IndexedDB 永続化レイヤー) テスト', () => {
       } finally {
         getSpy.mockRestore();
       }
+    });
+  });
+
+  describe('Opus 再監査 PR 1: pendingRemotePhotos の削除・復元・初期化時整合クリア', () => {
+    const seedPendingRemoteForTwoBottles = async () => {
+      const b1 = createNewBottle(
+        {
+          name: '未到着写真あり1',
+          category: '日本酒',
+          photoIds: ['11111111-1111-4111-8111-111111111101'],
+          primaryPhotoId: '11111111-1111-4111-8111-111111111101',
+        },
+        { id: '00000000-0000-4000-8000-000000004401', nowIso: '2026-12-03T00:00:00.000Z' }
+      );
+      const b2 = createNewBottle(
+        {
+          name: '未到着写真あり2',
+          category: 'ワイン',
+          photoIds: ['11111111-1111-4111-8111-111111111102'],
+          primaryPhotoId: '11111111-1111-4111-8111-111111111102',
+        },
+        { id: '00000000-0000-4000-8000-000000004402', nowIso: '2026-12-03T00:00:00.000Z' }
+      );
+
+      await commitSyncResultToDb({
+        bottles: [b1, b2],
+        photosToPurge: [],
+        photosToUpsert: [],
+        syncedAtIso: '2026-12-03T01:00:00.000Z',
+      });
+
+      return { b1, b2 };
+    };
+
+    it('deleteBottle および applyBottleCountAdjustmentInDb (削除モード) で対象ボトルの pendingRemotePhotos のみが除去されること', async () => {
+      const { b1, b2 } = await seedPendingRemoteForTwoBottles();
+
+      expect(await getPendingRemotePhotos()).toEqual({
+        [b1.id]: {
+          photoIds: ['11111111-1111-4111-8111-111111111101'],
+          primaryPhotoId: '11111111-1111-4111-8111-111111111101',
+        },
+        [b2.id]: {
+          photoIds: ['11111111-1111-4111-8111-111111111102'],
+          primaryPhotoId: '11111111-1111-4111-8111-111111111102',
+        },
+      });
+
+      // b1 を deleteBottle で削除すると b1 のみ除去され b2 は残る
+      await deleteBottle(b1.id, '2026-12-03T02:00:00.000Z');
+      expect(await getPendingRemotePhotos()).toEqual({
+        [b2.id]: {
+          photoIds: ['11111111-1111-4111-8111-111111111102'],
+          primaryPhotoId: '11111111-1111-4111-8111-111111111102',
+        },
+      });
+
+      // b2 を applyBottleCountAdjustmentInDb (removalMode: 'delete') で削除するとキー自体が空になり解消
+      await applyBottleCountAdjustmentInDb(
+        {
+          groupKey: generateGroupKey(b2),
+          targetTotal: 0,
+          targetOpened: 0,
+          removalMode: 'delete',
+        },
+        { nowIso: '2026-12-03T03:00:00.000Z' }
+      );
+      expect(await getPendingRemotePhotos()).toEqual({});
+      expect(await getMeta('pendingRemotePhotos')).toBeUndefined();
+    });
+
+    it('importBackupData・loadSampleData・clearDatabase の各操作で pendingRemotePhotos が整合クリアされること', async () => {
+      // 1. importBackupData でクリア
+      await seedPendingRemoteForTwoBottles();
+      expect(Object.keys(await getPendingRemotePhotos())).toHaveLength(2);
+      const backupRes = await importBackupData(
+        {
+          schemaVersion: 1,
+          exportedAt: '2026-12-03T02:00:00.000Z',
+          bottles: [
+            createNewBottle(
+              { name: '復元ボトル', category: '日本酒' },
+              { id: '00000000-0000-4000-8000-000000004410', nowIso: '2026-12-03T02:00:00.000Z' }
+            ),
+          ],
+          photos: [],
+        },
+        '2026-12-03T02:00:00.000Z'
+      );
+      expect(backupRes.success).toBe(true);
+      expect(await getPendingRemotePhotos()).toEqual({});
+
+      // 2. loadSampleData でクリア
+      await seedPendingRemoteForTwoBottles();
+      expect(Object.keys(await getPendingRemotePhotos())).toHaveLength(2);
+      await loadSampleData();
+      expect(await getPendingRemotePhotos()).toEqual({});
+
+      // 3. clearDatabase でクリア
+      await seedPendingRemoteForTwoBottles();
+      expect(Object.keys(await getPendingRemotePhotos())).toHaveLength(2);
+      await clearDatabase();
+      expect(await getPendingRemotePhotos()).toEqual({});
     });
   });
 });

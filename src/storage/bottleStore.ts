@@ -13,7 +13,7 @@ import {
   deletePhotosAndQueueSyncInTx,
   purgeBottlePhotosInTx,
 } from './photoStore';
-import { markSyncDirtyInTx } from './syncStorage';
+import { markSyncDirtyInTx, removePendingRemotePhotosInTx } from './syncStorage';
 
 // ==========================================
 // ボトル操作 (Bottles CRUD)
@@ -221,6 +221,7 @@ export async function applyBottleCountAdjustmentInDb(
         await bottleStore.put(tombstone);
       }
       await purgeBottlePhotosInTx(photoStore, metaStore, plan.deletedBottleIds, nowIso);
+      await removePendingRemotePhotosInTx(metaStore, plan.deletedBottleIds, nowIso);
     }
 
     if (
@@ -272,6 +273,7 @@ export async function deleteBottle(
       await bottleStore.put(bottle);
 
       await purgeBottlePhotosInTx(photoStore, metaStore, [id], nowIso);
+      await removePendingRemotePhotosInTx(metaStore, [id], nowIso);
       await markSyncDirtyInTx(metaStore, nowIso);
     }
   });

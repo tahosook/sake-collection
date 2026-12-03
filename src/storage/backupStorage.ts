@@ -16,6 +16,7 @@ import {
   validatePhotoRecord,
 } from '../domain/validation';
 import { getDb, setMeta, runReadWriteTx } from './dbConnection';
+import { PENDING_REMOTE_PHOTOS_META_KEY } from './syncStorage';
 
 // ==========================================
 // バックアップ書き出し・読み込み (Export / Import)
@@ -411,6 +412,7 @@ export async function importBackupData(
         updatedAt: restoredAt,
       });
       await metaStore.delete('syncDownloadCache');
+      await metaStore.delete(PENDING_REMOTE_PHOTOS_META_KEY);
 
       return {
         success: true,
@@ -462,6 +464,7 @@ export async function loadSampleData(): Promise<{ bottles: number; photos: numbe
       updatedAt: nowIso,
     });
     await tx.objectStore('meta').delete('pendingBackupRestoreAt');
+    await tx.objectStore('meta').delete(PENDING_REMOTE_PHOTOS_META_KEY);
 
     return {
       bottles: SAMPLE_BOTTLES.length,
