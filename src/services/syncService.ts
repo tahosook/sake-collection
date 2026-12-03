@@ -42,6 +42,8 @@ import {
   bumpLocalRecordsUpdatedAt,
 } from '../storage/db';
 import {
+  LocalPhotoSyncEntry,
+  ReconcilePhotosResult,
   reconcilePhotosWithBottles,
   hasSampleDataRecords,
   toPhotoSyncMeta,
@@ -196,7 +198,7 @@ export function extractGasErrorMessage(
 /**
  * オフライン状態または fetch のネットワーク通信エラーであるかを判定する
  */
-export function isOfflineOrNetworkError(error?: unknown): boolean {
+function isOfflineOrNetworkError(error?: unknown): boolean {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return true;
   }
@@ -384,16 +386,43 @@ export async function executeFullSync(options: ExecuteFullSyncOptions = {}): Pro
   }
 }
 
-async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise<SyncResult> {
-  const { onProgress } = options;
+type SyncNotify = (step: SyncStep, message: string, current?: number, total?: number) => void;
 
-  const notify = (step: SyncStep, message: string, current?: number, total?: number) => {
-    if (onProgress) {
-      onProgress({ step, message, current, total });
-    }
-  };
+type RunGasWithAutoReauth = <
+  TRequest extends { passphrase: string },
+  TResponse extends { ok: boolean } & GasErrorLike,
+>(
+  buildPayload: (passphrase: string) => TRequest
+) => Promise<TResponse>;
 
-  // 1. 同期接続設定の解決
+interface LocalSyncContext {
+  allBottles: BottleRecord[];
+  allPhotoEntries: LocalPhotoSyncEntry[];
+  pendingDeletedPhotos: PhotoSyncMeta[];
+  consumedBackupRestoreAt: string | undefined;
+  isInitialEmptyClient: boolean;
+  snapshotBottleUpdatedAt: Record<string, string>;
+  sentPendingDeletedPhotos: Array<{ id: string; updatedAt: string }>;
+}
+
+interface Phase1SyncMetadataResult {
+  validatedBottles: BottleRecord[];
+  metaResponse: SyncMetadataResponse;
+  reconciled: ReconcilePhotosResult;
+}
+
+interface Phase3DownloadPhotosResult {
+  validCachedPhotoMap: Map<string, PhotoRecord>;
+  downloadedCount: number;
+}
+
+/**
+ * 同期接続設定を解決する（明示指定 → IndexedDB → 自動取得の順）
+ */
+async function resolveSyncConnectionConfig(
+  options: ExecuteFullSyncOptions,
+  notify: SyncNotify
+): Promise<SyncConnectionConfig> {
   notify('resolving_config', '同期設定を確認中...');
   let config = options.config;
   if (!config) {
@@ -415,7 +444,17 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
     throw new Error(errMsg);
   }
 
-  let resolvedConfig = config;
+  return config;
+}
+
+/**
+ * UNAUTHORIZED 時 1 回自動設定再取得付きの GAS 呼び出しラッパーを生成する
+ */
+function createGasCaller(
+  initialConfig: SyncConnectionConfig,
+  notify: SyncNotify
+): RunGasWithAutoReauth {
+  let resolvedConfig = initialConfig;
   let hasRetriedAutoConfig = false;
 
   const runGasStep = async <TRequest, TResponse>(payload: TRequest): Promise<TResponse> => {
@@ -429,7 +468,7 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
     }
   };
 
-  const runGasWithAutoReauth = async <
+  return async <
     TRequest extends { passphrase: string },
     TResponse extends { ok: boolean } & GasErrorLike,
   >(
@@ -465,8 +504,15 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
     }
     return firstRes;
   };
+}
 
-  // 2. ガード検証 (サンプルデータガード・空端末判定・復元クロックスキュー補正・開始時スナップショット)
+/**
+ * ローカル同期前のガード検証・M1 クロックスキュー補正・S2 スナップショット構築を行う
+ */
+async function prepareLocalSyncContext(
+  runGasWithAutoReauth: RunGasWithAutoReauth,
+  notify: SyncNotify
+): Promise<LocalSyncContext> {
   notify('checking_guards', 'ローカルデータの状態を確認中...');
   let allBottles = await getAllBottles(true); // 論理削除含む全件
   let allPhotoEntries = await getAllPhotoSyncEntries();
@@ -522,20 +568,36 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
     updatedAt: p.updatedAt,
   }));
 
-  // ----------------------------------------------------
-  // Phase 1: メタデータ同期 (sync_metadata)
-  // ----------------------------------------------------
+  return {
+    allBottles,
+    allPhotoEntries,
+    pendingDeletedPhotos,
+    consumedBackupRestoreAt,
+    isInitialEmptyClient,
+    snapshotBottleUpdatedAt,
+    sentPendingDeletedPhotos,
+  };
+}
+
+/**
+ * Phase 1: メタデータ同期（sync_metadata）・R-S1 受信ボトル厳密検証・写真双方向整合正規化
+ */
+async function runPhase1SyncMetadata(
+  runGasWithAutoReauth: RunGasWithAutoReauth,
+  localCtx: LocalSyncContext,
+  notify: SyncNotify
+): Promise<Phase1SyncMetadataResult> {
   notify('phase1_metadata', 'ボトル情報を同期中...');
-  const localPhotoMetas: PhotoSyncMeta[] = allPhotoEntries.map(toPhotoSyncMeta);
+  const localPhotoMetas: PhotoSyncMeta[] = localCtx.allPhotoEntries.map(toPhotoSyncMeta);
 
   const metaResponse = await runGasWithAutoReauth<SyncMetadataRequest, SyncMetadataResponse>(
     (passphrase) => ({
       action: 'sync_metadata',
       passphrase,
-      isInitialEmptyClient,
-      bottles: allBottles,
+      isInitialEmptyClient: localCtx.isInitialEmptyClient,
+      bottles: localCtx.allBottles,
       photoMetas: localPhotoMetas,
-      pendingDeletedPhotos,
+      pendingDeletedPhotos: localCtx.pendingDeletedPhotos,
     })
   );
 
@@ -566,9 +628,9 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
   // クライアント側ドメイン計算で双方向整合性を正規化
   const reconciled = reconcilePhotosWithBottles({
     mergedBottles: validatedBottles,
-    localPhotos: allPhotoEntries,
+    localPhotos: localCtx.allPhotoEntries,
     remotePhotoMetas: metaResponse.photoMetas,
-    pendingDeletedPhotos,
+    pendingDeletedPhotos: localCtx.pendingDeletedPhotos,
   });
 
   // contentHash 重複排除で確定した driveFileId があればローカル IndexedDB に即時保存
@@ -576,12 +638,26 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
     await updatePhotoDriveFileId(photoId, deduplicatedId, metaResponse.syncedAt);
   }
 
-  // ----------------------------------------------------
-  // Phase 2: 写真分割アップロード (1枚ずつ)
-  // ----------------------------------------------------
+  return {
+    validatedBottles,
+    metaResponse,
+    reconciled,
+  };
+}
+
+/**
+ * Phase 2: 未送信写真の分割アップロード（1 枚ずつ・即時 driveFileId 保存）
+ */
+async function runPhase2UploadPhotos(
+  runGasWithAutoReauth: RunGasWithAutoReauth,
+  phase1Result: Phase1SyncMetadataResult,
+  localCtx: LocalSyncContext,
+  notify: SyncNotify
+): Promise<number> {
+  const { metaResponse, reconciled } = phase1Result;
   const serverRequestedUploadIds = new Set<string>(metaResponse.photosToUpload ?? []);
   const localDataUrlPhotoIds = new Set<string>(
-    allPhotoEntries.filter((p) => p.hasLocalData).map((p) => p.id)
+    localCtx.allPhotoEntries.filter((p) => p.hasLocalData).map((p) => p.id)
   );
   const photosToUpload = Array.from(
     new Set([
@@ -635,9 +711,18 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
     }
   }
 
-  // ----------------------------------------------------
-  // Phase 3: 写真分割ダウンロード (最大3枚チャンク)
-  // ----------------------------------------------------
+  return uploadedCount;
+}
+
+/**
+ * Phase 3: 不足写真の分割ダウンロード（キャッシュ検証・最大 3 枚チャンク・厳密検証）
+ */
+async function runPhase3DownloadPhotos(
+  runGasWithAutoReauth: RunGasWithAutoReauth,
+  phase1Result: Phase1SyncMetadataResult,
+  notify: SyncNotify
+): Promise<Phase3DownloadPhotosResult> {
+  const { metaResponse, reconciled } = phase1Result;
   const photosToDownload = reconciled.photosToDownload;
   let downloadedCount = 0;
 
@@ -733,9 +818,24 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
     }
   }
 
-  // ----------------------------------------------------
-  // Phase 4: 単一トランザクションで確定コミット
-  // ----------------------------------------------------
+  return {
+    validCachedPhotoMap,
+    downloadedCount,
+  };
+}
+
+/**
+ * Phase 4: ダウンロード完結確認と単一トランザクションでのアトミック確定コミット
+ */
+async function runPhase4CommitSync(
+  phase1Result: Phase1SyncMetadataResult,
+  validCachedPhotoMap: Map<string, PhotoRecord>,
+  localCtx: LocalSyncContext,
+  notify: SyncNotify
+): Promise<{ hasPendingLocalChanges: boolean; warnings: string[] }> {
+  const { validatedBottles, metaResponse, reconciled } = phase1Result;
+  const photosToDownload = reconciled.photosToDownload;
+
   notify('phase4_commit', 'データを確定中...');
 
   // 確定対象は今回の photosToDownload に含まれる写真だけに絞る
@@ -755,9 +855,9 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
     photosToPurge: reconciled.photosToPurgeFromLocal,
     photosToUpsert: finalPhotosToUpsert,
     syncedAtIso: metaResponse.syncedAt,
-    snapshotBottleUpdatedAt,
-    sentPendingDeletedPhotos,
-    consumedBackupRestoreAt,
+    snapshotBottleUpdatedAt: localCtx.snapshotBottleUpdatedAt,
+    sentPendingDeletedPhotos: localCtx.sentPendingDeletedPhotos,
+    consumedBackupRestoreAt: localCtx.consumedBackupRestoreAt,
   });
 
   const warnings: string[] = [];
@@ -767,14 +867,56 @@ async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise
     );
   }
 
+  return {
+    hasPendingLocalChanges: commitOut.hasPendingLocalChanges,
+    warnings,
+  };
+}
+
+async function executeFullSyncInternal(options: ExecuteFullSyncOptions): Promise<SyncResult> {
+  const { onProgress } = options;
+
+  const notify: SyncNotify = (step, message, current, total) => {
+    if (onProgress) {
+      onProgress({ step, message, current, total });
+    }
+  };
+
+  // 1. 同期接続設定の解決と GAS 呼び出しラッパー初期化
+  const initialConfig = await resolveSyncConnectionConfig(options, notify);
+  const runGasWithAutoReauth = createGasCaller(initialConfig, notify);
+
+  // 2. ローカルガード検証・M1 補正・S2 スナップショット構築
+  const localCtx = await prepareLocalSyncContext(runGasWithAutoReauth, notify);
+
+  // 3. Phase 1〜4 順次実行
+  const phase1Result = await runPhase1SyncMetadata(runGasWithAutoReauth, localCtx, notify);
+  const uploadedCount = await runPhase2UploadPhotos(
+    runGasWithAutoReauth,
+    phase1Result,
+    localCtx,
+    notify
+  );
+  const { validCachedPhotoMap, downloadedCount } = await runPhase3DownloadPhotos(
+    runGasWithAutoReauth,
+    phase1Result,
+    notify
+  );
+  const { hasPendingLocalChanges, warnings } = await runPhase4CommitSync(
+    phase1Result,
+    validCachedPhotoMap,
+    localCtx,
+    notify
+  );
+
   notify('completed', '同期が完了しました');
 
   return {
     success: true,
-    syncedAt: metaResponse.syncedAt,
+    syncedAt: phase1Result.metaResponse.syncedAt,
     uploadedCount,
     downloadedCount,
-    hasPendingLocalChanges: commitOut.hasPendingLocalChanges,
+    hasPendingLocalChanges,
     ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
