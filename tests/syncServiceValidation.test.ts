@@ -454,6 +454,44 @@ describe('同期クライアントサービス: Phase 1 送受信厳密検証・
       expect((errCaught as SyncError).message).toContain(targetName);
       expect(fetchSpy).not.toHaveBeenCalled();
     });
+
+    it('null の文字列カテゴリ属性（grapeVarieties: null 等）を持つボトルは Phase 1 送信前検証で LOCAL_BOTTLE_INVALID にならず同期処理に進むこと', async () => {
+      const harness = createGasTestHarness({
+        passphrase: sharedConfig.passphrase,
+        nowIso: '2026-12-04T07:30:00.000Z',
+      });
+      await saveSyncConfig(sharedConfig);
+
+      const tInit = '2026-12-04T07:00:00.000Z';
+      const wineWithNullTextAttr = createNewBottle(
+        {
+          name: '品種nullテストワイン',
+          category: 'ワイン',
+          status: 'unopened',
+          categoryAttributes: {
+            grapeVarieties: null,
+            region: 'ブルゴーニュ',
+          } as unknown as BottleRecord<'ワイン'>['categoryAttributes'],
+        },
+        { id: '00000000-0000-4000-8000-000000008302', nowIso: tInit }
+      );
+      await saveBottle(wineWithNullTextAttr);
+
+      const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        const payload = JSON.parse(init?.body as string) as unknown;
+        const gasRes = harness.post(payload);
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => gasRes,
+        } as Response);
+      });
+      globalThis.fetch = fetchSpy;
+
+      const syncRes = await executeFullSync({ config: sharedConfig });
+      expect(syncRes.success).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
   });
 
 

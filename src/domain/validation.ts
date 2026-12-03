@@ -231,16 +231,19 @@ export function validateBottleRecord(raw: unknown, indexHint?: number | string):
           error: `${prefix}種類 '${category}' の属性 '${k}' は整数または null である必要があります。`,
         };
       }
-    } else if (attrVal !== undefined && typeof attrVal !== 'string') {
-      return {
-        success: false,
-        error: `${prefix}種類 '${category}' の属性 '${k}' は文字列である必要があります。`,
-      };
-    } else if (typeof attrVal === 'string' && attrVal.length > BOTTLE_TEXT_MAX_LENGTHS.generalText) {
-      return {
-        success: false,
-        error: `${prefix}種類 '${category}' の属性 '${k}' は ${BOTTLE_TEXT_MAX_LENGTHS.generalText} 文字以内である必要があります。`,
-      };
+    } else if (attrVal !== undefined && attrVal !== null) {
+      if (typeof attrVal !== 'string') {
+        return {
+          success: false,
+          error: `${prefix}種類 '${category}' の属性 '${k}' は文字列または null である必要があります。`,
+        };
+      }
+      if (attrVal.length > BOTTLE_TEXT_MAX_LENGTHS.generalText) {
+        return {
+          success: false,
+          error: `${prefix}種類 '${category}' の属性 '${k}' は ${BOTTLE_TEXT_MAX_LENGTHS.generalText} 文字以内である必要があります。`,
+        };
+      }
     }
   }
 
