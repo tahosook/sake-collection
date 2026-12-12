@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   executeFullSync,
   OFFLINE_SYNC_ERROR_MESSAGE,
@@ -30,6 +30,22 @@ describe('同期クライアントサービス × 本番 GAS 結合テスト: �
   setupSyncServiceTestHooks();
 
   describe('新規 2 (Opus 再監査 PR 1): 写真消失連鎖の遮断 (executeFullSync × GAS)', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const setMockClock = (
+      harness: ReturnType<typeof createGasTestHarness>,
+      iso: string
+    ): void => {
+      vi.setSystemTime(new Date(iso));
+      harness.setNowIso(iso);
+    };
+
     interface ClientDbSnapshot {
       bottles: BottleRecord[];
       photos: PhotoRecord[];
@@ -90,14 +106,15 @@ describe('同期クライアントサービス × 本番 GAS 結合テスト: �
     };
 
     it('順序 1: 端末B編集 → 端末A復旧アップロード → 端末B再同期 で Drive 写真・編集内容・バックアップ整合性がすべて保護されること', async () => {
+      const t1 = '2026-12-03T01:00:00.000Z';
+      const t2 = '2026-12-03T01:10:00.000Z';
+      vi.setSystemTime(new Date(t1));
       const harness = createGasTestHarness({
         passphrase: sharedConfig.passphrase,
-        nowIso: '2026-12-03T01:00:00.000Z',
+        nowIso: t1,
       });
       const bottleId = '00000000-0000-4000-8000-000000006101';
       const photoId = '11111111-0000-4000-8000-000000006101';
-      const t1 = '2026-12-03T01:00:00.000Z';
-      const t2 = '2026-12-03T01:10:00.000Z';
 
       const bA = createTestBottle({
         id: bottleId,
@@ -154,7 +171,7 @@ describe('同期クライアントサービス × 本番 GAS 結合テスト: �
 
       // 3. 端末A: 復旧同期 → Drive アップロード完了
       await restoreClientDb(snapA1);
-      harness.setNowIso('2026-12-03T01:15:00.000Z');
+      setMockClock(harness, '2026-12-03T01:15:00.000Z');
       const syncA2 = await executeFullSync({ config: sharedConfig });
       expect(syncA2.uploadedCount).toBe(1);
       const snapA2 = await snapshotClientDb();
@@ -163,7 +180,7 @@ describe('同期クライアントサービス × 本番 GAS 結合テスト: �
 
       // 4. 端末B: 再同期 → 編集と未到着 P1 を送信合流し P1 ダウンロード＆pendingRemotePhotos クリア
       await restoreClientDb(snapBEdited);
-      harness.setNowIso('2026-12-03T01:20:00.000Z');
+      setMockClock(harness, '2026-12-03T01:20:00.000Z');
       const syncB2 = await executeFullSync({ config: sharedConfig });
       expect(syncB2.downloadedCount).toBe(1);
       expect(syncB2.warnings).toBeUndefined();
@@ -179,7 +196,7 @@ describe('同期クライアントサービス × 本番 GAS 結合テスト: �
 
       // 5. 端末A: 再同期しても写真と端末Bの編集内容が両方揃うこと
       await restoreClientDb(snapA2);
-      harness.setNowIso('2026-12-03T01:25:00.000Z');
+      setMockClock(harness, '2026-12-03T01:25:00.000Z');
       await executeFullSync({ config: sharedConfig });
       const bottleOnA3 = await getBottle(bottleId);
       expect(bottleOnA3?.tastingNote).toBe('端末Bでの編集メモ');
@@ -189,14 +206,15 @@ describe('同期クライアントサービス × 本番 GAS 結合テスト: �
     });
 
     it('順序 2: 端末Bが編集して先に同期しても P1 が削除されず、端末A復旧後の再同期で全端末に揃うこと', async () => {
+      const t1 = '2026-12-03T02:00:00.000Z';
+      const t2 = '2026-12-03T02:10:00.000Z';
+      vi.setSystemTime(new Date(t1));
       const harness = createGasTestHarness({
         passphrase: sharedConfig.passphrase,
-        nowIso: '2026-12-03T02:00:00.000Z',
+        nowIso: t1,
       });
       const bottleId = '00000000-0000-4000-8000-000000006102';
       const photoId = '11111111-0000-4000-8000-000000006102';
-      const t1 = '2026-12-03T02:00:00.000Z';
-      const t2 = '2026-12-03T02:10:00.000Z';
 
       const bA = createTestBottle({
         id: bottleId,
@@ -244,7 +262,7 @@ describe('同期クライアントサービス × 本番 GAS 結合テスト: �
         updatedAt: t2,
       });
 
-      harness.setNowIso('2026-12-03T02:12:00.000Z');
+      setMockClock(harness, '2026-12-03T02:12:00.000Z');
       const syncBFirst = await executeFullSync({ config: sharedConfig });
       expect(syncBFirst.success).toBe(true);
       expect(syncBFirst.warnings).toBeDefined();
@@ -255,7 +273,7 @@ describe('同期クライアントサービス × 本番 GAS 結合テスト: �
 
       // 3. 端末A: 復旧同期 → P1 が deleted:false のまま生存しているので upload_photo が動き、端末Bの編集も受け取る
       await restoreClientDb(snapA1);
-      harness.setNowIso('2026-12-03T02:20:00.000Z');
+      setMockClock(harness, '2026-12-03T02:20:00.000Z');
       const syncA2 = await executeFullSync({ config: sharedConfig });
       expect(syncA2.uploadedCount).toBe(1);
       const driveFileId = (await getPhoto(photoId))?.driveFileId;
@@ -264,7 +282,7 @@ describe('同期クライアントサービス × 本番 GAS 結合テスト: �
 
       // 4. 端末B: 再同期 → P1 ダウンロード・pendingRemotePhotos クリア
       await restoreClientDb(snapB2);
-      harness.setNowIso('2026-12-03T02:25:00.000Z');
+      setMockClock(harness, '2026-12-03T02:25:00.000Z');
       const syncB3 = await executeFullSync({ config: sharedConfig });
       expect(syncB3.downloadedCount).toBe(1);
       expect(await getPendingRemotePhotos()).toEqual({});
@@ -274,15 +292,16 @@ describe('同期クライアントサービス × 本番 GAS 結合テスト: �
     });
 
     it('端末Bで新写真 P2 を追加して同期しても未到着の P1 が消失せず [P2, P1] の両方が保護されること', async () => {
+      const t1 = '2026-12-03T03:00:00.000Z';
+      const t2 = '2026-12-03T03:10:00.000Z';
+      vi.setSystemTime(new Date(t1));
       const harness = createGasTestHarness({
         passphrase: sharedConfig.passphrase,
-        nowIso: '2026-12-03T03:00:00.000Z',
+        nowIso: t1,
       });
       const bottleId = '00000000-0000-4000-8000-000000006103';
       const p1Id = '11111111-0000-4000-8000-000000006103';
       const p2Id = '22222222-0000-4000-8000-000000006103';
-      const t1 = '2026-12-03T03:00:00.000Z';
-      const t2 = '2026-12-03T03:10:00.000Z';
 
       const bA = createTestBottle({
         id: bottleId,
@@ -347,14 +366,14 @@ describe('同期クライアントサービス × 本番 GAS 結合テスト: �
 
       // 端末A 復旧アップロード完了
       await restoreClientDb(snapA1);
-      harness.setNowIso('2026-12-03T03:15:00.000Z');
+      setMockClock(harness, '2026-12-03T03:15:00.000Z');
       await executeFullSync({ config: sharedConfig });
       const p1DriveId = (await getPhoto(p1Id))?.driveFileId;
       expect(p1DriveId).toBeTruthy();
 
       // 端末B 同期 → P2 アップロード＆P1 ダウンロードの両方が完了し [p2Id, p1Id] が揃う
       await restoreClientDb(snapBWithP2);
-      harness.setNowIso('2026-12-03T03:20:00.000Z');
+      setMockClock(harness, '2026-12-03T03:20:00.000Z');
       const syncB = await executeFullSync({ config: sharedConfig });
       expect(syncB.uploadedCount).toBe(1);
       expect(syncB.downloadedCount).toBe(1);
@@ -370,14 +389,15 @@ describe('同期クライアントサービス × 本番 GAS 結合テスト: �
     });
 
     it('端末A自身が未アップロード写真を削除して同期した場合、無編集の端末Bでゾンビ復活せず pendingRemotePhotos がクリアされること', async () => {
+      const t1 = '2026-12-03T04:00:00.000Z';
+      const t2 = '2026-12-03T04:10:00.000Z';
+      vi.setSystemTime(new Date(t1));
       const harness = createGasTestHarness({
         passphrase: sharedConfig.passphrase,
-        nowIso: '2026-12-03T04:00:00.000Z',
+        nowIso: t1,
       });
       const bottleId = '00000000-0000-4000-8000-000000006104';
       const p1Id = '11111111-0000-4000-8000-000000006104';
-      const t1 = '2026-12-03T04:00:00.000Z';
-      const t2 = '2026-12-03T04:10:00.000Z';
 
       const bA = createTestBottle({
         id: bottleId,
@@ -432,12 +452,12 @@ describe('同期クライアントサービス × 本番 GAS 結合テスト: �
         },
         []
       );
-      harness.setNowIso('2026-12-03T04:15:00.000Z');
+      setMockClock(harness, '2026-12-03T04:15:00.000Z');
       await executeFullSync({ config: sharedConfig });
 
       // 無編集の端末B（T1）が再同期: GAS の T2 (photoIds: []) が勝ち pendingRemotePhotos 自動クリア
       await restoreClientDb(snapB1);
-      harness.setNowIso('2026-12-03T04:20:00.000Z');
+      setMockClock(harness, '2026-12-03T04:20:00.000Z');
       const syncB2 = await executeFullSync({ config: sharedConfig });
       expect(syncB2.warnings).toBeUndefined();
       expect(await getPendingRemotePhotos()).toEqual({});
@@ -450,6 +470,7 @@ describe('同期クライアントサービス × 本番 GAS 結合テスト: �
       const pendingPhotoId = '11111111-0000-4000-8000-000000006105';
       const t1 = '2026-12-03T05:00:00.000Z';
       const t2 = '2026-12-03T05:05:00.000Z';
+      vi.setSystemTime(new Date(t1));
 
       await saveSyncConfig(sharedConfig);
       const localBottleAtStart = createTestBottle({

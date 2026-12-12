@@ -2,12 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BottleRecord, SakeCategory } from '../types/sake';
 import {
   FoodPairingConsultInput,
-  AUTO_DISABLE_TASTE_SUMMARY_GROUP_THRESHOLD,
   MAX_ADDITIONAL_NOTE_CHARS,
   MAX_MEAL_DESCRIPTION_CHARS,
   OpenedBottlePreference,
   PAIRING_QUICK_PREFERENCE_CHIPS,
-  SUGGESTION_COUNT_OPTIONS,
   buildFoodPairingPromptFromSections,
   collectPairingSections,
   createInitialFoodPairingInput,
@@ -39,7 +37,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
   onClose,
 }) => {
   const [input, setInput] = useState<FoodPairingConsultInput>(() =>
-    createInitialFoodPairingInput(bottles)
+    createInitialFoodPairingInput()
   );
   const [showPromptPreview, setShowPromptPreview] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
@@ -50,12 +48,12 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
     const wasOpen = prevIsOpenRef.current;
     prevIsOpenRef.current = isOpen;
     if (!wasOpen && isOpen) {
-      setInput(createInitialFoodPairingInput(bottles));
+      setInput(createInitialFoodPairingInput());
       setShowPromptPreview(false);
       setCopied(false);
       setClipboardError(null);
     }
-  }, [isOpen, bottles]);
+  }, [isOpen]);
 
   const inventorySummary = useMemo(
     () => getInStockPairingInventorySummary(bottles),
@@ -67,9 +65,8 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
       collectPairingSections(bottles, {
         openedPreference: input.openedPreference,
         selectedCategories: input.selectedCategories,
-        includeTasteSummary: input.includeTasteSummary,
       }),
-    [bottles, input.openedPreference, input.selectedCategories, input.includeTasteSummary]
+    [bottles, input.openedPreference, input.selectedCategories]
   );
 
   const filteredSummary = useMemo(() => {
@@ -104,14 +101,12 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
     .map((segment) => segment.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim())
     .filter((segment) => segment.length > 0);
 
-  const initialInput = useMemo(() => createInitialFoodPairingInput(bottles), [bottles]);
+  const initialInput = useMemo(() => createInitialFoodPairingInput(), []);
   const isAtInitialState =
     input.mealDescription === initialInput.mealDescription &&
     input.openedPreference === initialInput.openedPreference &&
     input.selectedCategories.length === 0 &&
-    input.suggestionCount === initialInput.suggestionCount &&
-    input.additionalNote === initialInput.additionalNote &&
-    input.includeTasteSummary === initialInput.includeTasteSummary;
+    input.additionalNote === initialInput.additionalNote;
 
   const updateInput = (
     updater: (prev: FoodPairingConsultInput) => FoodPairingConsultInput
@@ -132,7 +127,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
   };
 
   const handleClear = () => {
-    setInput(createInitialFoodPairingInput(bottles));
+    setInput(createInitialFoodPairingInput());
     setShowPromptPreview(false);
     setCopied(false);
     setClipboardError(null);
@@ -263,38 +258,9 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
               </div>
               {!hasAnyOpenedBottles && (
                 <p className="text-[11px] text-stone-500">
-                  ※現在、在庫に開封済みのお酒がないため「こだわりなし」が選ばれています。
+                  ※現在、在庫に開封済みのお酒がないため「開封済みのみ」は選択できません。
                 </p>
               )}
-            </div>
-
-            {/* 提案本数 */}
-            <div className="space-y-1.5">
-              <span className="block text-[11px] font-bold text-stone-700">
-                提案してほしい本数
-              </span>
-              <div className="grid grid-cols-2 gap-2">
-                {SUGGESTION_COUNT_OPTIONS.map((count) => {
-                  const isSelected = input.suggestionCount === count;
-                  return (
-                    <button
-                      key={count}
-                      type="button"
-                      aria-pressed={isSelected}
-                      onClick={() =>
-                        updateInput((prev) => ({ ...prev, suggestionCount: count }))
-                      }
-                      className={`min-h-touch px-3 py-2 rounded-xl text-xs font-bold border transition ${
-                        isSelected
-                          ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
-                          : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
-                      }`}
-                    >
-                      {count === 3 ? '3本（おすすめ）' : '5本（じっくり比較）'}
-                    </button>
-                  );
-                })}
-              </div>
             </div>
 
             {/* 対象にするお酒の種類（任意） */}
@@ -404,27 +370,6 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
                 })}
               </div>
             </div>
-
-            {/* 文字数オプション（味わいの要約を含める） */}
-            <label className="min-h-touch flex items-start gap-2.5 p-3 bg-stone-50 border border-stone-200 rounded-2xl cursor-pointer hover:bg-stone-100/70 transition">
-              <input
-                type="checkbox"
-                checked={input.includeTasteSummary}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  updateInput((prev) => ({ ...prev, includeTasteSummary: checked }));
-                }}
-                className="mt-0.5 w-4 h-4 rounded border-stone-300 text-stone-900 focus:ring-stone-900 shrink-0"
-              />
-              <span className="text-xs leading-relaxed">
-                <span className="font-bold text-stone-900 block">
-                  味わいの要約を含める（精度アップ）
-                </span>
-                <span className="text-[11px] text-stone-600">
-                  「開封済みを優先」時は開封済み銘柄にのみ付与します（{AUTO_DISABLE_TASTE_SUMMARY_GROUP_THRESHOLD}銘柄以上の在庫では初期設定でオフにして文字数を抑えています）
-                </span>
-              </span>
-            </label>
           </section>
 
           {/* 3. 出力サマリー＆プレビュー */}
@@ -447,6 +392,16 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
                     : '対象 0 件'}
                 </span>
               </div>
+              {promptResult.ok && promptResult.tasteSummaryMode === 'short' && (
+                <p className="text-[11px] text-stone-600">
+                  ※プロンプト全体が長くなるため、味わいの要約を自動で短縮しています。
+                </p>
+              )}
+              {promptResult.ok && promptResult.tasteSummaryMode === 'omitted' && (
+                <p className="text-[11px] text-stone-600">
+                  ※対象銘柄数が多いため、味わいの要約を自動で省略してサイズを抑えています。
+                </p>
+              )}
             </div>
 
             {filteredSummary.totalGroups === 0 && (
@@ -466,7 +421,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
             {promptResult.ok && promptResult.isLongPrompt && (
               <div className="p-3 bg-amber-50 border border-amber-200 text-amber-950 text-xs rounded-xl leading-relaxed">
                 プロンプトが長めです（約 {promptResult.charCount.toLocaleString()} 文字）。
-                貼り付けが重い場合は「対象の種類」を絞る、「開封済みのみ」にする、または「味わいの要約を含める」をオフにすると短くできます。
+                貼り付けが重い場合は「対象の種類」を絞る、または「開封済みのみ」にすると短くできます。
               </div>
             )}
 
