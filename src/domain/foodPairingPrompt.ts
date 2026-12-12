@@ -16,14 +16,17 @@ export const OPENED_BOTTLE_PREFERENCES = [
 
 export type OpenedBottlePreference = (typeof OPENED_BOTTLE_PREFERENCES)[number];
 
-export const SUGGESTION_COUNT_OPTIONS = [3, 5] as const;
-export type SuggestionCountOption = (typeof SUGGESTION_COUNT_OPTIONS)[number];
+export const FIXED_SUGGESTION_COUNT = 5;
 
 export const MAX_MEAL_DESCRIPTION_CHARS = 500;
 export const MAX_ADDITIONAL_NOTE_CHARS = 200;
 export const MAX_TASTE_SUMMARY_CHARS = 45;
-export const AUTO_DISABLE_TASTE_SUMMARY_GROUP_THRESHOLD = 60;
+export const SHORT_TASTE_SUMMARY_CHARS = 20;
+export const PROMPT_AUTO_COMPACT_THRESHOLD = 20000;
 export const PROMPT_LENGTH_WARN_THRESHOLD = 25000;
+
+export const TASTE_SUMMARY_MODES = ['full', 'short', 'omitted'] as const;
+export type TasteSummaryMode = (typeof TASTE_SUMMARY_MODES)[number];
 
 export const PAIRING_QUICK_PREFERENCE_CHIPS = [
   'さっぱり合わせたい',
@@ -39,9 +42,7 @@ export interface FoodPairingConsultInput {
   mealDescription: string;
   openedPreference: OpenedBottlePreference;
   selectedCategories: SakeCategory[];
-  suggestionCount: SuggestionCountOption;
   additionalNote: string;
-  includeTasteSummary: boolean;
 }
 
 /**
@@ -86,6 +87,7 @@ export type BuildFoodPairingPromptResult =
       prompt: string;
       charCount: number;
       isLongPrompt: boolean;
+      tasteSummaryMode: TasteSummaryMode;
       summary: Omit<PairingInventorySummary, 'categoryBottleCounts'>;
       sections: PairingCategorySection[];
     }
@@ -106,12 +108,18 @@ function normalizeMultilineText(value: string): string {
     .trim();
 }
 
-function truncateTasteSummary(text: string): string {
+function truncateTasteSummary(
+  text: string,
+  maxChars: number = MAX_TASTE_SUMMARY_CHARS
+): string {
   const chars = Array.from(text);
-  if (chars.length <= MAX_TASTE_SUMMARY_CHARS) {
+  if (chars.length <= maxChars) {
     return text;
   }
-  return `${chars.slice(0, MAX_TASTE_SUMMARY_CHARS - 1).join('')}…`;
+  if (maxChars <= 1) {
+    return chars.slice(0, Math.max(0, maxChars)).join('');
+  }
+  return `${chars.slice(0, maxChars - 1).join('')}…`;
 }
 
 function getValidOpenedDate(bottle: BottleRecord): string | null {
@@ -337,17 +345,12 @@ export function getInStockPairingInventorySummary(
 /**
  * 相談フォームの初期入力状態を構築する純粋関数
  */
-export function createInitialFoodPairingInput(
-  bottles: BottleRecord[]
-): FoodPairingConsultInput {
-  const summary = getInStockPairingInventorySummary(bottles);
+export function createInitialFoodPairingInput(): FoodPairingConsultInput {
   return {
     mealDescription: '',
-    openedPreference: summary.openedBottles > 0 ? 'prefer_opened' : 'no_preference',
+    openedPreference: 'no_preference',
     selectedCategories: [],
-    suggestionCount: 3,
     additionalNote: '',
-    includeTasteSummary: summary.totalGroups < AUTO_DISABLE_TASTE_SUMMARY_GROUP_THRESHOLD,
   };
 }
 
@@ -384,11 +387,12 @@ export function collectPairingSections(
   options: {
     openedPreference: OpenedBottlePreference;
     selectedCategories: SakeCategory[];
-    includeTasteSummary: boolean;
+    includeTasteSummary?: boolean;
     todayDate?: string;
   }
 ): PairingCategorySection[] {
   const todayDate = options.todayDate ?? getTodayDateString();
+  const includeTasteSummary = options.includeTasteSummary ?? true;
   const selectedCategorySet =
     options.selectedCategories.length > 0 ? new Set(options.selectedCategories) : null;
 
@@ -478,7 +482,7 @@ export function collectPairingSections(
       unopenedCount,
       earliestOpenedDate,
       earliestOpenedDays,
-      tasteSummary: options.includeTasteSummary ? extractTasteSummary(sortedBottles) : null,
+      tasteSummary: includeTasteSummary ? extractTasteSummary(sortedBottles) : null,
     };
 
     const bucket = categoryBuckets.get(group.category);
@@ -546,8 +550,8 @@ function buildPairingGroupVolumeIdentityKey(group: PairingBottleGroup): string {
  */
 export function formatPairingGroupLine(
   group: PairingBottleGroup,
-  includeTasteSummary: boolean,
-  options: { includeVolume?: boolean } = {}
+  includeTasteSummary: boolean = true,
+  options: { includeVolume?: boolean; maxTasteChars?: number } = {}
 ): string {
   const statusTag = formatStatusTag(group);
   const statusSegment = statusTag ? ` [${statusTag}]` : '';
@@ -568,7 +572,13 @@ export function formatPairingGroupLine(
   }
 
   if (includeTasteSummary && group.tasteSummary !== null && group.tasteSummary.length > 0) {
-    segments.push(`味:${group.tasteSummary}`);
+    const tasteText =
+      options.maxTasteChars !== undefined
+        ? truncateTasteSummary(group.tasteSummary, options.maxTasteChars)
+        : group.tasteSummary;
+    if (tasteText.length > 0) {
+      segments.push(`味:${tasteText}`);
+    }
   }
 
   return segments.join('｜');
@@ -660,32 +670,28 @@ export function buildFoodPairingPromptFromSections(
   const additionalNoteSection =
     normalizedAdditionalNote.length > 0 ? `\n【追加希望】\n${normalizedAdditionalNote}\n` : '';
 
-  const shouldIncludeTasteForGroup = (group: PairingBottleGroup): boolean => {
-    if (!input.includeTasteSummary) {
-      return false;
-    }
-    if (input.openedPreference === 'prefer_opened' && openedBottles > 0 && group.openedCount === 0) {
-      return false;
-    }
-    return true;
-  };
+  const renderPrompt = (mode: TasteSummaryMode): string => {
+    const includeTaste = mode !== 'omitted';
+    const maxTasteChars = mode === 'short' ? SHORT_TASTE_SUMMARY_CHARS : undefined;
 
-  const sectionBlocks = sections.map((section) => {
-    const lines = section.groups.map((group) => {
-      const hasMultipleVolumes = (volumeIdentityCounts.get(buildPairingGroupVolumeIdentityKey(group)) ?? 0) >= 2;
-      return formatPairingGroupLine(group, shouldIncludeTasteForGroup(group), {
-        includeVolume: hasMultipleVolumes,
+    const sectionBlocks = sections.map((section) => {
+      const lines = section.groups.map((group) => {
+        const hasMultipleVolumes =
+          (volumeIdentityCounts.get(buildPairingGroupVolumeIdentityKey(group)) ?? 0) >= 2;
+        return formatPairingGroupLine(group, includeTaste, {
+          includeVolume: hasMultipleVolumes,
+          maxTasteChars,
+        });
       });
+      return `### ${section.category}（${section.groups.length}銘柄）\n${lines.join('\n')}`;
     });
-    return `### ${section.category}（${section.groups.length}銘柄）\n${lines.join('\n')}`;
-  });
 
-  const prompt = `ソムリエ・利酒師・バーテンダーの知識で、下記「今日の食事」に合うお酒を提案してください。
+    return `ソムリエ・利酒師・バーテンダーの知識で、下記「今日の食事」に合うお酒を提案してください。
 
 【ルール】
 1. 必ず下記「手持ち一覧」の銘柄だけから選ぶ（一覧外・買い足し提案禁止）。
 2. ${openedPreferenceInstruction}
-3. 提案数は${input.suggestionCount}本（合うものが少なければ合う分だけ）。該当が乏しければ正直に伝え次善候補と飲み方の工夫を挙げる。
+3. 提案数は${FIXED_SUGGESTION_COUNT}本（合うものが少なければ合う分だけ）。該当が乏しければ正直に伝え次善候補と飲み方の工夫を挙げる。
 4. 各提案は100字以内を目安に、誇張なく具体的にまとめる（銘柄名・状態／合う理由／飲み方・温度・割り方）。
 
 【今日の食事】
@@ -695,6 +701,33 @@ ${additionalNoteSection}
 ※状態印なし＝未開封1本、[開封…]＝開封済（括弧内は経過日数）
 
 ${sectionBlocks.join('\n\n')}`;
+  };
+
+  const hasAnyTasteSummary = sections.some((section) =>
+    section.groups.some(
+      (group) => group.tasteSummary !== null && group.tasteSummary.length > 0
+    )
+  );
+
+  let tasteSummaryMode: TasteSummaryMode = 'full';
+  let prompt = renderPrompt('full');
+
+  if (hasAnyTasteSummary && prompt.length > PROMPT_AUTO_COMPACT_THRESHOLD) {
+    const shortPrompt = renderPrompt('short');
+    if (
+      shortPrompt.length <= PROMPT_AUTO_COMPACT_THRESHOLD &&
+      shortPrompt.length < prompt.length
+    ) {
+      tasteSummaryMode = 'short';
+      prompt = shortPrompt;
+    } else {
+      const omittedPrompt = renderPrompt('omitted');
+      if (omittedPrompt.length < prompt.length) {
+        tasteSummaryMode = 'omitted';
+        prompt = omittedPrompt;
+      }
+    }
+  }
 
   const charCount = prompt.length;
 
@@ -703,6 +736,7 @@ ${sectionBlocks.join('\n\n')}`;
     prompt,
     charCount,
     isLongPrompt: charCount > PROMPT_LENGTH_WARN_THRESHOLD,
+    tasteSummaryMode,
     summary: {
       totalGroups,
       totalBottles,
@@ -726,7 +760,6 @@ export function buildFoodPairingPrompt(
   const sections = collectPairingSections(bottles, {
     openedPreference: input.openedPreference,
     selectedCategories: input.selectedCategories,
-    includeTasteSummary: input.includeTasteSummary,
     todayDate: options.todayDate,
   });
 

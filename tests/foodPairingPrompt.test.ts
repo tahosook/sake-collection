@@ -1,12 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import {
   OPENED_BOTTLE_PREFERENCES,
-  SUGGESTION_COUNT_OPTIONS,
+  FIXED_SUGGESTION_COUNT,
   MAX_MEAL_DESCRIPTION_CHARS,
   MAX_ADDITIONAL_NOTE_CHARS,
   MAX_TASTE_SUMMARY_CHARS,
-  AUTO_DISABLE_TASTE_SUMMARY_GROUP_THRESHOLD,
+  SHORT_TASTE_SUMMARY_CHARS,
+  PROMPT_AUTO_COMPACT_THRESHOLD,
   PROMPT_LENGTH_WARN_THRESHOLD,
+  TASTE_SUMMARY_MODES,
   PAIRING_QUICK_PREFERENCE_CHIPS,
   getInStockPairingInventorySummary,
   createInitialFoodPairingInput,
@@ -24,11 +26,9 @@ import { BottleRecord, SAKE_CATEGORIES, SakeCategory } from '../src/types/sake';
 
 const BASE_INPUT: FoodPairingConsultInput = {
   mealDescription: '鶏の唐揚げ、枝豆、冷奴',
-  openedPreference: 'prefer_opened',
+  openedPreference: 'no_preference',
   selectedCategories: [],
-  suggestionCount: 3,
   additionalNote: '',
-  includeTasteSummary: true,
 };
 
 function makeId(index: number): string {
@@ -777,13 +777,11 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
         { id: makeId(101) }
       );
 
-      const resWithTaste = buildFoodPairingPrompt([emojiBottle, fallbackBottle], {
-        ...BASE_INPUT,
-        openedPreference: 'prefer_opened',
-      });
+      const resWithTaste = buildFoodPairingPrompt([emojiBottle, fallbackBottle], BASE_INPUT);
       expect(resWithTaste.ok).toBe(true);
       if (!resWithTaste.ok) return;
 
+      expect(resWithTaste.tasteSummaryMode).toBe('full');
       const expectedTruncated = `${'🍶'.repeat(MAX_TASTE_SUMMARY_CHARS - 1)}…`;
       expect(resWithTaste.prompt).toContain(
         `- サロゲート 銘柄 テスト｜改行 蔵元｜味:${expectedTruncated}`
@@ -796,14 +794,16 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       const emojiGroup = resWithTaste.sections[0]!.groups[0]!;
       expect(Array.from(emojiGroup.tasteSummary ?? '')).toHaveLength(MAX_TASTE_SUMMARY_CHARS);
 
-      const resWithoutTaste = buildFoodPairingPrompt([emojiBottle, fallbackBottle], {
-        ...BASE_INPUT,
-        includeTasteSummary: false,
+      const shortenedLine = formatPairingGroupLine(emojiGroup, true, {
+        maxTasteChars: SHORT_TASTE_SUMMARY_CHARS,
       });
-      expect(resWithoutTaste.ok).toBe(true);
-      if (!resWithoutTaste.ok) return;
-      expect(resWithoutTaste.prompt).not.toContain('｜味:');
-      expect(resWithoutTaste.charCount).toBeLessThan(resWithTaste.charCount);
+      expect(shortenedLine).toBe(
+        `- サロゲート 銘柄 テスト｜改行 蔵元｜味:${'🍶'.repeat(SHORT_TASTE_SUMMARY_CHARS - 1)}…`
+      );
+
+      const omittedLine = formatPairingGroupLine(emojiGroup, false);
+      expect(omittedLine).toBe('- サロゲート 銘柄 テスト｜改行 蔵元');
+      expect(omittedLine).not.toContain('｜味:');
     });
   });
 
@@ -845,9 +845,10 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       ).toMatchObject({ ok: false, reason: 'no_matching_bottles' });
     });
 
-    it('openedPreference 4パターンで異なる指示・100字以内目安・追加希望・固定部軽量化が機能すること', () => {
+    it('openedPreference 4パターンで異なる指示・5本固定・全銘柄への味わい要約付与・追加希望・固定部軽量化が機能すること', () => {
       expect(OPENED_BOTTLE_PREFERENCES).toEqual(['prefer_opened', 'opened_only', 'no_preference']);
-      expect(SUGGESTION_COUNT_OPTIONS).toEqual([3, 5]);
+      expect(FIXED_SUGGESTION_COUNT).toBe(5);
+      expect(TASTE_SUMMARY_MODES).toEqual(['full', 'short', 'omitted']);
 
       const mixedBottles = [
         createNewBottle(
@@ -884,19 +885,18 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       const r1 = buildFoodPairingPrompt(mixedBottles, {
         ...BASE_INPUT,
         openedPreference: 'prefer_opened',
-        suggestionCount: 5,
         additionalNote: 'さっぱり合わせたい',
       });
       expect(r1.ok).toBe(true);
       if (r1.ok) {
         expect(r1.prompt).toContain('[開封…]');
-        expect(r1.prompt).toContain('5本');
+        expect(r1.prompt).toContain('提案数は5本');
         expect(r1.prompt).toContain('100字以内');
         expect(r1.prompt).toContain('さっぱり合わせたい');
         expect(r1.prompt).toContain('【追加希望】');
-        // prefer_opened で開封済みがある場合は未開封のみグループの味わい要約を省略
+        // 開封済み限定制限を外したため、prefer_opened でも開封・未開封双方に味わいが付くこと
         expect(r1.prompt).toContain('開封側の味わい');
-        expect(r1.prompt).not.toContain('未開封側の味わい');
+        expect(r1.prompt).toContain('未開封側の味わい');
       }
 
       const r2 = buildFoodPairingPrompt(sampleAllUnopened, {
@@ -906,6 +906,7 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       expect(r2.ok).toBe(true);
       if (r2.ok) {
         expect(r2.prompt).toContain('すべて未開封');
+        expect(r2.prompt).toContain('提案数は5本');
         expect(r2.prompt).not.toContain('【追加希望】');
         // 固定部サイズの上限（480字以下）検証
         const fixedHeaderEnd = r2.prompt.indexOf('### 日本酒');
@@ -929,26 +930,19 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       expect(r4.ok).toBe(true);
       if (r4.ok) {
         expect(r4.prompt).toContain('開封済み・未開封を問わず');
+        expect(r4.prompt).toContain('提案数は5本');
         expect(r4.prompt).toContain('開封側の味わい');
         expect(r4.prompt).toContain('未開封側の味わい');
       }
     });
 
-    it('createInitialFoodPairingInput が60銘柄以上で味わい要約を自動OFFにし、toggleQuickPreferenceChip が動作すること', () => {
-      expect(AUTO_DISABLE_TASTE_SUMMARY_GROUP_THRESHOLD).toBe(60);
-      expect(createInitialFoodPairingInput(sampleOneOpened).openedPreference).toBe('prefer_opened');
-      expect(createInitialFoodPairingInput(sampleOneOpened).includeTasteSummary).toBe(true);
-      expect(createInitialFoodPairingInput(sampleAllUnopened).openedPreference).toBe('no_preference');
-      expect(createInitialFoodPairingInput([]).openedPreference).toBe('no_preference');
-
-      const groups59 = Array.from({ length: 59 }, (_, i) =>
-        createNewBottle({ name: `閾値手前_${i}`, category: '日本酒', status: 'unopened' }, { id: makeId(200 + i) })
-      );
-      const groups60 = Array.from({ length: 60 }, (_, i) =>
-        createNewBottle({ name: `閾値到達_${i}`, category: '日本酒', status: 'unopened' }, { id: makeId(300 + i) })
-      );
-      expect(createInitialFoodPairingInput(groups59).includeTasteSummary).toBe(true);
-      expect(createInitialFoodPairingInput(groups60).includeTasteSummary).toBe(false);
+    it('createInitialFoodPairingInput が初期値として no_preference を返し、toggleQuickPreferenceChip が動作すること', () => {
+      expect(createInitialFoodPairingInput()).toEqual({
+        mealDescription: '',
+        openedPreference: 'no_preference',
+        selectedCategories: [],
+        additionalNote: '',
+      });
 
       const chip1 = PAIRING_QUICK_PREFERENCE_CHIPS[0];
       const chip2 = PAIRING_QUICK_PREFERENCE_CHIPS[1];
@@ -1024,50 +1018,71 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       return bottles;
     }
 
-    it('180銘柄（計220本）が欠落なく出力され、要約ON(prefer_opened)でも12000字未満に大幅圧縮されること', () => {
+    it('180銘柄（計220本）が欠落なく出力され、全銘柄に通常長の味わい要約が付き、自動圧縮閾値内に収まること', () => {
       const inventory180 = buildSyntheticInventory(180);
       expect(inventory180.length).toBe(220);
 
-      const resWithTaste = buildFoodPairingPrompt(inventory180, BASE_INPUT, {
+      const res = buildFoodPairingPrompt(inventory180, BASE_INPUT, {
         todayDate: '2026-11-29',
       });
-      expect(resWithTaste.ok).toBe(true);
-      if (!resWithTaste.ok) return;
-
-      expect(resWithTaste.summary.totalGroups).toBe(180);
-      expect(resWithTaste.summary.totalBottles).toBe(220);
-      expect(resWithTaste.charCount).toBeLessThan(12000);
-      expect(resWithTaste.isLongPrompt).toBe(false);
-
-      // 最初・中間・最後の銘柄まで無断切り捨てなしで含まれること
-      for (let i = 1; i <= 180; i++) {
-        expect(resWithTaste.prompt).toContain(`大規模検証銘柄_${String(i).padStart(3, '0')}`);
-      }
-
-      const resWithoutTaste = buildFoodPairingPrompt(
-        inventory180,
-        { ...BASE_INPUT, includeTasteSummary: false },
-        { todayDate: '2026-11-29' }
-      );
-      expect(resWithoutTaste.ok).toBe(true);
-      if (!resWithoutTaste.ok) return;
-      expect(resWithoutTaste.charCount).toBeLessThan(resWithTaste.charCount);
-    });
-
-    it('ソフト上限（25,000字）を超過する超大規模在庫でも isLongPrompt: true となり、全銘柄が欠落なく出力されること', () => {
-      const inventory650 = buildSyntheticInventory(650);
-      const res = buildFoodPairingPrompt(
-        inventory650,
-        { ...BASE_INPUT, openedPreference: 'no_preference' },
-        { todayDate: '2026-11-29' }
-      );
       expect(res.ok).toBe(true);
       if (!res.ok) return;
 
-      expect(res.summary.totalGroups).toBe(650);
+      expect(res.summary.totalGroups).toBe(180);
+      expect(res.summary.totalBottles).toBe(220);
+      expect(res.tasteSummaryMode).toBe('full');
+      expect(res.charCount).toBeLessThanOrEqual(PROMPT_AUTO_COMPACT_THRESHOLD);
+      expect(res.isLongPrompt).toBe(false);
+
+      // 開封・未開封を問わず全180銘柄が含まれ、味わい要約も付与されること
+      for (let i = 1; i <= 180; i++) {
+        expect(res.prompt).toContain(`大規模検証銘柄_${String(i).padStart(3, '0')}`);
+      }
+      expect(res.prompt).toContain('｜味:');
+    });
+
+    it('プロンプト長が閾値を超える場合は自動で味わい要約を短縮（short）または省略（omitted）してサイズ内に収めること', () => {
+      const inventory290 = buildSyntheticInventory(290);
+      const resShort = buildFoodPairingPrompt(inventory290, BASE_INPUT, {
+        todayDate: '2026-11-29',
+      });
+      expect(resShort.ok).toBe(true);
+      if (!resShort.ok) return;
+
+      expect(resShort.summary.totalGroups).toBe(290);
+      expect(resShort.tasteSummaryMode).toBe('short');
+      expect(resShort.charCount).toBeLessThanOrEqual(PROMPT_AUTO_COMPACT_THRESHOLD);
+      expect(resShort.prompt).toContain('｜味:');
+
+      const inventory480 = buildSyntheticInventory(480);
+      const resOmitted = buildFoodPairingPrompt(inventory480, BASE_INPUT, {
+        todayDate: '2026-11-29',
+      });
+      expect(resOmitted.ok).toBe(true);
+      if (!resOmitted.ok) return;
+
+      expect(resOmitted.summary.totalGroups).toBe(480);
+      expect(resOmitted.tasteSummaryMode).toBe('omitted');
+      expect(resOmitted.charCount).toBeLessThanOrEqual(PROMPT_AUTO_COMPACT_THRESHOLD);
+      expect(resOmitted.prompt).not.toContain('｜味:');
+      for (let i = 1; i <= 480; i++) {
+        expect(resOmitted.prompt).toContain(`大規模検証銘柄_${String(i).padStart(3, '0')}`);
+      }
+    });
+
+    it('省略後もソフト上限（25,000字）を超過する超大規模在庫では isLongPrompt: true となり、全銘柄が欠落なく出力されること', () => {
+      const inventory1050 = buildSyntheticInventory(1050);
+      const res = buildFoodPairingPrompt(inventory1050, BASE_INPUT, {
+        todayDate: '2026-11-29',
+      });
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+
+      expect(res.summary.totalGroups).toBe(1050);
+      expect(res.tasteSummaryMode).toBe('omitted');
       expect(res.charCount).toBeGreaterThan(PROMPT_LENGTH_WARN_THRESHOLD);
       expect(res.isLongPrompt).toBe(true);
-      for (let i = 1; i <= 650; i++) {
+      for (let i = 1; i <= 1050; i++) {
         expect(res.prompt).toContain(`大規模検証銘柄_${String(i).padStart(3, '0')}`);
       }
     });
@@ -1083,7 +1098,7 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       );
       expect(excludedSample.length).toBeGreaterThan(0);
 
-      const input = createInitialFoodPairingInput(SAMPLE_BOTTLES);
+      const input = createInitialFoodPairingInput();
       const res = buildFoodPairingPrompt(
         SAMPLE_BOTTLES,
         { ...input, mealDescription: '刺身盛り合わせ、焼き鳥（塩）' },
@@ -1128,8 +1143,6 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
           mealDescription: 'すき焼き',
           openedPreference: 'opened_only',
           selectedCategories: ['日本酒', 'ワイン'],
-          suggestionCount: 5,
-          includeTasteSummary: false,
         },
         {
           ...BASE_INPUT,
@@ -1145,7 +1158,6 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
         const sections = collectPairingSections(SAMPLE_BOTTLES, {
           openedPreference: input.openedPreference,
           selectedCategories: input.selectedCategories,
-          includeTasteSummary: input.includeTasteSummary,
           todayDate: '2026-11-29',
         });
         const fromSections = buildFoodPairingPromptFromSections(sections, input);
