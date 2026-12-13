@@ -16,6 +16,13 @@ export const OPENED_BOTTLE_PREFERENCES = [
 
 export type OpenedBottlePreference = (typeof OPENED_BOTTLE_PREFERENCES)[number];
 
+export const REFERENCE_PRICE_FILTER_OPTIONS = ['all', 'under_5000'] as const;
+export type ReferencePriceFilter = (typeof REFERENCE_PRICE_FILTER_OPTIONS)[number];
+export const REFERENCE_PRICE_UNDER_5000_LIMIT_YEN = 5000;
+
+export const NO_MATCHING_BOTTLES_MESSAGE =
+  '条件に一致するお酒がありません。種類の選択・相場目安の価格帯・「開封済みの扱い」を見直してください。';
+
 export const FIXED_SUGGESTION_COUNT = 5;
 
 export const MAX_MEAL_DESCRIPTION_CHARS = 500;
@@ -41,6 +48,7 @@ export const PAIRING_QUICK_PREFERENCE_CHIPS = [
 export interface FoodPairingConsultInput {
   mealDescription: string;
   openedPreference: OpenedBottlePreference;
+  referencePriceFilter: ReferencePriceFilter;
   selectedCategories: SakeCategory[];
   additionalNote: string;
 }
@@ -349,6 +357,7 @@ export function createInitialFoodPairingInput(): FoodPairingConsultInput {
   return {
     mealDescription: '',
     openedPreference: 'no_preference',
+    referencePriceFilter: 'all',
     selectedCategories: [],
     additionalNote: '',
   };
@@ -379,6 +388,22 @@ export function toggleQuickPreferenceChip(currentNote: string, chip: string): st
   return candidate;
 }
 
+function matchesReferencePriceFilter(
+  bottle: BottleRecord,
+  filter: ReferencePriceFilter
+): boolean {
+  if (filter === 'all') {
+    return true;
+  }
+  const estimated = bottle.referencePrice?.estimatedPriceYen;
+  return (
+    typeof estimated === 'number' &&
+    Number.isFinite(estimated) &&
+    estimated >= 0 &&
+    estimated < REFERENCE_PRICE_UNDER_5000_LIMIT_YEN
+  );
+}
+
 /**
  * 在庫ボトルを絞り込み・グループ集約し、プライバシー遮断済みセクション配列を返す純粋関数
  */
@@ -386,6 +411,7 @@ export function collectPairingSections(
   bottles: BottleRecord[],
   options: {
     openedPreference: OpenedBottlePreference;
+    referencePriceFilter?: ReferencePriceFilter;
     selectedCategories: SakeCategory[];
     includeTasteSummary?: boolean;
     todayDate?: string;
@@ -393,12 +419,16 @@ export function collectPairingSections(
 ): PairingCategorySection[] {
   const todayDate = options.todayDate ?? getTodayDateString();
   const includeTasteSummary = options.includeTasteSummary ?? true;
+  const referencePriceFilter = options.referencePriceFilter ?? 'all';
   const selectedCategorySet =
     options.selectedCategories.length > 0 ? new Set(options.selectedCategories) : null;
 
   const filtered = bottles.filter((bottle) => {
     if (!isInStockBottle(bottle)) return false;
     if (options.openedPreference === 'opened_only' && bottle.status !== 'opened') {
+      return false;
+    }
+    if (!matchesReferencePriceFilter(bottle, referencePriceFilter)) {
       return false;
     }
     if (selectedCategorySet !== null && !selectedCategorySet.has(bottle.category)) {
@@ -641,7 +671,7 @@ export function buildFoodPairingPromptFromSections(
     return {
       ok: false,
       reason: 'no_matching_bottles',
-      message: '条件に一致するお酒がありません。種類の選択や「開封済みの扱い」を見直してください。',
+      message: NO_MATCHING_BOTTLES_MESSAGE,
     };
   }
 
@@ -759,6 +789,7 @@ export function buildFoodPairingPrompt(
 
   const sections = collectPairingSections(bottles, {
     openedPreference: input.openedPreference,
+    referencePriceFilter: input.referencePriceFilter,
     selectedCategories: input.selectedCategories,
     todayDate: options.todayDate,
   });
