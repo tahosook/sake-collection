@@ -4,8 +4,11 @@ import {
   FoodPairingConsultInput,
   MAX_ADDITIONAL_NOTE_CHARS,
   MAX_MEAL_DESCRIPTION_CHARS,
+  NO_MATCHING_BOTTLES_MESSAGE,
   OpenedBottlePreference,
   PAIRING_QUICK_PREFERENCE_CHIPS,
+  REFERENCE_PRICE_FILTER_OPTIONS,
+  ReferencePriceFilter,
   buildFoodPairingPromptFromSections,
   collectPairingSections,
   createInitialFoodPairingInput,
@@ -30,6 +33,11 @@ const OPENED_PREFERENCE_OPTIONS: Array<{
   { value: 'opened_only', label: '開封済みのみ' },
   { value: 'no_preference', label: 'こだわりなし' },
 ];
+
+const REFERENCE_PRICE_FILTER_LABELS: Record<ReferencePriceFilter, string> = {
+  all: '指定なし',
+  under_5000: '5,000円未満',
+};
 
 export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = ({
   isOpen,
@@ -64,9 +72,15 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
     () =>
       collectPairingSections(bottles, {
         openedPreference: input.openedPreference,
+        referencePriceFilter: input.referencePriceFilter,
         selectedCategories: input.selectedCategories,
       }),
-    [bottles, input.openedPreference, input.selectedCategories]
+    [
+      bottles,
+      input.openedPreference,
+      input.referencePriceFilter,
+      input.selectedCategories,
+    ]
   );
 
   const filteredSummary = useMemo(() => {
@@ -105,6 +119,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
   const isAtInitialState =
     input.mealDescription === initialInput.mealDescription &&
     input.openedPreference === initialInput.openedPreference &&
+    input.referencePriceFilter === initialInput.referencePriceFilter &&
     input.selectedCategories.length === 0 &&
     input.additionalNote === initialInput.additionalNote;
 
@@ -263,6 +278,38 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
               )}
             </div>
 
+            {/* 相場目安 */}
+            <div className="space-y-1.5">
+              <span className="block text-[11px] font-bold text-stone-700">
+                相場目安
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                {REFERENCE_PRICE_FILTER_OPTIONS.map((option) => {
+                  const isSelected = input.referencePriceFilter === option;
+                  return (
+                    <button
+                      key={option}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() =>
+                        updateInput((prev) => ({
+                          ...prev,
+                          referencePriceFilter: option,
+                        }))
+                      }
+                      className={`min-h-touch px-3 py-2 rounded-xl text-xs font-bold border transition ${
+                        isSelected
+                          ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
+                          : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
+                      }`}
+                    >
+                      {REFERENCE_PRICE_FILTER_LABELS[option]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* 対象にするお酒の種類（任意） */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
@@ -406,7 +453,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
 
             {filteredSummary.totalGroups === 0 && (
               <div className="p-3 bg-rose-50 border border-rose-200 text-rose-900 text-xs rounded-xl font-medium">
-                条件に一致するお酒がありません。種類の選択や「開封済みの扱い」を見直してください。
+                {NO_MATCHING_BOTTLES_MESSAGE}
               </div>
             )}
 

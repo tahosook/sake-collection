@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   OPENED_BOTTLE_PREFERENCES,
+  REFERENCE_PRICE_FILTER_OPTIONS,
+  REFERENCE_PRICE_UNDER_5000_LIMIT_YEN,
   FIXED_SUGGESTION_COUNT,
   MAX_MEAL_DESCRIPTION_CHARS,
   MAX_ADDITIONAL_NOTE_CHARS,
@@ -27,6 +29,7 @@ import { BottleRecord, SAKE_CATEGORIES, SakeCategory } from '../src/types/sake';
 const BASE_INPUT: FoodPairingConsultInput = {
   mealDescription: '鶏の唐揚げ、枝豆、冷奴',
   openedPreference: 'no_preference',
+  referencePriceFilter: 'all',
   selectedCategories: [],
   additionalNote: '',
 };
@@ -149,6 +152,153 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       expect(resCategoryOnly.prompt).toContain('開封ワイン');
       expect(resCategoryOnly.prompt).not.toContain('開封日本酒');
       expect(resCategoryOnly.prompt).not.toContain('未開封日本酒');
+    });
+
+    it('referencePriceFilter: under_5000 で相場目安5,000円未満のみを対象とし、未設定・5,000円以上を除外し、金額自体はプロンプトに出さないこと', () => {
+      expect(REFERENCE_PRICE_FILTER_OPTIONS).toEqual(['all', 'under_5000']);
+      expect(REFERENCE_PRICE_UNDER_5000_LIMIT_YEN).toBe(5000);
+
+      const bottles = [
+        createNewBottle(
+          {
+            name: '境界未満_未開封日本酒',
+            category: '日本酒',
+            status: 'unopened',
+            referencePrice: {
+              estimatedPriceYen: 4999,
+              fetchedDate: '2026-12-01',
+              estimationBasis: 'market',
+            },
+          },
+          { id: makeId(23) }
+        ),
+        createNewBottle(
+          {
+            name: '対象内_開封ワイン',
+            category: 'ワイン',
+            status: 'opened',
+            openedDate: '2026-11-25',
+            referencePrice: {
+              estimatedPriceYen: 3200,
+              fetchedDate: '2026-12-01',
+              estimationBasis: 'inferred',
+              note: '定価換算',
+            },
+          },
+          { id: makeId(24) }
+        ),
+        createNewBottle(
+          {
+            name: '境界除外_上限ちょうど',
+            category: '日本酒',
+            status: 'opened',
+            openedDate: '2026-11-20',
+            referencePrice: {
+              estimatedPriceYen: 5000,
+              fetchedDate: '2026-12-01',
+            },
+          },
+          { id: makeId(25) }
+        ),
+        createNewBottle(
+          {
+            name: '未設定_null_購入価格のみあり',
+            category: '日本酒',
+            status: 'opened',
+            openedDate: '2026-11-20',
+            purchaseInfo: {
+              purchaseDate: '2026-11-01',
+              purchasePlace: 'テスト店',
+              purchasePriceYen: 3000,
+            },
+            referencePrice: null,
+          },
+          { id: makeId(26) }
+        ),
+        createNewBottle(
+          {
+            name: '未設定_金額null',
+            category: 'ワイン',
+            status: 'unopened',
+            referencePrice: {
+              estimatedPriceYen: null,
+              fetchedDate: '2026-12-01',
+            },
+          },
+          { id: makeId(27) }
+        ),
+      ];
+
+      // 指定なし（all）は全5本対象
+      const resAll = buildFoodPairingPrompt(
+        bottles,
+        { ...BASE_INPUT, referencePriceFilter: 'all' },
+        { todayDate: '2026-11-29' }
+      );
+      expect(resAll.ok).toBe(true);
+      if (resAll.ok) {
+        expect(resAll.summary.totalBottles).toBe(5);
+      }
+
+      // 5,000円未満のみ（4999円・3200円の2本のみ）
+      const resUnder5000 = buildFoodPairingPrompt(
+        bottles,
+        { ...BASE_INPUT, referencePriceFilter: 'under_5000' },
+        { todayDate: '2026-11-29' }
+      );
+      expect(resUnder5000.ok).toBe(true);
+      if (!resUnder5000.ok) return;
+
+      expect(resUnder5000.summary.totalBottles).toBe(2);
+      expect(resUnder5000.prompt).toContain('境界未満_未開封日本酒');
+      expect(resUnder5000.prompt).toContain('対象内_開封ワイン');
+      expect(resUnder5000.prompt).not.toContain('境界除外_上限ちょうど');
+      expect(resUnder5000.prompt).not.toContain('未設定_null_購入価格のみあり');
+      expect(resUnder5000.prompt).not.toContain('未設定_金額null');
+      // 相場目安の金額そのものや価格帯フィルター文言がプロンプトに混入しないこと
+      expect(resUnder5000.prompt).not.toContain('4999');
+      expect(resUnder5000.prompt).not.toContain('3200');
+      expect(resUnder5000.prompt).not.toContain('5000');
+      expect(resUnder5000.prompt).not.toContain('5,000');
+      expect(resUnder5000.prompt).not.toContain('定価換算');
+
+      // 種類・開封済みの扱いとの組み合わせ
+      const resCombined = buildFoodPairingPrompt(
+        bottles,
+        {
+          ...BASE_INPUT,
+          openedPreference: 'opened_only',
+          referencePriceFilter: 'under_5000',
+          selectedCategories: ['ワイン'],
+        },
+        { todayDate: '2026-11-29' }
+      );
+      expect(resCombined.ok).toBe(true);
+      if (resCombined.ok) {
+        expect(resCombined.summary.totalBottles).toBe(1);
+        expect(resCombined.prompt).toContain('対象内_開封ワイン');
+        expect(resCombined.prompt).not.toContain('境界未満_未開封日本酒');
+      }
+
+      // 組み合わせ結果が0件のとき、reason: no_matching_bottles と非空の案内メッセージが返ること
+      const resEmpty = buildFoodPairingPrompt(
+        bottles,
+        {
+          ...BASE_INPUT,
+          openedPreference: 'opened_only',
+          referencePriceFilter: 'under_5000',
+          selectedCategories: ['日本酒'],
+        },
+        { todayDate: '2026-11-29' }
+      );
+      expect(resEmpty).toMatchObject({
+        ok: false,
+        reason: 'no_matching_bottles',
+      });
+      if (!resEmpty.ok) {
+        expect(typeof resEmpty.message).toBe('string');
+        expect(resEmpty.message.trim().length).toBeGreaterThan(0);
+      }
     });
   });
 
@@ -936,10 +1086,11 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
       }
     });
 
-    it('createInitialFoodPairingInput が初期値として no_preference を返し、toggleQuickPreferenceChip が動作すること', () => {
+    it('createInitialFoodPairingInput が初期値として no_preference と referencePriceFilter: all を返し、toggleQuickPreferenceChip が動作すること', () => {
       expect(createInitialFoodPairingInput()).toEqual({
         mealDescription: '',
         openedPreference: 'no_preference',
+        referencePriceFilter: 'all',
         selectedCategories: [],
         additionalNote: '',
       });
@@ -1142,6 +1293,7 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
           ...BASE_INPUT,
           mealDescription: 'すき焼き',
           openedPreference: 'opened_only',
+          referencePriceFilter: 'under_5000',
           selectedCategories: ['日本酒', 'ワイン'],
         },
         {
@@ -1157,6 +1309,7 @@ describe('foodPairingPrompt ドメインロジックテスト', () => {
         });
         const sections = collectPairingSections(SAMPLE_BOTTLES, {
           openedPreference: input.openedPreference,
+          referencePriceFilter: input.referencePriceFilter,
           selectedCategories: input.selectedCategories,
           todayDate: '2026-11-29',
         });
