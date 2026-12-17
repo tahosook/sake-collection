@@ -200,7 +200,6 @@ export async function exportBackupBlob(
 
   if (currentChunkStrings.length > 0) {
     photoBlobParts.push(new Blob(currentChunkStrings, { type: 'application/json' }));
-    currentChunkStrings = [];
   }
 
   const normalizedBottles: BottleRecord[] = [];

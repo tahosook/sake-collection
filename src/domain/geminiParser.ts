@@ -980,7 +980,7 @@ export function mergeGeminiPayloadIntoBottle<T extends CreateBottleInput | Bottl
   }
 
   // 7. sources
-  let mergedSources: DescriptionSource[] = [];
+  let mergedSources: DescriptionSource[];
   if (shouldOverwrite('sources')) {
     mergedSources = payload.sources ? [...payload.sources] : [];
   } else {
@@ -988,7 +988,7 @@ export function mergeGeminiPayloadIntoBottle<T extends CreateBottleInput | Bottl
   }
 
   // 8. referencePrice（購入価格 purchasePriceYen とは完全に別フィールド）
-  let mergedReferencePrice: ReferencePriceInfo | null = null;
+  let mergedReferencePrice: ReferencePriceInfo | null;
   if (shouldOverwrite('referencePrice')) {
     mergedReferencePrice = payload.referencePrice ? { ...payload.referencePrice } : null;
   } else {

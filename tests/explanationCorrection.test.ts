@@ -812,6 +812,7 @@ describe('explanationCorrection ドメインロジックテスト', () => {
     it('URL入力に戻って別URLでプロンプトを再生成した場合、古い jsonText・proposal・parseFailure が消去されること', () => {
       // 1. URL-A でプロンプト生成
       let state = createInitialCorrectionFlowState();
+      expect(state.step).toBe('input_url');
       state = transitionCorrectionOnPromptGenerated({
         submittedUrls: ['https://a.example.com/item'],
         generatedPrompt: 'PROMPT_A',

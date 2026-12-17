@@ -22,6 +22,9 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
+      // React 18（React Compiler 未使用）の既存設計を維持するため、Compiler 前提の 2 ルールのみ無効化
+      'react-hooks/refs': 'off',
+      'react-hooks/set-state-in-effect': 'off',
       'react-refresh/only-export-components': [
         'warn',
         { allowConstantExport: true },
@@ -67,6 +70,8 @@ export default tseslint.config(
       'no-undef': 'error',
       'no-redeclare': 'error',
       'no-unreachable': 'error',
+      // gas/Code.gs の ES5 スタイル事前初期化を維持（本番 GAS 無変更を保つ）
+      'no-useless-assignment': 'off',
     },
   }
 );

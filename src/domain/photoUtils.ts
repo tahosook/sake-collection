@@ -283,8 +283,8 @@ export async function processImageFileToPhotoRecord(
   const photoId = options.photoId ?? generateUuid();
   const nowIso = options.nowIso ?? new Date().toISOString();
 
-  let origWidth = 0;
-  let origHeight = 0;
+  let origWidth: number;
+  let origHeight: number;
   let sourceImage: ImageBitmap | HTMLImageElement;
 
   // 1. 画像デコード（createImageBitmap を優先使用して EXIF Orientation を自動補正）
@@ -370,8 +370,8 @@ export async function cropPhotoRecordToNewPhotoRecord(
   const nowIso = options.nowIso ?? new Date().toISOString();
 
   let sourceImage: ImageBitmap | HTMLImageElement;
-  let sourceW = 0;
-  let sourceH = 0;
+  let sourceW: number;
+  let sourceH: number;
 
   // 1. 画像デコード (Data URL から)
   if (typeof document !== 'undefined') {
