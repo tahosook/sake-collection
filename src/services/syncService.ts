@@ -325,7 +325,7 @@ async function postToGas<TRequest, TResponse>(gasUrl: string, payload: TRequest)
     });
   } catch (err) {
     if (isOfflineOrNetworkError(err)) {
-      throw new Error(OFFLINE_SYNC_ERROR_MESSAGE);
+      throw new Error(OFFLINE_SYNC_ERROR_MESSAGE, { cause: err });
     }
     throw err;
   }
