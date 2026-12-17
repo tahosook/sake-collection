@@ -22,7 +22,7 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
-      // React 18（React Compiler 未使用）の既存設計を維持するため、Compiler 前提の 2 ルールのみ無効化
+      // React 19（React Compiler 未使用）の既存設計を維持するため、Compiler 前提の 2 ルールのみ無効化
       'react-hooks/refs': 'off',
       'react-hooks/set-state-in-effect': 'off',
       'react-refresh/only-export-components': [
