@@ -57,7 +57,7 @@ export const ReferencePriceDisplay: React.FC<ReferencePriceDisplayProps> = ({
           <div
             className={
               isInferred
-                ? 'text-[11px] text-orange-950 bg-orange-50/80 border border-orange-200/70 rounded px-2 py-1'
+                ? 'text-[11px] text-orange-950 bg-orange-50/80 border border-orange-200/70 rounded-sm px-2 py-1'
                 : 'text-[11px] text-stone-500'
             }
           >

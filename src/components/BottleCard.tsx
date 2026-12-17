@@ -45,7 +45,7 @@ export const BottleCard: React.FC<BottleCardProps> = ({
       }}
       disabled={selectionMode && !isSelectable}
       aria-pressed={selectionMode && isSingle && isSelectable ? isSelected : undefined}
-      className={`flex flex-col text-left bg-white rounded-2xl overflow-hidden border shadow-sm hover:shadow transition w-full min-h-touch group ${buttonStateClass}`}
+      className={`flex flex-col text-left bg-white rounded-2xl overflow-hidden border shadow-xs hover:shadow-sm transition w-full min-h-touch group ${buttonStateClass}`}
     >
       {/* 写真エリアまたはプレースホルダー */}
       <div className="relative aspect-[3/4] w-full bg-stone-100 overflow-hidden flex items-center justify-center">
@@ -72,7 +72,7 @@ export const BottleCard: React.FC<BottleCardProps> = ({
 
         {/* 状態バッジ (左上) */}
         <div className="absolute top-2 left-2 flex gap-1 items-center">
-          <StatusBadge status={group.priorityStatus} className="shadow-sm" />
+          <StatusBadge status={group.priorityStatus} className="shadow-xs" />
         </div>
 
         {/* 右上表示: 通常モードは本数バッジ、選択モードは選択状態インジケータ */}
@@ -85,7 +85,7 @@ export const BottleCard: React.FC<BottleCardProps> = ({
         {selectionMode && isSelectable && isSingle && (
           <div className="absolute top-2 right-2">
             <span
-              className={`w-6 h-6 rounded-full flex items-center justify-center shadow-sm transition ${
+              className={`w-6 h-6 rounded-full flex items-center justify-center shadow-xs transition ${
                 isSelected
                   ? 'bg-emerald-600 text-white'
                   : 'bg-white/90 border-2 border-stone-400 text-transparent'
@@ -100,14 +100,14 @@ export const BottleCard: React.FC<BottleCardProps> = ({
         {selectionMode && isSelectable && !isSingle && (
           <div className="absolute top-2 right-2">
             {selectedCount > 0 ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-600 text-white shadow-sm">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-600 text-white shadow-xs">
                 <CheckIcon className="w-3.5 h-3.5" />
                 <span>
                   {selectedCount}/{unopenedCount}選択
                 </span>
               </span>
             ) : (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-white/95 text-stone-700 border border-stone-300 shadow-sm">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-white/95 text-stone-700 border border-stone-300 shadow-xs">
                 未開封{unopenedCount}本
               </span>
             )}
@@ -121,7 +121,7 @@ export const BottleCard: React.FC<BottleCardProps> = ({
           <div className="flex items-center gap-1.5 flex-wrap mb-1">
             <CategoryBadge category={group.category} />
             {group.vintageYear !== null && (
-              <span className="text-[11px] font-semibold text-stone-600 bg-stone-100 px-1.5 py-0.5 rounded">
+              <span className="text-[11px] font-semibold text-stone-600 bg-stone-100 px-1.5 py-0.5 rounded-sm">
                 {group.vintageYear}年
               </span>
             )}

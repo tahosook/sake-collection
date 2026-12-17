@@ -216,7 +216,7 @@ export const GeminiBatchImportModal: React.FC<GeminiBatchImportModalProps> = ({
       panelClassName="bg-white w-full max-w-2xl lg:max-w-4xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[92vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden"
     >
         {/* ヘッダー */}
-        <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-200 px-4 py-3 flex items-center justify-between shrink-0">
+        <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-stone-200 px-4 py-3 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <div className="p-1.5 bg-amber-100 text-amber-900 rounded-lg">
               <SparklesIcon className="w-4 h-4" />
@@ -406,7 +406,7 @@ export const GeminiBatchImportModal: React.FC<GeminiBatchImportModalProps> = ({
                   key={`valid-${idx}`}
                   className={`min-w-0 p-4 rounded-2xl border transition space-y-3.5 ${
                     isSelected
-                      ? 'border-stone-900 bg-white shadow-sm ring-1 ring-stone-900/10'
+                      ? 'border-stone-900 bg-white shadow-xs ring-1 ring-stone-900/10'
                       : 'border-stone-200 bg-stone-50/70 opacity-75'
                   }`}
                 >
@@ -417,14 +417,14 @@ export const GeminiBatchImportModal: React.FC<GeminiBatchImportModalProps> = ({
                         type="checkbox"
                         checked={isSelected}
                         onChange={() => handleToggleItem(idx)}
-                        className="mt-1 w-4 h-4 rounded border-stone-300 text-stone-900 focus:ring-stone-900 cursor-pointer shrink-0"
+                        className="mt-1 w-4 h-4 rounded-sm border-stone-300 text-stone-900 focus:ring-stone-900 cursor-pointer shrink-0"
                       />
                       <div className="space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[11px] font-bold px-1.5 py-0.5 bg-stone-100 text-stone-700 rounded">
+                          <span className="text-[11px] font-bold px-1.5 py-0.5 bg-stone-100 text-stone-700 rounded-sm">
                             {item.index + 1}本目
                           </span>
-                          <span className="px-2 py-0.5 bg-stone-800 text-white rounded text-[11px] font-bold">
+                          <span className="px-2 py-0.5 bg-stone-800 text-white rounded-sm text-[11px] font-bold">
                             {item.data.category}
                           </span>
                           <h3 className="text-sm font-bold text-stone-900">
@@ -477,7 +477,7 @@ export const GeminiBatchImportModal: React.FC<GeminiBatchImportModalProps> = ({
                                 [idx]: e.target.checked,
                               }))
                             }
-                            className="w-4 h-4 rounded border-stone-300 text-stone-900 focus:ring-stone-900 cursor-pointer"
+                            className="w-4 h-4 rounded-sm border-stone-300 text-stone-900 focus:ring-stone-900 cursor-pointer"
                           />
                           <span>この切り抜き写真を使う</span>
                         </label>
@@ -567,7 +567,7 @@ export const GeminiBatchImportModal: React.FC<GeminiBatchImportModalProps> = ({
         </div>
 
         {/* 固定フッター */}
-        <div className="sticky bottom-0 z-20 bg-white/95 backdrop-blur border-t border-stone-200 px-4 py-3 shrink-0 flex items-center justify-between md:justify-end gap-3">
+        <div className="sticky bottom-0 z-20 bg-white/95 backdrop-blur-sm border-t border-stone-200 px-4 py-3 shrink-0 flex items-center justify-between md:justify-end gap-3">
           <button
             type="button"
             onClick={onClose}
@@ -580,7 +580,7 @@ export const GeminiBatchImportModal: React.FC<GeminiBatchImportModalProps> = ({
             type="button"
             disabled={selectedCount === 0 || isSubmitting || isCropping}
             onClick={handleSubmit}
-            className="w-2/3 md:w-auto md:min-w-[240px] md:px-6 min-h-touch bg-stone-900 hover:bg-stone-800 disabled:bg-stone-300 text-white font-bold text-xs sm:text-sm rounded-xl transition shadow-sm flex items-center justify-center gap-2"
+            className="w-2/3 md:w-auto md:min-w-[240px] md:px-6 min-h-touch bg-stone-900 hover:bg-stone-800 disabled:bg-stone-300 text-white font-bold text-xs sm:text-sm rounded-xl transition shadow-xs flex items-center justify-center gap-2"
           >
             {isSubmitting ? (
               <span>登録中...</span>

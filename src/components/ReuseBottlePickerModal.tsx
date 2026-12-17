@@ -66,7 +66,7 @@ export const ReuseBottlePickerModal: React.FC<ReuseBottlePickerModalProps> = ({
       panelClassName="bg-white w-full max-w-lg md:max-w-2xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[90vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden"
     >
         {/* ヘッダー */}
-        <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-200 px-4 py-3 flex items-center justify-between shrink-0">
+        <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-stone-200 px-4 py-3 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <div className="p-1.5 bg-stone-100 rounded-lg text-stone-700">
               <ArrowPathIcon className="w-4 h-4" />
@@ -93,13 +93,13 @@ export const ReuseBottlePickerModal: React.FC<ReuseBottlePickerModalProps> = ({
         {/* コントロール部（検索・カテゴリ・写真引き継ぎ設定） */}
         <div className="p-4 bg-stone-50 border-b border-stone-200 space-y-3 shrink-0">
           {/* 写真引き継ぎトグル */}
-          <div className="p-3 bg-white rounded-xl border border-stone-200 shadow-sm">
+          <div className="p-3 bg-white rounded-xl border border-stone-200 shadow-xs">
             <label className="min-h-touch flex items-center gap-2.5 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={copyPhotos}
                 onChange={(e) => setCopyPhotos(e.target.checked)}
-                className="w-5 h-5 rounded text-stone-900 focus:ring-0 border-stone-300 cursor-pointer"
+                className="w-5 h-5 rounded-sm text-stone-900 focus:ring-0 border-stone-300 cursor-pointer"
               />
               <div>
                 <span className="text-xs font-bold text-stone-800 block">
@@ -120,7 +120,7 @@ export const ReuseBottlePickerModal: React.FC<ReuseBottlePickerModalProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="銘柄名や購入店舗で絞り込み..."
-              className="w-full min-h-touch pl-9 pr-4 py-2 bg-white border border-stone-300 focus:border-stone-900 rounded-xl text-xs outline-none shadow-sm transition"
+              className="w-full min-h-touch pl-9 pr-4 py-2 bg-white border border-stone-300 focus:border-stone-900 rounded-xl text-xs outline-hidden shadow-xs transition"
             />
           </div>
 
@@ -178,11 +178,11 @@ export const ReuseBottlePickerModal: React.FC<ReuseBottlePickerModalProps> = ({
               return (
                 <div
                   key={bottle.id}
-                  className="p-3 bg-white hover:bg-stone-50 rounded-2xl border border-stone-200 shadow-sm flex items-center justify-between gap-3 transition"
+                  className="p-3 bg-white hover:bg-stone-50 rounded-2xl border border-stone-200 shadow-xs flex items-center justify-between gap-3 transition"
                 >
                   {/* サムネイルと情報 */}
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <div className="w-14 h-14 rounded-xl bg-stone-100 border border-stone-200 overflow-hidden flex-shrink-0 flex items-center justify-center">
+                    <div className="w-14 h-14 rounded-xl bg-stone-100 border border-stone-200 overflow-hidden shrink-0 flex items-center justify-center">
                       {photo?.dataUrl ? (
                         <img
                           src={photo.dataUrl}
@@ -216,7 +216,7 @@ export const ReuseBottlePickerModal: React.FC<ReuseBottlePickerModalProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectBottle(bottle, copyPhotos)}
-                    className="min-h-touch px-3.5 py-2 bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold rounded-xl whitespace-nowrap transition shadow-sm"
+                    className="min-h-touch px-3.5 py-2 bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold rounded-xl whitespace-nowrap transition shadow-xs"
                   >
                     この銘柄を流用
                   </button>

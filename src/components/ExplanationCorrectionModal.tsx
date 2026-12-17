@@ -201,7 +201,7 @@ export const ExplanationCorrectionModal: React.FC<ExplanationCorrectionModalProp
                   setUrlErrors([]);
                 }}
                 placeholder="https://example.com/official/product"
-                className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
+                className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-hidden transition"
               />
             </div>
 
@@ -220,7 +220,7 @@ export const ExplanationCorrectionModal: React.FC<ExplanationCorrectionModalProp
                     value={extraUrl}
                     onChange={(e) => handleChangeExtraUrl(idx, e.target.value)}
                     placeholder="https://example.com/importer/detail"
-                    className="flex-1 min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
+                    className="flex-1 min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-hidden transition"
                   />
                   <button
                     type="button"
@@ -264,7 +264,7 @@ export const ExplanationCorrectionModal: React.FC<ExplanationCorrectionModalProp
                 value={correctionNote}
                 onChange={(e) => setCorrectionNote(e.target.value)}
                 placeholder="例: 同名の別銘柄と混同されているため、指定URLの蔵元に修正したい"
-                className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
+                className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-hidden transition"
               />
             </div>
           </div>
@@ -517,7 +517,7 @@ export const ExplanationCorrectionModal: React.FC<ExplanationCorrectionModalProp
                         <li key={idx} className="text-stone-800 break-all">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             {isSubmitted && (
-                              <span className="text-[10px] font-bold bg-emerald-600 text-white px-1.5 py-0.5 rounded">
+                              <span className="text-[10px] font-bold bg-emerald-600 text-white px-1.5 py-0.5 rounded-sm">
                                 指定URL
                               </span>
                             )}

@@ -63,7 +63,7 @@ export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
       ariaLabel="同一銘柄の個別一覧"
       zLayer="base"
       variant="sheet"
-      backdropClassName="bg-black/50 backdrop-blur-sm p-0 sm:p-4 transition-opacity"
+      backdropClassName="bg-black/50 backdrop-blur-xs p-0 sm:p-4 transition-opacity"
       panelClassName="bg-white w-full max-w-lg md:max-w-xl rounded-t-3xl sm:rounded-3xl max-h-[85vh] max-h-[85dvh] flex flex-col shadow-2xl overflow-hidden"
     >
       {group && (
@@ -74,7 +74,7 @@ export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
             <div className="flex items-center gap-2 mb-1.5 flex-wrap">
               <CategoryBadge category={group.category} />
               {group.vintageYear !== null && (
-                <span className="text-xs font-semibold text-stone-600 bg-stone-200 px-2 py-0.5 rounded">
+                <span className="text-xs font-semibold text-stone-600 bg-stone-200 px-2 py-0.5 rounded-sm">
                   {group.vintageYear}年
                 </span>
               )}
@@ -181,7 +181,7 @@ export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
                   }
                   onSelectBottle(bottle);
                 }}
-                className={`w-full min-h-touch text-left p-3.5 rounded-2xl border transition flex items-center justify-between gap-3 shadow-sm ${rowClass}`}
+                className={`w-full min-h-touch text-left p-3.5 rounded-2xl border transition flex items-center justify-between gap-3 shadow-xs ${rowClass}`}
               >
                 {selectionMode && (
                   <div className="shrink-0" aria-hidden="true">
@@ -208,7 +208,7 @@ export const GroupDetailSheet: React.FC<GroupDetailSheetProps> = ({
                     </span>
                     <StatusBadge status={bottle.status} />
                     {bottle.status === 'opened' && bottle.openedDate && openedDays !== null && (
-                      <span className="text-xs text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded">
+                      <span className="text-xs text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-sm">
                         開封から{openedDays}日
                       </span>
                     )}

@@ -120,7 +120,7 @@ export const PhotoManagerSection: React.FC<PhotoManagerSectionProps> = ({
                   />
                   {/* 代表写真バッジ */}
                   {isPrimary && (
-                    <span className="absolute top-2 left-2 bg-amber-500 text-white text-[11px] font-bold px-2 py-0.5 rounded-full shadow-sm">
+                    <span className="absolute top-2 left-2 bg-amber-500 text-white text-[11px] font-bold px-2 py-0.5 rounded-full shadow-xs">
                       ★ 代表
                     </span>
                   )}
@@ -197,7 +197,7 @@ export const PhotoManagerSection: React.FC<PhotoManagerSectionProps> = ({
           className={`min-h-touch w-full py-3 px-4 rounded-2xl border-2 border-dashed flex items-center justify-center gap-2 font-bold text-xs transition ${
             isFull
               ? 'border-stone-200 bg-stone-50 text-stone-400 cursor-not-allowed'
-              : 'border-stone-300 hover:border-stone-900 bg-stone-50 hover:bg-white text-stone-700 hover:text-stone-900 shadow-sm'
+              : 'border-stone-300 hover:border-stone-900 bg-stone-50 hover:bg-white text-stone-700 hover:text-stone-900 shadow-xs'
           }`}
         >
           <PlusIcon className="w-4 h-4" />

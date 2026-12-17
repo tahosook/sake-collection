@@ -64,7 +64,7 @@ export const GroupCountBadge: React.FC<GroupCountBadgeProps> = ({ count, classNa
   if (count <= 1) return null;
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-amber-500 text-white shadow-sm ${className}`}
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-amber-500 text-white shadow-xs ${className}`}
     >
       {count}本
     </span>

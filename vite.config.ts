@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 
 /**
  * ビルド成果物 (dist/) からアプリシェル対象の一覧と SHA-256 ハッシュを算出し、
@@ -82,7 +83,7 @@ function sakePwaPrecachePlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), sakePwaPrecachePlugin()],
+  plugins: [react(), tailwindcss(), sakePwaPrecachePlugin()],
   test: {
     globals: true,
     environment: 'node',

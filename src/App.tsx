@@ -510,7 +510,7 @@ export const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-stone-100 text-stone-900 pb-24 select-none sm:select-auto">
       {/* グローバルヘッダー */}
-      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-200">
+      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-stone-200">
         <div className="max-w-md sm:max-w-2xl md:max-w-4xl lg:max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h1 className="text-base font-black text-stone-900 tracking-tight">
@@ -677,7 +677,7 @@ export const App: React.FC = () => {
                     onClick={() => setHistorySubTab('finished')}
                     className={`min-h-touch py-2 text-xs font-bold rounded-lg transition ${
                       historySubTab === 'finished'
-                        ? 'bg-white text-stone-900 shadow-sm'
+                        ? 'bg-white text-stone-900 shadow-xs'
                         : 'text-stone-600 hover:text-stone-900'
                     }`}
                   >
@@ -688,7 +688,7 @@ export const App: React.FC = () => {
                     onClick={() => setHistorySubTab('disposed')}
                     className={`min-h-touch py-2 text-xs font-bold rounded-lg transition ${
                       historySubTab === 'disposed'
-                        ? 'bg-white text-stone-900 shadow-sm'
+                        ? 'bg-white text-stone-900 shadow-xs'
                         : 'text-stone-600 hover:text-stone-900'
                     }`}
                   >

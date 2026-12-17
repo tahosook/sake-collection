@@ -103,7 +103,7 @@ export const PricingAndNoteSection: React.FC<PricingAndNoteSectionProps> = ({
               onChange={(e) => onEstimatedPriceYenChange(e.target.value)}
               placeholder="例: 1800"
               min="0"
-              className="w-full min-h-touch px-3 py-2 bg-white border border-amber-300 rounded-xl text-sm outline-none"
+              className="w-full min-h-touch px-3 py-2 bg-white border border-amber-300 rounded-xl text-sm outline-hidden"
             />
           </div>
 
@@ -133,7 +133,7 @@ export const PricingAndNoteSection: React.FC<PricingAndNoteSectionProps> = ({
                 val === 'market' || val === 'inferred' ? val : ''
               );
             }}
-            className="w-full min-h-touch px-3 py-2 bg-white border border-amber-300 rounded-xl text-sm outline-none disabled:bg-amber-50/50 disabled:text-stone-400 disabled:cursor-not-allowed"
+            className="w-full min-h-touch px-3 py-2 bg-white border border-amber-300 rounded-xl text-sm outline-hidden disabled:bg-amber-50/50 disabled:text-stone-400 disabled:cursor-not-allowed"
           >
             <option value="">未指定</option>
             <option value="market">販売情報ベース（国内販売価格より）</option>
@@ -155,7 +155,7 @@ export const PricingAndNoteSection: React.FC<PricingAndNoteSectionProps> = ({
                 ? '例: 720ml メーカー希望小売価格（税込定価）から推測'
                 : '例: 720ml 国内酒販店の税込実売目安、公式通販価格など'
             }
-            className="w-full min-h-touch px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs outline-none"
+            className="w-full min-h-touch px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs outline-hidden"
           />
         </div>
       </div>
@@ -216,7 +216,7 @@ export const PricingAndNoteSection: React.FC<PricingAndNoteSectionProps> = ({
             placeholder="味わいや飲んだ際の感想、合わせたい料理など"
             maxLength={BOTTLE_TEXT_MAX_LENGTHS.tastingNote}
             rows={2}
-            className="w-full px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
+            className="w-full px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-hidden transition"
           />
         </div>
 
@@ -226,7 +226,7 @@ export const PricingAndNoteSection: React.FC<PricingAndNoteSectionProps> = ({
               type="checkbox"
               checked={wantToBuyAgain}
               onChange={(e) => onWantToBuyAgainChange(e.target.checked)}
-              className="w-5 h-5 rounded text-stone-900 focus:ring-0 border-stone-300 cursor-pointer"
+              className="w-5 h-5 rounded-sm text-stone-900 focus:ring-0 border-stone-300 cursor-pointer"
             />
             <span className="text-sm font-semibold text-stone-800">
               また買いたい（お気に入りに登録）

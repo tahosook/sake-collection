@@ -125,7 +125,7 @@ export const DescriptionSourcesSection: React.FC<DescriptionSourcesSectionProps>
               placeholder={DESCRIPTION_PLACEHOLDERS[key]}
               maxLength={BOTTLE_TEXT_MAX_LENGTHS.descriptionSection}
               rows={2}
-              className="w-full px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs outline-none"
+              className="w-full px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs outline-hidden"
             />
           </div>
         ))}
@@ -154,7 +154,7 @@ export const DescriptionSourcesSection: React.FC<DescriptionSourcesSectionProps>
                 <button
                   type="button"
                   onClick={() => onRemoveSource(i)}
-                  className="min-h-touch min-w-touch p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg flex items-center justify-center flex-shrink-0"
+                  className="min-h-touch min-w-touch p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg flex items-center justify-center shrink-0"
                   aria-label="出典を削除"
                 >
                   <TrashIcon className="w-4 h-4" />
@@ -172,7 +172,7 @@ export const DescriptionSourcesSection: React.FC<DescriptionSourcesSectionProps>
               onChange={(e) => setNewSourceUrl(e.target.value)}
               placeholder="出典URL (https://...)"
               maxLength={BOTTLE_TEXT_MAX_LENGTHS.generalText}
-              className="w-full min-h-touch px-3 py-1.5 bg-white border border-stone-300 rounded-xl text-xs outline-none"
+              className="w-full min-h-touch px-3 py-1.5 bg-white border border-stone-300 rounded-xl text-xs outline-hidden"
             />
             <input
               type="text"
@@ -180,7 +180,7 @@ export const DescriptionSourcesSection: React.FC<DescriptionSourcesSectionProps>
               onChange={(e) => setNewSourceTitle(e.target.value)}
               placeholder="出典タイトル（任意）"
               maxLength={BOTTLE_TEXT_MAX_LENGTHS.generalText}
-              className="w-full min-h-touch px-3 py-1.5 bg-white border border-stone-300 rounded-xl text-xs outline-none"
+              className="w-full min-h-touch px-3 py-1.5 bg-white border border-stone-300 rounded-xl text-xs outline-hidden"
             />
           </div>
           <button

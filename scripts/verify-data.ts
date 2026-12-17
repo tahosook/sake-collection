@@ -112,8 +112,6 @@ function verifyNoForbiddenComments(): void {
   const targetFiles = [
     'eslint.config.js',
     'vite.config.ts',
-    'tailwind.config.js',
-    'postcss.config.js',
   ];
   const patterns = [
     { name: '@' + 'ts' + '-ignore', regex: new RegExp('@' + 'ts' + '-ignore') },

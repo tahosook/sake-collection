@@ -63,7 +63,7 @@ export const BasicInfoSection: React.FC<BasicInfoSectionProps> = ({
             placeholder="例: 獺祭 純米大吟醸45"
             maxLength={BOTTLE_TEXT_MAX_LENGTHS.name}
             required
-            className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
+            className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-hidden transition"
           />
         </div>
 
@@ -75,7 +75,7 @@ export const BasicInfoSection: React.FC<BasicInfoSectionProps> = ({
             <select
               value={category}
               onChange={(e) => onCategoryChange(e.target.value as SakeCategory)}
-              className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
+              className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-hidden transition"
             >
               {SAKE_CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
@@ -92,7 +92,7 @@ export const BasicInfoSection: React.FC<BasicInfoSectionProps> = ({
             <select
               value={status}
               onChange={(e) => onStatusChange(e.target.value as BottleStatus)}
-              className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
+              className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-hidden transition"
             >
               {BOTTLE_STATUSES.map((st) => (
                 <option key={st} value={st}>
@@ -114,7 +114,7 @@ export const BasicInfoSection: React.FC<BasicInfoSectionProps> = ({
               onChange={(e) => onVolumeMlChange(e.target.value)}
               placeholder="例: 720"
               min="1"
-              className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
+              className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-hidden transition"
             />
           </div>
 
@@ -130,7 +130,7 @@ export const BasicInfoSection: React.FC<BasicInfoSectionProps> = ({
               placeholder="例: 15.5"
               min="0"
               max="100"
-              className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-none transition"
+              className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm outline-hidden transition"
             />
           </div>
         </div>
