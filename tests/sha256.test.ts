@@ -90,7 +90,7 @@ describe('SHA-256 ハッシュ計算および非セキュア環境フォール�
     it('crypto.subtle が未定義の環境で computeSha256 がフォールバックして正確なハッシュを返すこと', async () => {
       // crypto.subtle を undefined に模倣（HTTP LAN 環境）
       const mockCrypto = {
-        getRandomValues: <T extends ArrayBufferView>(array: T): T => originalCrypto.getRandomValues(array),
+        getRandomValues: <T extends ArrayBufferView<ArrayBuffer>>(array: T): T => originalCrypto.getRandomValues(array),
         randomUUID: originalCrypto.randomUUID?.bind(originalCrypto),
         subtle: undefined,
       };
@@ -112,7 +112,7 @@ describe('SHA-256 ハッシュ計算および非セキュア環境フォール�
 
     it('crypto.subtle が未定義の環境で computeDataUrlHashAndSize が例外を投げずに正確な contentHash と byteSize を返すこと', async () => {
       const mockCrypto = {
-        getRandomValues: <T extends ArrayBufferView>(array: T): T => originalCrypto.getRandomValues(array),
+        getRandomValues: <T extends ArrayBufferView<ArrayBuffer>>(array: T): T => originalCrypto.getRandomValues(array),
         randomUUID: originalCrypto.randomUUID?.bind(originalCrypto),
         subtle: undefined,
       };
@@ -135,7 +135,7 @@ describe('SHA-256 ハッシュ計算および非セキュア環境フォール�
 
     it('crypto.subtle が未定義の環境で写真処理 (processImageFileToPhotoRecord) が最後まで通ること', async () => {
       const mockCrypto = {
-        getRandomValues: <T extends ArrayBufferView>(array: T): T => originalCrypto.getRandomValues(array),
+        getRandomValues: <T extends ArrayBufferView<ArrayBuffer>>(array: T): T => originalCrypto.getRandomValues(array),
         randomUUID: undefined, // 非セキュア環境では randomUUID も subtle も undefined
         subtle: undefined,
       };

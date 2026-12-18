@@ -32,7 +32,7 @@ describe('generateUuid', () => {
   it('非セキュア環境（HTTP LAN など crypto.randomUUID が undefined）で getRandomValues にフォールバックして UUID v4 を生成できる', () => {
     // crypto.randomUUID を undefined に模倣
     const mockCrypto = {
-      getRandomValues: <T extends ArrayBufferView>(array: T): T => {
+      getRandomValues: <T extends ArrayBufferView<ArrayBuffer>>(array: T): T => {
         return originalCrypto.getRandomValues(array);
       },
       randomUUID: undefined,
@@ -88,7 +88,7 @@ describe('generateUuid', () => {
 
   it('非セキュア環境下で createNewBottle を呼び出しても例外なく UUID が生成されてボトルが作成できる', () => {
     const mockCrypto = {
-      getRandomValues: <T extends ArrayBufferView>(array: T): T => {
+      getRandomValues: <T extends ArrayBufferView<ArrayBuffer>>(array: T): T => {
         return originalCrypto.getRandomValues(array);
       },
       randomUUID: undefined,
