@@ -109,6 +109,7 @@ describe('visual-evidence ワークフロー境界・許可リスト無害化', 
     const commentSection = captureSectionMatch?.[2] ?? '';
 
     expect(captureSection).toContain('contents: read');
+    expect(captureSection).toContain('persist-credentials: false');
     expect(captureSection).not.toContain('pull-requests: write');
 
     expect(commentSection).toContain('needs: capture');
