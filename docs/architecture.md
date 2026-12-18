@@ -226,11 +226,15 @@ export interface BackupData {
 ### 主なディレクトリ・ファイル構成
 ```text
 sake-collection/
-├── .github/workflows/verify.yml       # CI 検証ワークフロー
+├── .github/workflows/
+│   ├── verify.yml                     # CI 標準検証ワークフロー (npm run verify)
+│   └── visual-evidence.yml            # CI Playwright E2E＋視覚証跡固定コメントワークフロー
 ├── AGENTS.md / README.md              # 開発ルール正本・案内
 ├── docs/                              # 現行正本・運用文書群 (archive/ に履歴設計書・過去監査を分離)
+├── e2e/                               # Playwright ブラウザ E2E・視覚証跡テスト (5 spec + helpers)
 ├── functions/api/sync-config.ts       # Cloudflare Pages Functions (Access JWT 検証)
 ├── gas/                               # Code.gs, appsscript.json (clasp デプロイ対象)
+├── playwright.config.ts               # Playwright 実行設定 (vite preview / SW block)
 ├── public/                            # sw.js, manifest.webmanifest, _headers, icons/
 ├── scripts/verify-data.ts             # verify:data 検証スクリプト
 ├── src/
@@ -243,10 +247,13 @@ sake-collection/
 │   ├── data/                          # サンプルメタ定義 (sampleMeta.ts) + 受入確認用サンプルデータ本体 (sampleData.ts 動的 import・17 本・写真 4 枚)
 │   ├── components/                    # UI コンポーネント (28 ファイル + bottle-form/ 4 セクション；DateInputWithShortcuts.tsx 追加)
 │   ├── App.tsx / main.tsx / index.css
-└── tests/                             # Vitest 恒常テスト (37 ファイル / 584 ケース) + helpers/ (GAS vm ハーネス・共通フィクスチャ)
+└── tests/                             # Vitest 恒常テスト (40 ファイル / 618 ケース) + helpers/ (GAS vm ハーネス・共通フィクスチャ)
     ├── storage{CrudAndTx,BackupAndMigration,BatchAndPhotos,SyncMeta}.test.ts
     ├── gasBackend{CoreAndDrive,MassDeleteGuard,MassDeleteOverride}.test.ts
     ├── syncService{CorePhases,Resilience,Validation,GasIntegration,PhotoSyncIntegration}.test.ts
+    ├── syncConfigFunction.test.ts     # Functions Access JWT 実署名・fail-closed 検証
+    ├── securityHeaders.test.ts        # _headers 静的検証
+    ├── visualEvidenceSanitizer.test.ts # 視覚証跡ワークフロー権限分離・無害化検証
     └── その他ドメイン／フック／ポリシーテスト (25 ファイル) + helpers/gasTestHarness.ts, gasBackendFixtures.ts, syncServiceFixtures.ts
 ```
 
@@ -259,8 +266,11 @@ sake-collection/
    - 外部 LLM API 直呼び出し・SDK 参照禁止検査（`public/`・`scripts/` を含む）
    - 秘密情報（実 GAS URL・`VITE_GAS_`）および他アプリ識別子混入防止検査
    - `gas/Code.gs` の `VALID_CATEGORIES` / `VALID_STATUSES` と `src/types/sake.ts` の完全一致検査
+   - `public/_headers` の必須セキュリティ・キャッシュヘッダ検査
 2. `verify:types`（`tsc --noEmit`）
-3. `verify:lint`（`eslint . --max-warnings 0`：`gas/**/*.gs` を含む JS/TS/GAS 全域検査、`no-explicit-any`・`ban-ts-comment` 強制）
-4. `verify:test`（`vitest run`：ロジック・ストレージ・PWA ポリシー・GAS `node:vm` 結合テスト）
+3. `verify:lint`（`eslint . --max-warnings 0`：`gas/**/*.gs`・`e2e/` を含む JS/TS/GAS 全域検査、`no-explicit-any`・`ban-ts-comment` 強制）
+4. `verify:test`（`vitest run`：ロジック・ストレージ・PWA ポリシー・GAS `node:vm` 結合・Functions JWT 検証・`_headers`・視覚証跡無害化テスト）
 5. `verify:build`（`vite build`：本番ビルド＋SW プリキャッシュ注入）
-6. `verify:dist`（`tsx scripts/verify-data.ts --dist`：ビルド後の `dist/` に対する許可外画像・JSON・LLM API 参照・秘密情報・`VITE_GAS_`・他アプリ識別子の混入検査）
+6. `verify:dist`（`tsx scripts/verify-data.ts --dist`：ビルド後の `dist/` に対する許可外画像・JSON・LLM API 参照・秘密情報・`VITE_GAS_`・他アプリ識別子の混入検査および `dist/_headers` セキュリティヘッダ検査）
+
+※ 上記 6 ステップに加えて、ブラウザ E2E・視覚証跡テスト（`npm run test:e2e` / CI `visual-evidence.yml`）を恒常実行します（詳細は [docs/verification-checklist.md](verification-checklist.md) 参照）。

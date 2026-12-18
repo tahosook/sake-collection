@@ -32,8 +32,8 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Capture visual evidence screenshots
-        run: npm run e2e:visual
+      - name: Run Playwright E2E and visual evidence tests
+        run: npm run test:e2e
 
       - name: Upload visual evidence artifact
         uses: actions/upload-artifact@v7

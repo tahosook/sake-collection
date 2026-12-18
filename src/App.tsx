@@ -853,7 +853,7 @@ export const App: React.FC = () => {
       {/* 相場目安の再推定モーダル（詳細画面起点） */}
       {bottleForReferencePriceEstimate && referencePriceEstimateTarget && (
         <ReferencePriceEstimateModal
-          key={bottleForReferencePriceEstimate.id}
+          key={`reference-price-${bottleForReferencePriceEstimate.id}`}
           isOpen={true}
           target={referencePriceEstimateTarget}
           mode="save"
