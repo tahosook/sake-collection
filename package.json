@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "e2e:visual": "playwright test e2e/visual-evidence.spec.ts",
     "verify": "npm run verify:data && npm run verify:types && npm run verify:lint && npm run verify:test && npm run verify:build && npm run verify:dist",
     "verify:data": "tsx scripts/verify-data.ts",
     "verify:dist": "tsx scripts/verify-data.ts --dist",
@@ -22,6 +23,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",

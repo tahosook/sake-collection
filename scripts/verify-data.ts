@@ -108,10 +108,11 @@ function verifySampleData(): void {
  */
 function verifyNoForbiddenComments(): void {
   console.log('--- 2. 禁止コメント検査 ---');
-  const targetDirs = ['src', 'scripts', 'tests', 'functions', 'gas', 'public'];
+  const targetDirs = ['src', 'scripts', 'tests', 'functions', 'gas', 'public', 'e2e'];
   const targetFiles = [
     'eslint.config.js',
     'vite.config.ts',
+    'playwright.config.ts',
   ];
   const patterns = [
     { name: '@' + 'ts' + '-ignore', regex: new RegExp('@' + 'ts' + '-ignore') },
@@ -169,6 +170,14 @@ function verifyNoForbiddenComments(): void {
   console.log('✓ 禁止コメント検査完了: 禁止記述なし');
 }
 
+const ROOT_GITIGNORED_OUTPUT_DIRS = new Set([
+  'local-data',
+  'test-results',
+  'playwright-report',
+  '.playwright-artifacts',
+  'visual-evidence-output',
+]);
+
 /**
  * 3. 許可外JSON・画像ファイル混入防止検査（AGENTS.md §2 / §6 準拠）
  */
@@ -178,20 +187,24 @@ function verifyNoRealPhotosOrData(scanRootSubdir?: string): void {
   const projectRoot = process.cwd();
   const ignoredDirs = new Set(['.git', 'node_modules', '.gemini']);
 
-  function isRootLocalDataDir(normalizedRelativePath: string): boolean {
-    return normalizedRelativePath === 'local-data';
+  function isExcludedRootOutputDir(normalizedRelativePath: string): boolean {
+    return !scanRootSubdir && ROOT_GITIGNORED_OUTPUT_DIRS.has(normalizedRelativePath);
   }
 
-  // local-data/ 配下が Git に追跡されていないことを検査 (D1)
+  // local-data/ および Playwright 一時出力ディレクトリ配下が Git に追跡されていないことを検査 (D1)
   if (!scanRootSubdir && fs.existsSync(path.join(projectRoot, '.git'))) {
-    const trackedLocalData = execFileSync('git', ['ls-files', '--', 'local-data'], {
-      cwd: projectRoot,
-      encoding: 'utf8',
-    }).trim();
-    if (trackedLocalData.length > 0) {
-      console.error('local-data/ 配下のファイルが Git に追跡されています（実データのコミットは禁止です）:');
-      trackedLocalData.split('\n').forEach((f) => console.error(`  - ${f}`));
-      throw new Error('[verify:data] local-data/ 配下のファイルが Git 管理対象に含まれています');
+    const trackedOutputFiles = execFileSync(
+      'git',
+      ['ls-files', '--', ...Array.from(ROOT_GITIGNORED_OUTPUT_DIRS)],
+      {
+        cwd: projectRoot,
+        encoding: 'utf8',
+      }
+    ).trim();
+    if (trackedOutputFiles.length > 0) {
+      console.error('Git 管理対象外の出力ディレクトリ配下が Git に追跡されています:');
+      trackedOutputFiles.split('\n').forEach((f) => console.error(`  - ${f}`));
+      throw new Error('[verify:data] local-data/ または Playwright 一時出力ファイルが Git 管理対象に含まれています');
     }
   }
 
@@ -206,7 +219,7 @@ function verifyNoRealPhotosOrData(scanRootSubdir?: string): void {
       const normalizedRelativePath = path.relative(projectRoot, fullPath).replace(/\\/g, '/');
 
       if (entry.isDirectory()) {
-        if (!ignoredDirs.has(entry.name) && !isRootLocalDataDir(normalizedRelativePath)) {
+        if (!ignoredDirs.has(entry.name) && !isExcludedRootOutputDir(normalizedRelativePath)) {
           scan(fullPath);
         }
       } else if (entry.isFile()) {
@@ -444,7 +457,9 @@ function verifyNoSecretsOrCrossAppIdentifiers(mode: 'repo' | 'dist'): void {
       const fullPath = path.join(currentDir, entry.name);
       const normalizedRelPath = path.relative(projectRoot, fullPath).replace(/\\/g, '/');
       if (entry.isDirectory()) {
-        if (!ignoredDirs.has(entry.name) && normalizedRelPath !== 'local-data') {
+        const isExcludedRepoOutput =
+          mode === 'repo' && ROOT_GITIGNORED_OUTPUT_DIRS.has(normalizedRelPath);
+        if (!ignoredDirs.has(entry.name) && !isExcludedRepoOutput) {
           scan(fullPath);
         }
       } else if (entry.isFile()) {

@@ -20,3 +20,9 @@ local-data/
 
 # misc
 .DS_Store
+
+# Playwright outputs (テスト生成画像・レポートはリポジトリに入れない)
+test-results/
+playwright-report/
+.playwright-artifacts/
+visual-evidence-output/
