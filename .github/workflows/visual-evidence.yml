@@ -1,0 +1,288 @@
+name: Visual Evidence
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.node-version'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Capture visual evidence screenshots
+        run: npm run e2e:visual
+
+      - name: Upload visual evidence artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-evidence
+          path: visual-evidence-output/
+          if-no-files-found: error
+          retention-days: 14
+
+  comment:
+    needs: capture
+    if: ${{ success() && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Download visual evidence artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: visual-evidence
+          path: visual-evidence-artifact
+
+      - name: Post sanitized sticky PR comment
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+
+            // BEGIN_VISUAL_EVIDENCE_SANITIZER
+            const STICKY_MARKER = '<!-- sake-collection-visual-evidence -->';
+            const ALLOWED_SCREEN_LABELS = {
+              'inventory-empty': '空コレクション初期画面',
+              'inventory-sample': '家にある酒（サンプル一覧）',
+              'group-sheet': '同一銘柄グループシート',
+              'bottle-detail': 'ボトル詳細モーダル',
+              'history-list': '飲んだ記録タブ',
+              'register-modal': 'お酒の登録モーダル',
+              'data-management': 'データ管理タブ',
+            };
+            const ALLOWED_VIEWPORT_LABELS = {
+              'mobile-390x844': 'モバイル (390x844)',
+              'desktop-1280x800': 'デスクトップ (1280x800)',
+            };
+            const ALLOWED_STATUSES = {
+              captured: '撮影済',
+              failed: '失敗',
+            };
+            const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+            const MAX_MANIFEST_BYTES = 64 * 1024;
+            const MAX_PNG_BYTES = 5 * 1024 * 1024;
+
+            function assertExactKeys(obj, expectedKeys, label) {
+              if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+                throw new Error(`${label} must be a plain object`);
+              }
+              const keys = Object.keys(obj).sort();
+              const sortedExpected = [...expectedKeys].sort();
+              if (keys.length !== sortedExpected.length || keys.some((k, i) => k !== sortedExpected[i])) {
+                throw new Error(`${label} contains unexpected or missing keys`);
+              }
+            }
+
+            function validatePngFile(artifactDir, fileName, expectedByteSize) {
+              const filePath = path.join(artifactDir, fileName);
+              const resolvedDir = path.resolve(artifactDir);
+              const resolvedFile = path.resolve(filePath);
+              if (path.dirname(resolvedFile) !== resolvedDir) {
+                throw new Error(`Invalid file path: ${fileName}`);
+              }
+              const stat = fs.lstatSync(resolvedFile);
+              if (!stat.isFile() || stat.isSymbolicLink()) {
+                throw new Error(`Artifact entry is not a regular file: ${fileName}`);
+              }
+              if (stat.size !== expectedByteSize || stat.size <= 0 || stat.size > MAX_PNG_BYTES) {
+                throw new Error(`Invalid PNG byte size for ${fileName}`);
+              }
+              const fd = fs.openSync(resolvedFile, 'r');
+              try {
+                const header = Buffer.alloc(8);
+                const bytesRead = fs.readSync(fd, header, 0, 8, 0);
+                if (bytesRead !== 8) {
+                  throw new Error(`Short PNG header for ${fileName}`);
+                }
+                for (let i = 0; i < PNG_SIGNATURE.length; i++) {
+                  if (header[i] !== PNG_SIGNATURE[i]) {
+                    throw new Error(`Invalid PNG signature for ${fileName}`);
+                  }
+                }
+              } finally {
+                fs.closeSync(fd);
+              }
+            }
+
+            function sanitizeManifestAndBuildComment({ artifactDir, owner, repo, prNumber, headSha, runId }) {
+              if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) {
+                throw new Error('Invalid repository identifier');
+              }
+              if (!Number.isInteger(prNumber) || prNumber <= 0) {
+                throw new Error('Invalid pull request number');
+              }
+              if (typeof headSha !== 'string' || !/^[0-9a-f]{7,40}$/i.test(headSha)) {
+                throw new Error('Invalid head commit SHA');
+              }
+              if (typeof runId !== 'number' && typeof runId !== 'string') {
+                throw new Error('Invalid workflow run ID');
+              }
+              const runIdStr = String(runId);
+              if (!/^\d+$/.test(runIdStr)) {
+                throw new Error('Invalid workflow run ID format');
+              }
+
+              const manifestPath = path.join(artifactDir, 'evidence-manifest.json');
+              const manifestStat = fs.lstatSync(manifestPath);
+              if (!manifestStat.isFile() || manifestStat.isSymbolicLink() || manifestStat.size > MAX_MANIFEST_BYTES) {
+                throw new Error('Invalid manifest file');
+              }
+
+              const rawText = fs.readFileSync(manifestPath, 'utf8');
+              const manifest = JSON.parse(rawText);
+              assertExactKeys(manifest, ['schemaVersion', 'generatedAt', 'entries'], 'manifest');
+              if (manifest.schemaVersion !== 1) {
+                throw new Error('Unsupported manifest schemaVersion');
+              }
+              if (
+                typeof manifest.generatedAt !== 'string' ||
+                !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(manifest.generatedAt)
+              ) {
+                throw new Error('Invalid manifest generatedAt');
+              }
+              if (!Array.isArray(manifest.entries) || manifest.entries.length === 0 || manifest.entries.length > 32) {
+                throw new Error('Invalid manifest entries array');
+              }
+
+              const seenPairs = new Set();
+              const seenFiles = new Set();
+              const sanitizedEntries = [];
+
+              for (const entry of manifest.entries) {
+                assertExactKeys(
+                  entry,
+                  ['screenId', 'viewport', 'fileName', 'status', 'width', 'height', 'byteSize'],
+                  'entry'
+                );
+
+                if (!Object.prototype.hasOwnProperty.call(ALLOWED_SCREEN_LABELS, entry.screenId)) {
+                  throw new Error('Disallowed screenId');
+                }
+                if (!Object.prototype.hasOwnProperty.call(ALLOWED_VIEWPORT_LABELS, entry.viewport)) {
+                  throw new Error('Disallowed viewport');
+                }
+                if (!Object.prototype.hasOwnProperty.call(ALLOWED_STATUSES, entry.status)) {
+                  throw new Error('Disallowed status');
+                }
+                if (
+                  typeof entry.fileName !== 'string' ||
+                  entry.fileName.length > 64 ||
+                  !/^[a-z0-9-]+\.png$/.test(entry.fileName) ||
+                  entry.fileName !== `${entry.screenId}-${entry.viewport}.png`
+                ) {
+                  throw new Error('Disallowed fileName');
+                }
+
+                const pairKey = `${entry.screenId}::${entry.viewport}`;
+                if (seenPairs.has(pairKey) || seenFiles.has(entry.fileName)) {
+                  throw new Error('Duplicate manifest entry');
+                }
+                seenPairs.add(pairKey);
+                seenFiles.add(entry.fileName);
+
+                if (!Number.isInteger(entry.width) || entry.width < 1 || entry.width > 4096) {
+                  throw new Error('Invalid width');
+                }
+                if (!Number.isInteger(entry.height) || entry.height < 1 || entry.height > 4096) {
+                  throw new Error('Invalid height');
+                }
+                if (!Number.isInteger(entry.byteSize) || entry.byteSize < 0 || entry.byteSize > MAX_PNG_BYTES) {
+                  throw new Error('Invalid byteSize');
+                }
+
+                if (entry.status === 'captured') {
+                  validatePngFile(artifactDir, entry.fileName, entry.byteSize);
+                }
+
+                sanitizedEntries.push({
+                  screenLabel: ALLOWED_SCREEN_LABELS[entry.screenId],
+                  viewportLabel: ALLOWED_VIEWPORT_LABELS[entry.viewport],
+                  fileName: entry.fileName,
+                  width: entry.width,
+                  height: entry.height,
+                  byteSize: entry.byteSize,
+                  statusLabel: ALLOWED_STATUSES[entry.status],
+                });
+              }
+
+              const shortSha = headSha.slice(0, 7);
+              const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runIdStr}`;
+              const rows = sanitizedEntries.map(
+                (item) =>
+                  `| ${item.screenLabel} | ${item.viewportLabel} | \`${item.fileName}\` | ${item.width}x${item.height} | ${item.byteSize} B | ${item.statusLabel} |`
+              );
+
+              return [
+                STICKY_MARKER,
+                '## Playwright 視覚証跡（サンプルデータ・外部通信遮断）',
+                '',
+                `- コミット: \`${shortSha}\``,
+                `- 撮影時刻 (UTC): \`${manifest.generatedAt}\``,
+                `- 画像 Artifact（\`visual-evidence\`）: [Actions Run #${runIdStr}](${runUrl})`,
+                '',
+                '| 画面 | ビューポート | ファイル | 解像度 | サイズ | 状態 |',
+                '| :--- | :--- | :--- | :---: | ---: | :---: |',
+                ...rows,
+                '',
+                '> 許可リスト方式により固定フィールドのみを転記しています。画像本体は上記 Actions Run の Artifact からダウンロードして確認できます。',
+              ].join('\n');
+            }
+            // END_VISUAL_EVIDENCE_SANITIZER
+
+            const body = sanitizeManifestAndBuildComment({
+              artifactDir: path.resolve('visual-evidence-artifact'),
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              prNumber: context.payload.pull_request.number,
+              headSha: context.payload.pull_request.head.sha,
+              runId: context.runId,
+            });
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.payload.pull_request.number,
+              per_page: 100,
+            });
+
+            const existing = comments.find(
+              (c) => typeof c.body === 'string' && c.body.includes(STICKY_MARKER)
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.payload.pull_request.number,
+                body,
+              });
+            }

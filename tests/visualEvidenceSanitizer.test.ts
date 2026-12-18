@@ -1,0 +1,290 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { afterEach, describe, expect, it } from 'vitest';
+
+const WORKFLOW_PATH = path.resolve(process.cwd(), '.github/workflows/visual-evidence.yml');
+const PNG_HEADER = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+
+interface SanitizerParams {
+  artifactDir: string;
+  owner: string;
+  repo: string;
+  prNumber: number;
+  headSha: string;
+  runId: number | string;
+}
+
+function loadWorkflowSanitizer(): (params: SanitizerParams) => string {
+  const workflowSource = fs.readFileSync(WORKFLOW_PATH, 'utf8');
+  const startMarker = '// BEGIN_VISUAL_EVIDENCE_SANITIZER';
+  const endMarker = '// END_VISUAL_EVIDENCE_SANITIZER';
+  const startIdx = workflowSource.indexOf(startMarker);
+  const endIdx = workflowSource.indexOf(endMarker);
+
+  if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) {
+    throw new Error('Sanitizer block markers not found in visual-evidence.yml');
+  }
+
+  const rawBlock = workflowSource.slice(startIdx + startMarker.length, endIdx);
+  const lines = rawBlock.split('\n');
+  const nonEmptyIndents = lines
+    .filter((line) => line.trim().length > 0)
+    .map((line) => line.match(/^\s*/)?.[0].length ?? 0);
+  const minIndent = nonEmptyIndents.length > 0 ? Math.min(...nonEmptyIndents) : 0;
+  const dedented = lines.map((line) => line.slice(minIndent)).join('\n');
+
+  const script = new vm.Script(
+    `${dedented}\nmodule.exports = { sanitizeManifestAndBuildComment };`
+  );
+  const sandbox = {
+    fs,
+    path,
+    Buffer,
+    Set,
+    module: { exports: {} as { sanitizeManifestAndBuildComment?: (params: SanitizerParams) => string } },
+  };
+  script.runInNewContext(sandbox);
+  if (typeof sandbox.module.exports.sanitizeManifestAndBuildComment !== 'function') {
+    throw new Error('sanitizeManifestAndBuildComment was not exported');
+  }
+  return sandbox.module.exports.sanitizeManifestAndBuildComment;
+}
+
+function createValidArtifactDir(
+  manifestOverrides: Record<string, unknown> = {},
+  entryOverrides: Record<string, unknown> = {},
+  pngBytes: Buffer = PNG_HEADER
+): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sake-visual-evidence-test-'));
+  const fileName =
+    typeof entryOverrides.fileName === 'string'
+      ? entryOverrides.fileName
+      : 'inventory-empty-mobile-390x844.png';
+
+  fs.writeFileSync(path.join(dir, 'inventory-empty-mobile-390x844.png'), pngBytes);
+
+  const entry = {
+    screenId: 'inventory-empty',
+    viewport: 'mobile-390x844',
+    fileName,
+    status: 'captured',
+    width: 390,
+    height: 844,
+    byteSize: pngBytes.length,
+    ...entryOverrides,
+  };
+
+  const manifest = {
+    schemaVersion: 1,
+    generatedAt: '2026-12-18T14:00:00.000Z',
+    entries: [entry],
+    ...manifestOverrides,
+  };
+
+  fs.writeFileSync(path.join(dir, 'evidence-manifest.json'), JSON.stringify(manifest), 'utf8');
+  return dir;
+}
+
+describe('visual-evidence ワークフロー境界・許可リスト無害化', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('ワークフローが 1 ワークフロー 2 ジョブ分離（capture=contents:read / comment=pull-requests:write・非checkout・同一リポPR限定）になっていること', () => {
+    const workflow = fs.readFileSync(WORKFLOW_PATH, 'utf8');
+    expect(workflow).toMatch(/^permissions:\s*\{\s*\}\s*$/m);
+
+    const captureSectionMatch = workflow.match(/ {2}capture:\n([\s\S]*?)\n {2}comment:\n([\s\S]*)$/);
+    expect(captureSectionMatch).not.toBeNull();
+    const captureSection = captureSectionMatch?.[1] ?? '';
+    const commentSection = captureSectionMatch?.[2] ?? '';
+
+    expect(captureSection).toContain('contents: read');
+    expect(captureSection).not.toContain('pull-requests: write');
+
+    expect(commentSection).toContain('needs: capture');
+    expect(commentSection).toContain('github.event.pull_request.head.repo.full_name == github.repository');
+    expect(commentSection).toContain('pull-requests: write');
+    expect(commentSection).not.toContain('actions/checkout');
+  });
+
+  it('妥当なマニフェストと PNG から固定マーカー付きの安全な PR コメントを生成すること', () => {
+    const sanitize = loadWorkflowSanitizer();
+    const dir = createValidArtifactDir();
+    tempDirs.push(dir);
+
+    const body = sanitize({
+      artifactDir: dir,
+      owner: 'tahosook',
+      repo: 'sake-collection',
+      prNumber: 108,
+      headSha: 'abcdef1234567890',
+      runId: '123456789',
+    });
+
+    expect(body).toContain('<!-- sake-collection-visual-evidence -->');
+    expect(body).toContain('`abcdef1`');
+    expect(body).toContain('https://github.com/tahosook/sake-collection/actions/runs/123456789');
+    expect(body).toContain('| 空コレクション初期画面 | モバイル (390x844) | `inventory-empty-mobile-390x844.png` | 390x844 | 10 B | 撮影済 |');
+  });
+
+  it('許可リスト外の screenId・viewport・status を拒否すること', () => {
+    const sanitize = loadWorkflowSanitizer();
+
+    for (const badEntry of [
+      { screenId: 'unknown-screen', fileName: 'unknown-screen-mobile-390x844.png' },
+      { viewport: 'tablet-768x1024', fileName: 'inventory-empty-tablet-768x1024.png' },
+      { status: 'skipped' },
+    ]) {
+      const dir = createValidArtifactDir({}, badEntry);
+      tempDirs.push(dir);
+      expect(() =>
+        sanitize({
+          artifactDir: dir,
+          owner: 'tahosook',
+          repo: 'sake-collection',
+          prNumber: 108,
+          headSha: 'abcdef1',
+          runId: 1,
+        })
+      ).toThrow();
+    }
+  });
+
+  it('パストラバーサルや Markdown 構文文字を含む fileName および自由記述フィールドを拒否すること', () => {
+    const sanitize = loadWorkflowSanitizer();
+
+    for (const badEntry of [
+      { fileName: '../evil.png' },
+      { fileName: '[click](https://evil.invalid).png' },
+      { fileName: 'inventory-empty-desktop-1280x800.png' }, // screenId/viewport と不一致
+      { error: 'free text must not pass' },
+      { note: 'arbitrary markdown [x](y)' },
+    ]) {
+      const dir = createValidArtifactDir({}, badEntry);
+      tempDirs.push(dir);
+      expect(() =>
+        sanitize({
+          artifactDir: dir,
+          owner: 'tahosook',
+          repo: 'sake-collection',
+          prNumber: 108,
+          headSha: 'abcdef1',
+          runId: 1,
+        })
+      ).toThrow();
+    }
+  });
+
+  it('PNG シグネチャ不正・サイズ不一致・シンボリックリンク・重複エントリを拒否すること', () => {
+    const sanitize = loadWorkflowSanitizer();
+
+    // 非 PNG ファイル
+    const badPngDir = createValidArtifactDir({}, {}, Buffer.from('not-a-png-file'));
+    tempDirs.push(badPngDir);
+    expect(() =>
+      sanitize({
+        artifactDir: badPngDir,
+        owner: 'tahosook',
+        repo: 'sake-collection',
+        prNumber: 108,
+        headSha: 'abcdef1',
+        runId: 1,
+      })
+    ).toThrow(/signature/i);
+
+    // byteSize 不一致
+    const mismatchDir = createValidArtifactDir({}, { byteSize: PNG_HEADER.length + 1 });
+    tempDirs.push(mismatchDir);
+    expect(() =>
+      sanitize({
+        artifactDir: mismatchDir,
+        owner: 'tahosook',
+        repo: 'sake-collection',
+        prNumber: 108,
+        headSha: 'abcdef1',
+        runId: 1,
+      })
+    ).toThrow(/byte size/i);
+
+    // シンボリックリンク
+    const symlinkDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sake-visual-symlink-'));
+    tempDirs.push(symlinkDir);
+    const targetPng = path.join(symlinkDir, 'target.png');
+    fs.writeFileSync(targetPng, PNG_HEADER);
+    fs.symlinkSync(targetPng, path.join(symlinkDir, 'inventory-empty-mobile-390x844.png'));
+    fs.writeFileSync(
+      path.join(symlinkDir, 'evidence-manifest.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        generatedAt: '2026-12-18T14:00:00.000Z',
+        entries: [
+          {
+            screenId: 'inventory-empty',
+            viewport: 'mobile-390x844',
+            fileName: 'inventory-empty-mobile-390x844.png',
+            status: 'captured',
+            width: 390,
+            height: 844,
+            byteSize: PNG_HEADER.length,
+          },
+        ],
+      }),
+      'utf8'
+    );
+    expect(() =>
+      sanitize({
+        artifactDir: symlinkDir,
+        owner: 'tahosook',
+        repo: 'sake-collection',
+        prNumber: 108,
+        headSha: 'abcdef1',
+        runId: 1,
+      })
+    ).toThrow(/regular file/i);
+
+    // 重複エントリ
+    const dupDir = createValidArtifactDir({
+      entries: [
+        {
+          screenId: 'inventory-empty',
+          viewport: 'mobile-390x844',
+          fileName: 'inventory-empty-mobile-390x844.png',
+          status: 'captured',
+          width: 390,
+          height: 844,
+          byteSize: PNG_HEADER.length,
+        },
+        {
+          screenId: 'inventory-empty',
+          viewport: 'mobile-390x844',
+          fileName: 'inventory-empty-mobile-390x844.png',
+          status: 'captured',
+          width: 390,
+          height: 844,
+          byteSize: PNG_HEADER.length,
+        },
+      ],
+    });
+    tempDirs.push(dupDir);
+    expect(() =>
+      sanitize({
+        artifactDir: dupDir,
+        owner: 'tahosook',
+        repo: 'sake-collection',
+        prNumber: 108,
+        headSha: 'abcdef1',
+        runId: 1,
+      })
+    ).toThrow(/Duplicate/i);
+  });
+});
