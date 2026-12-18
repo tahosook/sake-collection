@@ -190,4 +190,17 @@
   - なお、署名なし LWW の構造的限界である「`+24h` 以内の未来日時による内容上書き改ざん」および「24 時間ウィンドウを跨ぐ超低速な分割削除」は、予防（Cloudflare Access・合言葉秘匿）と事後復旧（Sheets 変更履歴・Drive ゴミ箱 30 日保持・ローカルバックアップ・`docs/step4-operations.md` §6.5 合言葉ローテーション）の責務境界として明示的に位置づけた。
 - **関連 PR / デプロイ**: PR #81（`af51abe`）, PR #86（`7d6019c`）, PR #87（`b2ac75c`）, PR #88（`554d6b7`）, PR #89（`558e7a3`）, PR #90（`5faab66`）, 本番 GAS デプロイ `@11`
 
+### DEC-020（2026-12-18）: 実機確認原則不要化と自動検証・視覚証跡・E2E 整備
+
+- **背景**: 毎回の PR ごとにスマホ・ブラウザでの手動実機確認を必須としていたため確認負荷が高く、また Preview 環境が本番 GAS を共有していることから安易な Preview 確認は本番データ汚染リスクを伴っていた。
+- **採用方針**:
+  - **チェックリスト正本化と条件付き実機確認（PR1）**: [docs/verification-checklist.md](verification-checklist.md) を新設し、通常 PR は実機確認不要、Cloudflare Access / Functions / `_headers` / GAS / Service Worker / 実機画像入力・OS 固有動作の変更時のみ条件付きで確認する運用へ改定。合わせて `docs/step4-operations.md` §6.7 に Preview の本番 GAS 共有に伴う厳守ルールを明文化した。
+  - **Playwright 視覚証跡の PR 固定コメント添付（PR2）**: 公開リポジトリでの権限昇格を防ぐため、1 ワークフロー内 2 ジョブ分離（`capture`: `contents: read`＋`persist-credentials: false`、`comment`: `needs: capture`・`pull-requests: write`・同一リポジトリ PR 限定・PR コード非 checkout）および固定スキーマ＋許可リスト無害化（PNG マジックバイト検証・自由テキスト非転記）を導入した。
+  - **Functions JWT・`_headers` 静的/結合検証（PR3a）**: `tests/syncConfigFunction.test.ts` でメモリ内一時 RSA 鍵ペアによる RS256 実署名・fail-closed・`exp/nbf/iss/aud`・`no-store` を検証し、`scripts/verify-data.ts` と `tests/securityHeaders.test.ts` で `public/_headers` および `dist/_headers` の必須ヘッダを機械検査化した。
+  - **Playwright 主要フロー E2E テスト（PR3b）**: データ形式・同期・GAS・本番認証を変更せず、主要コレクション操作・クリップボード＆Gemini 往復・合成 EXIF JPEG による Canvas EXIF 除去検証・RFC 2606 `.invalid` モック GAS での低頻度自動同期結合テストを `e2e/` へ実装し、外部通信全遮断で CI 実行する体制とした。あわせて E2E 検証で判明した `src/App.tsx` の `BottleDetailModal` と `ReferencePriceEstimateModal` 間の React `key` 衝突（同一ボトル ID が同一親要素配下で重複し相場再推定保存時に詳細モーダルの幽霊 DOM が残存する不具合）を `reference-price-` プレフィックス付与で解消した。
+- **不採用とした代替案**:
+  - 本番コードへ E2E 専用の認証バイパスやテスト分岐を入れる案（本番セキュリティ境界・実動作との乖離を招くため不採用）。
+  - Preview URL へ自動 E2E を向ける案（本番 GAS を共有しておりデータ汚染の危険があるため、ローカル `vite preview` ＋外部通信遮断に限定）。
+- **関連 PR**: PR #107（`c937503`）, PR #108（`424b449`）, PR #109（`d834858`）, PR3b（Playwright 主要フロー UI テスト）
+
 

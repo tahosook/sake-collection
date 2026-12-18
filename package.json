@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "e2e:visual": "playwright test e2e/visual-evidence.spec.ts",
+    "test:e2e": "playwright test",
     "verify": "npm run verify:data && npm run verify:types && npm run verify:lint && npm run verify:test && npm run verify:build && npm run verify:dist",
     "verify:data": "tsx scripts/verify-data.ts",
     "verify:dist": "tsx scripts/verify-data.ts --dist",
