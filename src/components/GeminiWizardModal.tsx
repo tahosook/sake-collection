@@ -290,7 +290,7 @@ export const GeminiWizardModal: React.FC<GeminiWizardModalProps> = ({
                 onChange={(e) => onChangeJsonText(e.target.value)}
                 rows={7}
                 placeholder={jsonInputPlaceholder}
-                className="w-full px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-xs font-mono outline-none transition"
+                className="w-full px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-xs font-mono outline-hidden transition"
               />
             </div>
 
@@ -367,7 +367,7 @@ export const GeminiWizardModal: React.FC<GeminiWizardModalProps> = ({
             <button
               type="button"
               onClick={handleStep1Primary}
-              className="flex-1 md:flex-none md:min-w-[230px] md:px-6 min-h-touch bg-stone-900 hover:bg-stone-800 text-white font-bold text-sm rounded-xl transition shadow-sm flex items-center justify-center gap-2"
+              className="flex-1 md:flex-none md:min-w-[230px] md:px-6 min-h-touch bg-stone-900 hover:bg-stone-800 text-white font-bold text-sm rounded-xl transition shadow-xs flex items-center justify-center gap-2"
             >
               <CopyIcon className="w-4 h-4" />
               <span>{step1PrimaryLabel}</span>
@@ -395,7 +395,7 @@ export const GeminiWizardModal: React.FC<GeminiWizardModalProps> = ({
               type="button"
               onClick={onValidateJson}
               disabled={!jsonText.trim()}
-              className="flex-1 md:flex-none md:min-w-[200px] md:px-6 min-h-touch bg-amber-500 hover:bg-amber-600 disabled:bg-stone-200 text-white disabled:text-stone-400 font-bold text-sm rounded-xl transition shadow-sm flex items-center justify-center gap-1.5"
+              className="flex-1 md:flex-none md:min-w-[200px] md:px-6 min-h-touch bg-amber-500 hover:bg-amber-600 disabled:bg-stone-200 text-white disabled:text-stone-400 font-bold text-sm rounded-xl transition shadow-xs flex items-center justify-center gap-1.5"
             >
               <SparklesIcon className="w-4 h-4" />
               <span>{step2ValidateLabel}</span>
@@ -425,7 +425,7 @@ export const GeminiWizardModal: React.FC<GeminiWizardModalProps> = ({
               type="button"
               onClick={onConfirm}
               disabled={isSubmitting || !canConfirm}
-              className="flex-1 md:flex-none md:min-w-[240px] md:px-6 min-h-touch bg-emerald-600 hover:bg-emerald-700 disabled:bg-stone-300 text-white font-bold text-sm rounded-xl transition shadow-sm flex items-center justify-center gap-1.5"
+              className="flex-1 md:flex-none md:min-w-[240px] md:px-6 min-h-touch bg-emerald-600 hover:bg-emerald-700 disabled:bg-stone-300 text-white font-bold text-sm rounded-xl transition shadow-xs flex items-center justify-center gap-1.5"
             >
               <CheckIcon className="w-4 h-4" />
               <span>{isSubmitting ? '保存中...' : confirmLabel}</span>

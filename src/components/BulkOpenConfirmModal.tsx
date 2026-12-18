@@ -61,7 +61,7 @@ export const BulkOpenConfirmModal: React.FC<BulkOpenConfirmModalProps> = ({
       ariaLabel="まとめて開封の確認"
       zLayer="base"
       closeDisabled={isSubmitting}
-      backdropClassName="bg-black/60 backdrop-blur-sm p-3 sm:p-4"
+      backdropClassName="bg-black/60 backdrop-blur-xs p-3 sm:p-4"
       panelClassName="bg-white w-full max-w-md sm:max-w-lg rounded-3xl max-h-[85vh] max-h-[85dvh] flex flex-col shadow-2xl overflow-hidden"
     >
         {/* ヘッダー */}
@@ -129,7 +129,7 @@ export const BulkOpenConfirmModal: React.FC<BulkOpenConfirmModalProps> = ({
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <CategoryBadge category={bottle.category} />
                       {vintageYear !== null && vintageYear !== undefined && (
-                        <span className="text-[11px] font-semibold text-stone-600 bg-stone-100 px-1.5 py-0.5 rounded">
+                        <span className="text-[11px] font-semibold text-stone-600 bg-stone-100 px-1.5 py-0.5 rounded-sm">
                           {vintageYear}年
                         </span>
                       )}
@@ -183,7 +183,7 @@ export const BulkOpenConfirmModal: React.FC<BulkOpenConfirmModalProps> = ({
             type="button"
             onClick={handleConfirm}
             disabled={!canSubmit}
-            className="w-2/3 sm:w-auto sm:min-w-[200px] sm:px-5 min-h-touch bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:bg-stone-300 disabled:text-stone-500 text-white font-bold text-sm rounded-xl shadow-sm transition flex items-center justify-center gap-1.5"
+            className="w-2/3 sm:w-auto sm:min-w-[200px] sm:px-5 min-h-touch bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:bg-stone-300 disabled:text-stone-500 text-white font-bold text-sm rounded-xl shadow-xs transition flex items-center justify-center gap-1.5"
           >
             <CheckIcon className="w-4 h-4" />
             <span>

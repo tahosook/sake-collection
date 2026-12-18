@@ -150,7 +150,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
   };
 
   return (
-    <div className="rounded-2xl border border-stone-200 bg-stone-50 overflow-hidden transition shadow-sm">
+    <div className="rounded-2xl border border-stone-200 bg-stone-50 overflow-hidden transition shadow-xs">
       {/* アコーディオンヘッダー */}
       <button
         type="button"
@@ -202,7 +202,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
                   }}
                   className={`min-h-touch px-3 py-2 rounded-xl text-xs font-bold border transition ${
                     !allowBatch
-                      ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
+                      ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
                       : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
                   }`}
                 >
@@ -218,7 +218,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
                   }}
                   className={`min-h-touch px-3 py-2 rounded-xl text-xs font-bold border transition ${
                     allowBatch
-                      ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
+                      ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
                       : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
                   }`}
                 >
@@ -236,7 +236,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
               type="button"
               disabled={disabled}
               onClick={handleCopyPrompt}
-              className={`min-h-touch w-full py-2.5 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition shadow-sm ${
+              className={`min-h-touch w-full py-2.5 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition shadow-xs ${
                 copied
                   ? 'bg-emerald-600 text-white'
                   : 'bg-stone-900 hover:bg-stone-800 text-white'
@@ -281,14 +281,14 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
               disabled={disabled}
               placeholder={'```json\n{\n  "name": "銘柄名",\n  "category": "種類（自動判定）",\n  ...\n}\n```'}
               rows={4}
-              className="w-full px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-xs font-mono outline-none transition"
+              className="w-full px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-xs font-mono outline-hidden transition"
             />
 
             <button
               type="button"
               disabled={disabled || !jsonText.trim()}
               onClick={handleImport}
-              className="min-h-touch w-full py-2.5 px-4 bg-amber-500 hover:bg-amber-600 disabled:bg-stone-200 text-white disabled:text-stone-400 font-bold text-xs rounded-xl transition shadow-sm flex items-center justify-center gap-1.5"
+              className="min-h-touch w-full py-2.5 px-4 bg-amber-500 hover:bg-amber-600 disabled:bg-stone-200 text-white disabled:text-stone-400 font-bold text-xs rounded-xl transition shadow-xs flex items-center justify-center gap-1.5"
             >
               <SparklesIcon className="w-4 h-4" />
               <span>結果JSONを取り込む</span>

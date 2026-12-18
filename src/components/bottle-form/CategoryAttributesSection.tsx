@@ -49,7 +49,7 @@ export const CategoryAttributesSection: React.FC<CategoryAttributesSectionProps>
                   );
                 }}
                 placeholder={`例: ${def.label}`}
-                className="w-full min-h-touch px-3 py-2 bg-white border border-stone-300 rounded-xl text-sm outline-none"
+                className="w-full min-h-touch px-3 py-2 bg-white border border-stone-300 rounded-xl text-sm outline-hidden"
               />
             </div>
           );

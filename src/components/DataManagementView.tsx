@@ -313,7 +313,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
         )}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* バックアップ操作カード */}
-          <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-sm space-y-4 flex flex-col justify-between">
+          <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-4 flex flex-col justify-between">
             <div>
               <h3 className="text-sm font-bold text-stone-900">データバックアップ (JSON)</h3>
               <p className="text-xs text-stone-500 mt-1 leading-relaxed">
@@ -328,7 +328,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
                 type="button"
                 onClick={handleExport}
                 disabled={isActionDisabled}
-                className="w-full min-h-touch bg-stone-900 hover:bg-stone-800 disabled:bg-stone-400 text-white font-bold text-sm px-4 py-3 rounded-xl transition flex items-center justify-center gap-2 shadow-sm"
+                className="w-full min-h-touch bg-stone-900 hover:bg-stone-800 disabled:bg-stone-400 text-white font-bold text-sm px-4 py-3 rounded-xl transition flex items-center justify-center gap-2 shadow-xs"
               >
                 <DownloadIcon className="w-5 h-5" />
                 <span>バックアップを書き出す（JSON）</span>
@@ -355,7 +355,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
           </div>
 
           {/* サンプルデータ・データリセットカード */}
-          <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-sm space-y-4 flex flex-col justify-between">
+          <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-4 flex flex-col justify-between">
             <div>
               <h3 className="text-sm font-bold text-stone-900">サンプルデータと初期化</h3>
               <p className="text-xs text-stone-500 mt-1 leading-relaxed">
@@ -387,7 +387,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
       </SyncSection>
 
       {/* コレクション統計カード */}
-      <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-sm space-y-3">
+      <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-3">
         <h2 className="text-sm font-bold text-stone-900">現在のコレクション状況</h2>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
           <div className="bg-stone-50 p-3 rounded-xl border border-stone-200">

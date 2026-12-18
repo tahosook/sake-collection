@@ -41,7 +41,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="銘柄名、蔵元、産地、品種などで検索..."
-            className="w-full min-h-touch pl-10 pr-10 py-2 bg-stone-100 hover:bg-stone-200/70 focus:bg-white border border-transparent focus:border-stone-400 rounded-xl text-sm text-stone-900 placeholder-stone-500 transition outline-none"
+            className="w-full min-h-touch pl-10 pr-10 py-2 bg-stone-100 hover:bg-stone-200/70 focus:bg-white border border-transparent focus:border-stone-400 rounded-xl text-sm text-stone-900 placeholder-stone-500 transition outline-hidden"
           />
           {searchQuery && (
             <button
@@ -103,7 +103,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
               aria-pressed={wantToBuyAgainOnly}
               className={`min-h-touch px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 select-none ${
                 wantToBuyAgainOnly
-                  ? 'bg-rose-600 text-white shadow-sm'
+                  ? 'bg-rose-600 text-white shadow-xs'
                   : 'bg-white text-stone-700 hover:bg-stone-100 border border-stone-300'
               }`}
             >
@@ -124,7 +124,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           onClick={() => onCategoryChange('all')}
           className={`min-h-touch whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-semibold transition shrink-0 ${
             selectedCategory === 'all'
-              ? 'bg-stone-900 text-white shadow-sm'
+              ? 'bg-stone-900 text-white shadow-xs'
               : 'bg-stone-100 text-stone-700 hover:bg-stone-200 border border-stone-200'
           }`}
         >
@@ -139,7 +139,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
               onClick={() => onCategoryChange(cat)}
               className={`min-h-touch whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-semibold transition shrink-0 ${
                 isSelected
-                  ? 'bg-stone-900 text-white shadow-sm'
+                  ? 'bg-stone-900 text-white shadow-xs'
                   : 'bg-stone-100 text-stone-700 hover:bg-stone-200 border border-stone-200'
               }`}
             >

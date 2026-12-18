@@ -10,7 +10,7 @@
 ## 1. 技術構成
 
 - TypeScript 6.x (`strict`, `noUncheckedIndexedAccess`) + React 19 + Vite（ローカルファースト PWA）
-- Tailwind CSS。モバイル優先＋段階的ワイド画面レスポンシブ（`max-w-md sm:max-w-2xl md:max-w-4xl lg:max-w-6xl`）、タップ対象 44px 以上
+- Tailwind CSS v4（`@tailwindcss/vite`）。モバイル優先＋段階的ワイド画面レスポンシブ（`max-w-md sm:max-w-2xl md:max-w-4xl lg:max-w-6xl`）、タップ対象 44px 以上
 - ローカル DB：IndexedDB（`idb` ラッパー、`sake-collection-db` `DB_VERSION = 1`）。`bottles` / `photos` / `meta` の 3 ストアを保持
 - スキーマ・データ検証：純粋 TypeScript バリデータ（`src/domain/validation.ts`：ボトル・写真・写真同期メタ・相互参照整合・バックアップ検証）およびドメイン／UI 境界での暦日・整数属性検証
 - 画像処理：Canvas API。リサイズ（長辺最大 1600px 目安）・JPEG 圧縮（品質 0.82 固定、`mimeType: 'image/jpeg'` 出力、データ型・取り込み検証上は `image/jpeg` / `image/webp` を許容）・EXIF 完全除去・`cropBox` 指定切り出し対応

@@ -47,7 +47,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   ariaLabelledBy,
   zLayer = 'base',
   variant = 'dialog',
-  backdropClassName = 'bg-black/60 backdrop-blur-sm p-0 sm:p-4',
+  backdropClassName = 'bg-black/60 backdrop-blur-xs p-0 sm:p-4',
   panelClassName,
   closeDisabled = false,
   children,

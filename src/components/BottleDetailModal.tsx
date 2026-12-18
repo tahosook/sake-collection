@@ -176,7 +176,7 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
       {bottle && (
         <>
         {/* モーダルヘッダー */}
-        <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-200 px-4 py-3 flex items-center justify-between shrink-0">
+        <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-stone-200 px-4 py-3 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <CategoryBadge category={bottle.category} />
             <StatusBadge status={bottle.status} />
@@ -248,7 +248,7 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
 
               {/* 代表写真バッジ */}
               {activePhoto && activePhoto.id === primaryPhotoId && (
-                <div className="absolute top-3 left-3 bg-stone-900/80 backdrop-blur text-white text-[11px] font-bold px-2 py-0.5 rounded-full shadow">
+                <div className="absolute top-3 left-3 bg-stone-900/80 backdrop-blur-sm text-white text-[11px] font-bold px-2 py-0.5 rounded-full shadow-sm">
                   代表写真
                 </div>
               )}
@@ -275,7 +275,7 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
                     onClick={() => setSelectedPhotoId(p.id)}
                     className={`relative w-16 h-16 min-h-touch min-w-touch rounded-xl overflow-hidden border-2 transition shrink-0 ${
                       activePhoto?.id === p.id
-                        ? 'border-stone-900 shadow'
+                        ? 'border-stone-900 shadow-sm'
                         : 'border-transparent opacity-60 hover:opacity-100'
                     }`}
                   >
@@ -373,7 +373,7 @@ export const BottleDetailModal: React.FC<BottleDetailModalProps> = ({
                     {bottle.openedDate}
                     {/* 開封日数補助表示: opened かつ openedDate がある場合のみ表示 */}
                     {bottle.status === 'opened' && openedDays !== null && (
-                      <span className="ml-1.5 text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">
+                      <span className="ml-1.5 text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-sm">
                         （開封から{openedDays}日）
                       </span>
                     )}

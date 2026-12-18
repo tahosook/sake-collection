@@ -216,7 +216,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
                 className="text-xs font-bold text-stone-900 flex items-center gap-1.5"
               >
                 <span>1. 今日の食事</span>
-                <span className="text-[10px] font-bold bg-rose-100 text-rose-800 px-1.5 py-0.5 rounded">
+                <span className="text-[10px] font-bold bg-rose-100 text-rose-800 px-1.5 py-0.5 rounded-sm">
                   必須
                 </span>
               </label>
@@ -234,7 +234,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
                 updateInput((prev) => ({ ...prev, mealDescription: nextValue }));
               }}
               placeholder="例: 鶏の唐揚げ、枝豆、冷奴。味付けはやや濃いめ。"
-              className="w-full px-3 py-2.5 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm text-stone-900 placeholder-stone-400 outline-none transition"
+              className="w-full px-3 py-2.5 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm text-stone-900 placeholder-stone-400 outline-hidden transition"
             />
           </section>
 
@@ -262,7 +262,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
                       }
                       className={`min-h-touch px-2 py-2 rounded-xl text-xs font-bold border transition text-center ${
                         isSelected
-                          ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
+                          ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
                           : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
                       } disabled:opacity-40 disabled:bg-stone-100 disabled:hover:bg-stone-100 disabled:cursor-not-allowed`}
                     >
@@ -299,7 +299,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
                       }
                       className={`min-h-touch px-3 py-2 rounded-xl text-xs font-bold border transition ${
                         isSelected
-                          ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
+                          ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
                           : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
                       }`}
                     >
@@ -331,7 +331,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
                   }
                   className={`min-h-touch px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
                     input.selectedCategories.length === 0
-                      ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
+                      ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
                       : 'bg-stone-100 text-stone-700 border-stone-200 hover:bg-stone-200'
                   }`}
                 >
@@ -347,7 +347,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
                       onClick={() => handleToggleCategory(category)}
                       className={`min-h-touch px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
                         isSelected
-                          ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
+                          ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
                           : 'bg-stone-100 text-stone-700 border-stone-200 hover:bg-stone-200'
                       }`}
                     >
@@ -381,7 +381,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
                   updateInput((prev) => ({ ...prev, additionalNote: nextNote }));
                 }}
                 placeholder="例: さっぱり合わせたい、1杯目は軽めなど"
-                className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm text-stone-900 placeholder-stone-400 outline-none transition"
+                className="w-full min-h-touch px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-sm text-stone-900 placeholder-stone-400 outline-hidden transition"
               />
               <div className="flex flex-wrap gap-1.5">
                 {PAIRING_QUICK_PREFERENCE_CHIPS.map((chip) => {
@@ -490,7 +490,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
                   value={promptResult.prompt}
                   rows={8}
                   aria-label="生成されたプロンプト"
-                  className="w-full p-3 bg-white border-t border-stone-200 text-[11px] text-stone-700 font-mono leading-relaxed resize-y outline-none select-text"
+                  className="w-full p-3 bg-white border-t border-stone-200 text-[11px] text-stone-700 font-mono leading-relaxed resize-y outline-hidden select-text"
                 />
               )}
             </div>
@@ -536,7 +536,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
               type="button"
               onClick={handleCopyPrompt}
               disabled={!promptResult.ok}
-              className={`min-h-touch px-3.5 sm:px-5 font-bold text-xs sm:text-sm rounded-xl transition shadow-sm flex items-center justify-center gap-1.5 shrink-0 ${
+              className={`min-h-touch px-3.5 sm:px-5 font-bold text-xs sm:text-sm rounded-xl transition shadow-xs flex items-center justify-center gap-1.5 shrink-0 ${
                 copied
                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                   : 'bg-amber-500 hover:bg-amber-600 disabled:bg-stone-200 text-white disabled:text-stone-400'

@@ -417,7 +417,7 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
             <div className="flex items-center gap-1.5 flex-wrap mb-1">
               <CategoryBadge category={representative.category} />
               {vintageYear !== null && (
-                <span className="text-[11px] font-semibold text-stone-600 bg-stone-200 px-2 py-0.5 rounded">
+                <span className="text-[11px] font-semibold text-stone-600 bg-stone-200 px-2 py-0.5 rounded-sm">
                   {vintageYear}年
                 </span>
               )}
@@ -776,7 +776,7 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
                               </span>
                               <StatusBadge status={bottle.status} />
                               {isExcludedByPaired && (
-                                <span className="text-[10px] font-semibold text-stone-500 bg-stone-200 px-1.5 py-0.5 rounded">
+                                <span className="text-[10px] font-semibold text-stone-500 bg-stone-200 px-1.5 py-0.5 rounded-sm">
                                   {selector.pairedExcludedLabel}
                                 </span>
                               )}
@@ -829,7 +829,7 @@ export const BottleCountAdjustmentModal: React.FC<BottleCountAdjustmentModalProp
             type="button"
             onClick={handleSubmit}
             disabled={!canSubmit}
-            className={`w-2/3 sm:w-auto sm:min-w-[200px] sm:px-5 min-h-touch font-bold text-sm rounded-xl shadow-sm transition flex items-center justify-center gap-1.5 disabled:bg-stone-300 disabled:text-stone-500 ${
+            className={`w-2/3 sm:w-auto sm:min-w-[200px] sm:px-5 min-h-touch font-bold text-sm rounded-xl shadow-xs transition flex items-center justify-center gap-1.5 disabled:bg-stone-300 disabled:text-stone-500 ${
               hasRemove && removalMode === 'delete'
                 ? 'bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white'
                 : 'bg-stone-900 hover:bg-stone-800 active:bg-black text-white'

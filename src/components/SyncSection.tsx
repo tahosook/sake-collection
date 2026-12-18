@@ -428,7 +428,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
           tone={bannerMessage.type}
           size="default"
           role="alert"
-          className="shadow-sm"
+          className="shadow-xs"
           onDismiss={() => setBannerMessage(null)}
           dismissAriaLabel="バナーを閉じる"
         />
@@ -436,7 +436,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
 
       {/* MASS_DELETE_BLOCKED 検知時のみ表示: 折りたたみ案内パネル */}
       {showMassDeleteGuide && (
-        <div className="bg-white rounded-2xl border border-amber-300 shadow-sm overflow-hidden">
+        <div className="bg-white rounded-2xl border border-amber-300 shadow-xs overflow-hidden">
           <button
             type="button"
             onClick={() => setIsMassDeleteGuideOpen((prev) => !prev)}
@@ -561,7 +561,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
       )}
 
       {/* 常時表示: クラウド同期カード */}
-      <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-sm space-y-4">
+      <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-center justify-center shrink-0">
@@ -616,7 +616,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
           type="button"
           onClick={handleSyncNow}
           disabled={isAnySyncRunning}
-          className="w-full min-h-[48px] bg-stone-900 hover:bg-stone-800 active:bg-black disabled:bg-stone-400 text-white font-bold text-sm px-4 py-3 rounded-xl transition flex items-center justify-center gap-2.5 shadow-sm"
+          className="w-full min-h-[48px] bg-stone-900 hover:bg-stone-800 active:bg-black disabled:bg-stone-400 text-white font-bold text-sm px-4 py-3 rounded-xl transition flex items-center justify-center gap-2.5 shadow-xs"
         >
           {isAnySyncRunning ? (
             <>
@@ -636,7 +636,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
       <button
         type="button"
         onClick={toggleSettings}
-        className="w-full min-h-touch py-3 px-4 bg-white hover:bg-stone-50 active:bg-stone-100 rounded-xl border border-stone-200 shadow-sm flex items-center justify-between text-xs font-bold text-stone-700 transition"
+        className="w-full min-h-touch py-3 px-4 bg-white hover:bg-stone-50 active:bg-stone-100 rounded-xl border border-stone-200 shadow-xs flex items-center justify-between text-xs font-bold text-stone-700 transition"
       >
         <span className="flex items-center gap-2">
           <SettingsIcon className="w-4 h-4 text-stone-500" />
@@ -655,7 +655,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
       {isSettingsOpen && (
         <div className="space-y-4 pt-1">
           {/* 1. 同期接続設定カード */}
-          <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-sm space-y-4">
+          <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-4">
             <div className="flex items-start justify-between">
               <div>
                 <h3 className="text-sm font-bold text-stone-900">同期接続設定 (GAS & 合言葉)</h3>
@@ -665,7 +665,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
               </div>
 
               {config?.source && (
-                <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-stone-100 text-stone-600 border border-stone-200">
+                <span className="text-[10px] font-medium px-2 py-0.5 rounded-sm bg-stone-100 text-stone-600 border border-stone-200">
                   {config.source === 'auto' ? '自動取得済' : '手動入力'}
                 </span>
               )}
@@ -699,7 +699,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
                   value={gasUrlInput}
                   onChange={(e) => setGasUrlInput(e.target.value)}
                   placeholder="https://script.google.com/macros/s/.../exec"
-                  className="w-full text-xs font-mono px-3 py-2.5 rounded-lg border border-stone-300 focus:outline-none focus:ring-2 focus:ring-stone-800"
+                  className="w-full text-xs font-mono px-3 py-2.5 rounded-lg border border-stone-300 focus:outline-hidden focus:ring-2 focus:ring-stone-800"
                 />
               </div>
 
@@ -722,7 +722,7 @@ export const SyncSection: React.FC<SyncSectionProps> = ({
                   value={passphraseInput}
                   onChange={(e) => setPassphraseInput(e.target.value)}
                   placeholder="合言葉を入力"
-                  className="w-full text-xs font-mono px-3 py-2.5 rounded-lg border border-stone-300 focus:outline-none focus:ring-2 focus:ring-stone-800"
+                  className="w-full text-xs font-mono px-3 py-2.5 rounded-lg border border-stone-300 focus:outline-hidden focus:ring-2 focus:ring-stone-800"
                 />
               </div>
 

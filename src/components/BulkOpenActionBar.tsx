@@ -14,7 +14,7 @@ export const BulkOpenActionBar: React.FC<BulkOpenActionBarProps> = ({
 }) => {
   return (
     <div
-      className="fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-stone-200 shadow-lg"
+      className="fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-sm border-t border-stone-200 shadow-lg"
       role="region"
       aria-label="まとめて開封操作バー"
     >
@@ -36,7 +36,7 @@ export const BulkOpenActionBar: React.FC<BulkOpenActionBarProps> = ({
           type="button"
           onClick={onProceed}
           disabled={selectedCount === 0}
-          className="min-h-touch px-4 sm:px-5 py-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:bg-stone-300 disabled:text-stone-500 text-white font-bold text-xs sm:text-sm rounded-xl shadow-sm transition flex items-center gap-1.5 shrink-0"
+          className="min-h-touch px-4 sm:px-5 py-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:bg-stone-300 disabled:text-stone-500 text-white font-bold text-xs sm:text-sm rounded-xl shadow-xs transition flex items-center gap-1.5 shrink-0"
         >
           <CheckIcon className="w-4 h-4" />
           <span>{selectedCount}本を開封済みにする</span>

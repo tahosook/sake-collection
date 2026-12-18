@@ -425,7 +425,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
         panelClassName="bg-white w-full max-w-lg md:max-w-2xl lg:max-w-3xl h-full h-dvh max-h-dvh sm:h-auto sm:max-h-[92vh] sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden"
       >
         {/* ヘッダー */}
-        <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-200 px-4 py-3 flex items-center justify-between shrink-0">
+        <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-stone-200 px-4 py-3 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <h2 className="text-base sm:text-lg font-bold text-stone-900">
               {isEditing ? 'お酒を編集' : 'お酒を登録'}
@@ -434,7 +434,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
               <button
                 type="button"
                 onClick={() => setIsReuseModalOpen(true)}
-                className="min-h-touch px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold flex items-center gap-1 transition shadow-sm"
+                className="min-h-touch px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold flex items-center gap-1 transition shadow-xs"
               >
                 <ArrowPathIcon className="w-3.5 h-3.5" />
                 <span>既存銘柄から流用</span>
@@ -476,7 +476,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
                   <button
                     type="button"
                     onClick={() => handleSelectReuse(duplicateInfo.matches[0]!, true)}
-                    className="min-h-touch px-3 py-1.5 bg-amber-900 hover:bg-amber-800 text-white font-bold text-xs rounded-xl whitespace-nowrap transition shadow-sm flex-shrink-0"
+                    className="min-h-touch px-3 py-1.5 bg-amber-900 hover:bg-amber-800 text-white font-bold text-xs rounded-xl whitespace-nowrap transition shadow-xs shrink-0"
                   >
                     この銘柄から流用する
                   </button>
@@ -671,7 +671,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
             <button
               type="submit"
               disabled={isSubmitting || isProcessingPhotos || isLoadingExistingPhotos}
-              className="w-2/3 md:w-auto md:min-w-[200px] md:px-6 min-h-touch bg-stone-900 hover:bg-stone-800 disabled:bg-stone-400 text-white font-bold text-sm rounded-xl transition shadow-sm flex items-center justify-center gap-2"
+              className="w-2/3 md:w-auto md:min-w-[200px] md:px-6 min-h-touch bg-stone-900 hover:bg-stone-800 disabled:bg-stone-400 text-white font-bold text-sm rounded-xl transition shadow-xs flex items-center justify-center gap-2"
             >
               {isSubmitting ? (
                 <span>保存中...</span>

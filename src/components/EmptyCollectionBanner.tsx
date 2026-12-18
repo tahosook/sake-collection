@@ -54,7 +54,7 @@ export const EmptyCollectionBanner: React.FC<EmptyCollectionBannerProps> = ({
   };
 
   return (
-    <div className="max-w-md mx-auto bg-white p-5 rounded-2xl border border-stone-200 shadow-sm text-center space-y-3">
+    <div className="max-w-md mx-auto bg-white p-5 rounded-2xl border border-stone-200 shadow-xs text-center space-y-3">
       <div className="w-10 h-10 mx-auto rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-center justify-center">
         <CloudIcon className="w-6 h-6" />
       </div>
@@ -77,7 +77,7 @@ export const EmptyCollectionBanner: React.FC<EmptyCollectionBannerProps> = ({
           type="button"
           onClick={handleRestoreFromCloud}
           disabled={isAnySyncRunning}
-          className="w-full min-h-[48px] bg-stone-900 hover:bg-stone-800 active:bg-black disabled:bg-stone-400 text-white font-bold text-sm py-3 px-4 rounded-xl transition flex items-center justify-center gap-2 shadow-sm"
+          className="w-full min-h-[48px] bg-stone-900 hover:bg-stone-800 active:bg-black disabled:bg-stone-400 text-white font-bold text-sm py-3 px-4 rounded-xl transition flex items-center justify-center gap-2 shadow-xs"
         >
           {isAnySyncRunning ? (
             <>
