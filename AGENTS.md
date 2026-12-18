@@ -1,7 +1,7 @@
 # sake-collection 開発ルール
 
-本書が `sake-collection` における開発・運用ルールの正本。現行システムの仕様正本は [docs/architecture.md](docs/architecture.md)、要件の正本は [docs/requirements.md](docs/requirements.md)、公開・運用手順の正本は [docs/step4-operations.md](docs/step4-operations.md) とする。
-※ `docs/archive/` 配下の履歴設計書・過去監査レポートは導入時の経緯記録であり、通常の仕様確認・コード探索では原則除外して上記正本 4 文書（＋[docs/decisions-and-incidents.md](docs/decisions-and-incidents.md)）のみを参照する（過去の設計経緯・不採用案を調査する場合を除く）。
+本書が `sake-collection` における開発・運用ルールの正本。現行システムの仕様正本は [docs/architecture.md](docs/architecture.md)、要件の正本は [docs/requirements.md](docs/requirements.md)、公開・運用手順の正本は [docs/step4-operations.md](docs/step4-operations.md)、検証・実機確認運用チェックリストの正本は [docs/verification-checklist.md](docs/verification-checklist.md) とする。
+※ `docs/archive/` 配下の履歴設計書・過去監査レポートは導入時の経緯記録であり、通常の仕様確認・コード探索では原則除外して上記正本 5 文書（＋[docs/decisions-and-incidents.md](docs/decisions-and-incidents.md)）のみを参照する（過去の設計経緯・不採用案を調査する場合を除く）。
 
 ## 1. 基本原則
 
@@ -12,15 +12,15 @@
 
 ## 2. 完了条件
 
-- 変更の完了条件は、リポジトリの標準検証コマンド `npm run verify` の exit 0（`verify:data` → `verify:types` → `verify:lint` → `verify:test` → `verify:build` → `verify:dist` の 6 ステップ。内訳の正本は [docs/architecture.md](docs/architecture.md)）。
+- 変更の完了条件は、リポジトリの標準検証コマンド `npm run verify` の exit 0（`verify:data` → `verify:types` → `verify:lint` → `verify:test` → `verify:build` → `verify:dist` の 6 ステップ。内訳の正本は [docs/architecture.md](docs/architecture.md)）および [docs/verification-checklist.md](docs/verification-checklist.md) に定める自動 UI・証跡確認の完了とする（UI・視覚証跡ワークフロー導入後は CI の通過および PR 固定コメントの証跡確認を完了条件に含める）。
 - 「データ検証（`verify:data` / `verify:dist`）」では、サンプルデータ・スキーマ整合性に加え、リポジトリ内およびビルド成果物 `dist/` への許可された静的アセット・JSON 以外の混入防止、外部 LLM API 直呼び出し禁止、秘密情報・他アプリ識別子の混入防止、GAS `VALID_CATEGORIES` / `VALID_STATUSES` と型定義の一致を検査する。
 - `@ts-ignore`・`@ts-expect-error`・`@ts-nocheck`・`eslint-disable` や安易な `any` で検証を逃げない。抑制コメント（`@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` / `eslint-disable`）は `verify:data` で検出し（TS 抑制コメントは `verify:lint` でも禁止）、明示的 `any` は `verify:lint`（`@typescript-eslint/no-explicit-any`）でエラーにする。
 
 ## 3. テスト方針
 
-- 恒常テストはロジック（データ検証・ドメイン関数・ストレージ・同期ハンドラー）のみを対象とする。
-- 特に次のロジックは恒常テストの対象とする：在庫のまとめ表示のグループ化、一覧の並び順、購入価格と相場目安の分離、取り込み JSON の検証、状態遷移（開封日・飲み切り日などの自動処理と一覧からの除外）、代表写真の扱いと写真と瓶の関連付け、同期マージ（LWW・論理削除・空端末保護・冪等性）。
-- UI のソース文字列テストは計画・PR の条件にしない（見た目はコード確認・レビュー・実機確認で担保する）。
+- 恒常テストはロジックテスト（Vitest：データ検証・ドメイン関数・ストレージ・同期ハンドラー・Functions JWT 検証・`_headers` 検証）およびブラウザ E2E・視覚証跡テスト（Playwright：主要ユーザーフローとスクリーンショット証跡）の 2 層で構成する。
+- 特に次のロジック・フローは恒常テストの対象とする：在庫のまとめ表示のグループ化、一覧の並び順、購入価格と相場目安の分離、取り込み JSON の検証、状態遷移（開封日・飲み切り日などの自動処理と一覧からの除外）、代表写真の扱いと写真と瓶の関連付け、写真の EXIF 除去、クリップボード＆Gemini 往復、同期マージ（LWW・論理削除・空端末保護・冪等性）、低頻度自動同期、Functions の Access JWT 検証およびセキュリティヘッダ配信。
+- UI のソース文字列テストは計画・PR の条件にしない（見た目はコード確認・レビュー・PR 固定コメントの Playwright スクリーンショット証跡で担保し、毎回の実機確認は原則不要とする）。
 - ドメイン側のプロンプト生成・警告文についても、日本語文面の完全一致アサーションは増やさず、構造・不変条件・エラーコードをテストする（既存文面テストは、文面変更で落ちた箇所から順次構造・不変条件検証へ置き換える）。
 
 ## 4. PR とマージ・開発プロセス（ゲート 3 段階）
@@ -28,6 +28,7 @@
 - 実装はブランチ＋PR を必須とし、`main` への直接 push・force push・hard reset は禁止する。1 PR は `npm run verify` が通る単位で切る。
 - マージはマージコミットのみ（squash・rebase 不可）、マージしたブランチは自動削除する。
 - マージの判断はユーザーが行い、実装担当エージェントはマージおよび `main` への直接 push を行わない。
+- 実機・実環境確認は原則不要とし、[docs/verification-checklist.md](docs/verification-checklist.md) に定める条件付きトリガー（Access / Functions / `_headers` / GAS / Service Worker / 実機画像入力・OS 固有動作の変更時）に該当する場合のみ実施する。
 - 計画・設計・レビューの重さは、変更規模に応じた次のゲート 3 段階に沿って運用する：
   - **重（新機能・同期・GAS・バックアップ・認証・データ形式の変更）**：要件確認→設計（完了条件・不変条件・設計条件チェックリストを確定）→ PR 実装→ `npm run verify` exit 0 → 2 者レビュー（§5）→ マージ。
   - **中（単一機能内に閉じ、データ形式・同期・保存先を変えず、直し方が既存決定から一意で、失敗してもデータ損失がない場合だけ）**：独立した長文設計書は必須とせず、簡潔な設計メモまたは PR 本文の設計条件チェックリストで進める。レビューは ChatGPT のレビューを必須とし、再レビューは 1 回まで（＋検証担当の独立検証）で打ち止め可とする。
@@ -45,7 +46,7 @@
 
 - 本リポジトリは公開（Public）である。酒の実写真や実コレクションデータ、実在の保有本数など個人を特定・推定できる情報、合言葉・トークン・GAS 実 URL・Spreadsheet/Drive/Script/Deployment ID 等の秘匿情報は一切コミットしない（PR 本文・ログ・ドキュメントにも出さず、`<...>` プレースホルダで表記する）。
 - 写真は非公開の Google Drive フォルダ＋端末内 IndexedDB に保存する。Cloudflare Access（画面側境界）と GAS 合言葉認証（データ側境界）は独立した境界として混同せず、Access の許可アドレス等もリポジトリに記載しない。
-- 実データを使ったローカル検証は `.gitignore` 対象のルート直下 `local-data/` のみに置き、`npm run verify`（`scripts/verify-data.ts`）で Git 未追跡および `dist/` 等への混入防止を検査する。画面キャプチャやサンプルデータは生成画像・ダミーデータのみを使う。
+- 実データを使ったローカル検証は `.gitignore` 対象のルート直下 `local-data/` のみに置き、`npm run verify`（`scripts/verify-data.ts`）で Git 未追跡および `dist/` 等への混入防止を検査する。画面キャプチャ・自動証跡・サンプルデータは生成画像・ダミーデータのみを使い、PR 固定コメントへの自動添付は実行ジョブ（読み取り専用）とコメント投稿ジョブの分離および許可リスト方式の無害化を必須とする。
 - 写真の扱い（長辺リサイズ・圧縮・EXIF 除去、端末内保存容量、一覧での効率的な写真読み込み、削除時に不要データが残らないこと）は変更時の必須確認事項とする。
 - ローカルデータおよび同期データはスキーマのバージョンを持たせ、データ構造の変更時は後方互換性と移行で既存データを壊さない。
 - Gemini に写真を送る際は、背景の写り込みに注意する旨を登録の流れの中で示す。
@@ -66,7 +67,7 @@
 
 ## 9. 運用・保守手順および記録の置き場所
 
-- デプロイ手順の詳細（Cloudflare Pages＋Access 公開手順・実機確認手順・日常保守）の正本は [docs/step4-operations.md](docs/step4-operations.md) とする。
+- デプロイ手順・プレビュー環境での本番 GAS 共有に関する安全ルール・条件付き実環境確認手順の正本は [docs/step4-operations.md](docs/step4-operations.md) とし、日常 PR の実機確認不要化チェックリストおよび条件付き実機確認トリガーの正本は [docs/verification-checklist.md](docs/verification-checklist.md) とする。
 - GAS の再デプロイ手順（`clasp` 運用・`gas/appsscript.json` 確認・疎通確認・復旧手順）および合言葉変更・漏洩時の緊急対応手順も [docs/step4-operations.md](docs/step4-operations.md) に従う。
 - 実データ検証用ディレクトリはルート直下 `local-data/` に限定し、`verify:data` で機械検査する。
 - 本番・プレビュー環境で発生した障害・インシデントおよび設計・運用上の重要な判断の記録先は [docs/decisions-and-incidents.md](docs/decisions-and-incidents.md) とする（§6 の秘匿情報・実データ非記載ルールを厳守する）。

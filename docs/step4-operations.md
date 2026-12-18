@@ -25,6 +25,7 @@
    - [3.2 Cloudflare Access（Zero Trust）の設定](#32-cloudflare-accesszero-trustの設定)
    - [3.3 Pages Secret 環境変数の登録](#33-pages-secret-環境変数の登録)
    - [3.4 Access 保護と設定自動取得の疎通確認](#34-access-保護と設定自動取得の疎通確認)
+   - [3.5 セキュリティヘッダ（public/_headers）の配信確認](#35-セキュリティヘッダpublic_headersの配信確認)
 4. [先行アプリとの完全分離チェックリスト（6項目）](#4-先行アプリとの完全分離チェックリスト6項目)
 5. [ステップ4 受入確認手順（設計書 §7）](#5-ステップ4-受入確認手順設計書-7)
 6. [日常運用・保守ガイド](#6-日常運用保守ガイド)
@@ -34,6 +35,7 @@
    - [6.4 GAS コードの更新手順（clasp による再デプロイ）](#64-gas-コードの更新手順clasp-による再デプロイ)
    - [6.5 合言葉漏洩時の緊急対応・データ復旧手順](#65-合言葉漏洩時の緊急対応データ復旧手順)
    - [6.6 トラブルシューティング（FAQ）](#66-トラブルシューティングfaq)
+   - [6.7 プレビュー環境の本番 GAS 共有ルールと実機確認の運用基準](#67-プレビュー環境の本番-gas-共有ルールと実機確認の運用基準)
 
 ---
 
@@ -215,6 +217,7 @@ Pages Functions（`/api/sync-config`）が Access JWT の完全検証を行い�
 | `SAKE_ACCESS_AUD` | Secret | 手順 3.2 で控えたプレビュー用 Application（`*.sake-collection-cs2.pages.dev` 用）の AUD | **Preview 環境のみ** |
 
 ※Cloudflare Pages の Environment variables 画面では、変数ごとに「Production」と「Preview」で個別の値を登録できます。`SAKE_GAS_URL`, `SAKE_GAS_PASSPHRASE`, `SAKE_ACCESS_TEAM_DOMAIN` の3点は両環境共通の値を設定し、`SAKE_ACCESS_AUD` のみそれぞれの環境に対応する AUD を登録してください。
+※ **重要**: Preview 環境は Production と同一の本番 GAS（`SAKE_GAS_URL`）を共有しています。誤書き込みや自動同期による本番データ汚染を防ぐため、通常の確認で Preview URL は開かず、[§6.7 プレビュー環境の本番 GAS 共有ルールと実機確認の運用基準](#67-プレビュー環境の本番-gas-共有ルールと実機確認の運用基準) を必ず遵守してください。
 
 4. 設定保存後、最新のデプロイメントに対して **「Retry deployment」**（再デプロイ）を実行し、環境変数を反映させます。
 
@@ -236,6 +239,19 @@ Pages Functions（`/api/sync-config`）が Access JWT の完全検証を行い�
 
 > **実地確認実績（2026-11-11）**:
 > 本構成（本番手動 Self-hosted＋プレビュー Pages 自動生成、環境別 AUD、メール宛ワンタイムログインコード認証）にて、実データを用いた新規登録 →「今すぐ同期」→ 空のブラウザ（スマートフォン）からの復元までの一連のフローが正常に完了することを確認済みです。
+
+### 3.5 セキュリティヘッダ（`public/_headers`）の配信確認
+`public/_headers` または `functions/`・Pages 設定を変更した場合のみ、実配信 URL に対してエッジから期待するセキュリティ／キャッシュヘッダが配信されていることを確認します（`vite preview` は `_headers` を解釈しないため、ローカル・CI の自動検査に加えて変更時のみ実環境で確認します）。
+
+1. Cloudflare Access 認証済みブラウザの DevTools > Network タブで、以下を確認します：
+   - トップページ（`/` または `/index.html`）および静的アセットの応答ヘッダに以下が含まれること：
+     - `X-Content-Type-Options: nosniff`
+     - `X-Frame-Options: DENY`
+     - `Referrer-Policy: strict-origin-when-cross-origin`
+     - `Permissions-Policy: camera=(), microphone=(), geolocation=()`
+   - `/index.html`・`/`・`/sw.js`・`/manifest.webmanifest` が `Cache-Control: no-cache` であること。
+   - `/api/sync-config` が `Cache-Control: no-store` であること。
+2. 未認証アクセス（`curl -I https://sake-collection-cs2.pages.dev/api/sync-config` 等）で、設定値 JSON が返らず Access 認証リダイレクトまたは拒否応答になることをあわせて確認します。
 
 ---
 
@@ -510,3 +526,24 @@ GAS の合言葉（`SYNC_PASSPHRASE`）が漏洩した、または漏洩の疑�
 #### Q7. 起動やバックグラウンド移行時に自動同期が走っていないように見える
 - **動作**: 自動同期は通信量や誤同期を防ぐため、①接続設定（`syncConfig`）が未保存（初回同期・設定自動取得前）、②サンプルデータ読み込み中、③オフライン、④起動・復帰時は前回同期から 1 時間未満（かつバックグラウンド移行時の未送信変更なし）、⑤直前の自動同期失敗から 5 分間のクールダウン中、⑥手動同期等がすでに実行中、のいずれかに該当する場合は静かにスキップします（ローカルの変更は `syncDirty` として安全に保持されます）。
 - **対処法**: 直ちに反映したい場合や具体的なエラー内容を確認したい場合は、「データ管理」タブから **「今すぐ同期」** を実行してください。
+
+---
+
+### 6.7 プレビュー環境の本番 GAS 共有ルールと実機確認の運用基準
+
+#### 1. 日常開発における実機確認・プレビュー確認の省略方針
+- 通常 PR の変更確認は、[docs/verification-checklist.md](verification-checklist.md) に基づき、`npm run verify`（6 ステップ）、CI の Playwright UI テスト、および PR 固定コメントのスクリーンショット証跡で完了とします。
+- 本書 §5（ステップ 4 受入確認手順）は初期構築・大型基盤変更時の総合受入シナリオであり、通常 PR ごとに実施する必要はありません。実機・実環境確認は [docs/verification-checklist.md](verification-checklist.md) §5 の条件付きトリガーに該当する場合のみ実施します。
+
+#### 2. プレビュー環境が本番 GAS を共有していることに伴う厳守ルール
+§3.3 のとおり、Preview 環境（`*.sake-collection-cs2.pages.dev`）の `SAKE_GAS_URL` および `SAKE_GAS_PASSPHRASE` は Production 環境と**同一の本番 GAS** を参照しています。さらに本アプリは起動・復帰時（1 時間経過後）および `syncDirty` 状態のバックグラウンド移行時に低頻度自動同期を実行します。誤操作による本番シート・Drive の汚染を防ぐため、以下を厳守します。
+
+1. **通常の UI・機能確認で Preview URL を開かない**:
+   - 画面レイアウト・操作確認は CI の Playwright 証跡・ローカル `vite preview`（外部通信遮断＋モック環境）で行います。
+2. **やむを得ず Preview URL を開く場合（Access / Functions / `_headers` 等の条件付き確認時）の禁止事項**:
+   - 必ずシークレットウィンドウ（または検証専用の隔離ブラウザプロファイル）で開き、通常利用中の端末ブラウザで Preview URL を開かないでください（通常端末の IndexedDB や既存同期設定と混在するのを防ぐため）。
+   - **「今すぐ同期」および「クラウドからデータを復元」を実行しないでください**。
+   - **ボトルの新規登録・編集・削除・バックアップ復元を行わないでください**（ローカル変更により `syncDirty` が立ち、タブ切り替え・バックグラウンド移行の `visibilitychange` で自動同期が本番 GAS へ Push されるのを防ぐため）。
+   - Preview 上で画面遷移のみ目視したい場合は、「データ管理」から**サンプルデータを読み込んだ状態**（`isSampleDataLoaded: true` により手動同期・自動同期ともにガードで停止する状態）に留めるか、空端末状態のまま「接続テスト (ping)」や `/api/sync-config` 応答ヘッダの確認のみに限定してください。
+3. **実 GAS 書き込みを伴う変更の確認**:
+   - 同期・GAS に影響する変更で実エンドポイント確認が必要な場合は、Preview ではなく、事前にローカル JSON バックアップを取得した上で本番デプロイ手順（§6.4 `clasp` 手順＋`curl -L` fail-closed 確認）に従って実施してください。

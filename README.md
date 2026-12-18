@@ -12,6 +12,7 @@ https://sake-collection-cs2.pages.dev/ （Cloudflare Pages で公開中。利用
 ### 1. 現行正本（必読）
 - [全体設計書（現行システムの正本 As-Is）](docs/architecture.md)
 - [要件定義書](docs/requirements.md)
+- [検証・実機確認運用チェックリスト](docs/verification-checklist.md)
 - 開発ルール：[AGENTS.md](AGENTS.md)
 
 ### 2. 運用・判断ログ・監査
