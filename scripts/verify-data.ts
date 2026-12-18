@@ -632,6 +632,98 @@ function verifyGasSchemaConstantsAlignment(): void {
   );
 }
 
+/**
+ * 7. Cloudflare Pages _headers のパースおよび必須セキュリティ・キャッシュヘッダ検査
+ */
+export function parsePagesHeaders(content: string): Map<string, Map<string, string>> {
+  const routes = new Map<string, Map<string, string>>();
+  let currentRoute: string | null = null;
+
+  const lines = content.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i] ?? '';
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      continue;
+    }
+
+    if (!/^\s/.test(rawLine)) {
+      currentRoute = trimmed;
+      if (!routes.has(currentRoute)) {
+        routes.set(currentRoute, new Map<string, string>());
+      }
+      continue;
+    }
+
+    assert(currentRoute !== null, `_headers ${i + 1}行目: ルート指定の前にヘッダ行が存在します`);
+    const colonIdx = trimmed.indexOf(':');
+    assert(colonIdx > 0, `_headers ${i + 1}行目: 'Header: value' 形式ではありません`);
+
+    const headerName = trimmed.slice(0, colonIdx).trim().toLowerCase();
+    const headerValue = trimmed.slice(colonIdx + 1).trim();
+    routes.get(currentRoute)!.set(headerName, headerValue);
+  }
+
+  return routes;
+}
+
+function hasCacheControlDirective(headerValue: string | undefined, directive: string): boolean {
+  if (!headerValue) {
+    return false;
+  }
+  return headerValue
+    .split(',')
+    .map((part) => part.trim().toLowerCase())
+    .includes(directive.toLowerCase());
+}
+
+export function verifySecurityHeadersContent(content: string, label = '_headers'): void {
+  const routes = parsePagesHeaders(content);
+
+  const globalHeaders = routes.get('/*');
+  assert(globalHeaders !== undefined, `${label}: グローバルルート '/*' の定義がありません`);
+
+  const requiredGlobalHeaders: Array<{ name: string; expected: string }> = [
+    { name: 'x-content-type-options', expected: 'nosniff' },
+    { name: 'x-frame-options', expected: 'DENY' },
+    { name: 'referrer-policy', expected: 'strict-origin-when-cross-origin' },
+    { name: 'permissions-policy', expected: 'camera=(), microphone=(), geolocation=()' },
+  ];
+
+  for (const req of requiredGlobalHeaders) {
+    const actual = globalHeaders.get(req.name);
+    assert(
+      actual === req.expected,
+      `${label}: '/*' の '${req.name}' が期待値 '${req.expected}' と一致しません (実際値: '${String(actual)}')`
+    );
+  }
+
+  const syncConfigHeaders = routes.get('/api/sync-config');
+  assert(syncConfigHeaders !== undefined, `${label}: '/api/sync-config' の定義がありません`);
+  assert(
+    hasCacheControlDirective(syncConfigHeaders.get('cache-control'), 'no-store'),
+    `${label}: '/api/sync-config' の Cache-Control に 'no-store' が含まれていません`
+  );
+
+  for (const noCacheRoute of ['/sw.js', '/manifest.webmanifest', '/index.html', '/']) {
+    const routeHeaders = routes.get(noCacheRoute);
+    assert(routeHeaders !== undefined, `${label}: '${noCacheRoute}' の定義がありません`);
+    assert(
+      hasCacheControlDirective(routeHeaders.get('cache-control'), 'no-cache'),
+      `${label}: '${noCacheRoute}' の Cache-Control に 'no-cache' が含まれていません`
+    );
+  }
+}
+
+function verifySecurityHeadersFile(relativePath: string): void {
+  console.log(`--- 7. セキュリティヘッダ検査 (${relativePath}) ---`);
+  const fullPath = path.resolve(process.cwd(), relativePath);
+  assert(fs.existsSync(fullPath), `${relativePath} が見つかりません`);
+  const content = fs.readFileSync(fullPath, 'utf8');
+  verifySecurityHeadersContent(content, relativePath);
+  console.log(`✓ セキュリティヘッダ検査完了 (${relativePath}): 必須ヘッダ・キャッシュ制御一致`);
+}
+
 function main(): void {
   const isDistMode = process.argv.includes('--dist');
   try {
@@ -639,6 +731,7 @@ function main(): void {
       verifyNoRealPhotosOrData('dist');
       verifyNoDirectLlmApi('dist');
       verifyNoSecretsOrCrossAppIdentifiers('dist');
+      verifySecurityHeadersFile('dist/_headers');
       console.log('\n[verify:dist] ビルド成果物 (dist/) の全検証に成功しました (exit 0)');
     } else {
       verifySampleData();
@@ -647,6 +740,7 @@ function main(): void {
       verifyNoDirectLlmApi();
       verifyNoSecretsOrCrossAppIdentifiers('repo');
       verifyGasSchemaConstantsAlignment();
+      verifySecurityHeadersFile('public/_headers');
       console.log('\n[verify:data] 全ての検証に成功しました (exit 0)');
     }
     process.exit(0);
