@@ -1,7 +1,7 @@
 import { webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const TEST_TEAM_DOMAIN = 'mock-team.cloudflareaccess.com';
+const TEST_TEAM_DOMAIN = 'mock-team.cloudflareaccess.invalid';
 const TEST_AUD = 'mock-aud-tag-0001';
 const TEST_GAS_URL = 'https://mock-gas.invalid/exec';
 const TEST_PASSPHRASE = 'mock-passphrase-for-unit-test';
@@ -191,7 +191,7 @@ describe('functions/api/sync-config Access JWT 検証', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('チームドメインの省略形式・URL 形式および文字列 aud を正しく正規化・検証すること', async () => {
+  it('チームドメインの URL 形式・末尾スラッシュ・前後空白および文字列 aud を正しく正規化・検証すること', async () => {
     const key = await createTempRsaKeyPair('kid-domain-norm');
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       expect(String(input)).toBe(`https://${TEST_TEAM_DOMAIN}/cdn-cgi/access/certs`);
@@ -206,7 +206,12 @@ describe('functions/api/sync-config Access JWT 検証', () => {
       key.privateKey
     );
 
-    for (const domainVariant of ['mock-team', `https://${TEST_TEAM_DOMAIN}/`]) {
+    for (const domainVariant of [
+      TEST_TEAM_DOMAIN,
+      `https://${TEST_TEAM_DOMAIN}/`,
+      `http://${TEST_TEAM_DOMAIN}/`,
+      `  https://${TEST_TEAM_DOMAIN}/  `,
+    ]) {
       const res = await invokeSyncConfig(
         { 'Cf-Access-Jwt-Assertion': jwt },
         buildValidEnv({ SAKE_ACCESS_TEAM_DOMAIN: domainVariant })
@@ -260,7 +265,7 @@ describe('functions/api/sync-config Access JWT 検証', () => {
       buildValidPayload(nowSec, { exp: nowSec - 10 }),
       buildValidPayload(nowSec, { exp: undefined }),
       buildValidPayload(nowSec, { nbf: nowSec + 120 }),
-      buildValidPayload(nowSec, { iss: 'https://other-team.cloudflareaccess.com' }),
+      buildValidPayload(nowSec, { iss: 'https://other-team.cloudflareaccess.invalid' }),
       buildValidPayload(nowSec, { aud: 'wrong-aud' }),
       buildValidPayload(nowSec, { aud: ['wrong-aud-1', 'wrong-aud-2'] }),
     ];
