@@ -213,6 +213,7 @@
 - **不採用とした代替案**:
   - `pull_request_target` による書き込みトークン付与案（公開リポジトリでの権限昇格リスクを伴うため不採用）。
   - 自動マージワークフロー導入案（制約違反・検証確認なしでの意図せぬ破壊的更新リスクのため不採用）。
-- **関連 PR**: `chore/configure-dependabot`（Dependabot 導入）
+- **関連 PR**: PR #111（`c30c207`, `chore/configure-dependabot`：Dependabot 導入）
+- **追記（2026-12-24）**: 実行開始時刻を月曜 `08:00` JST 開始に統一するため、`npm` を `08:00`、`github-actions` を `08:15`（いずれも `day: "monday"`, `timezone: "Asia/Tokyo"`）へ変更した（`chore/align-dependabot-schedule`）。
 
 

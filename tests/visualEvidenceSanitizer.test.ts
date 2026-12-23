@@ -335,13 +335,23 @@ describe('visual-evidence ワークフロー境界・許可リスト無害化', 
     }
   });
 
-  it('Dependabot 設定が npm / github-actions の週次更新および TypeScript major ignore を含むこと', () => {
+  it('Dependabot 設定が npm / github-actions の週次スケジュール（月曜 08:00 / 08:15 Asia/Tokyo）および TypeScript major ignore を含むこと', () => {
     const config = fs.readFileSync(DEPENDABOT_CONFIG_PATH, 'utf8');
     expect(config).toContain('version: 2');
     expect(config).toContain('package-ecosystem: "npm"');
     expect(config).toContain('package-ecosystem: "github-actions"');
     expect(config.match(/interval:\s*"weekly"/g)).toHaveLength(2);
     expect(config).toMatch(/dependency-name:\s*"typescript"[\s\S]*?version-update:semver-major/);
+
+    const [npmSection = '', githubActionsSection = ''] = config.split(
+      /^\s*-\s*package-ecosystem:\s*"github-actions"\s*$/m
+    );
+    expect(npmSection).toMatch(
+      /package-ecosystem:\s*"npm"[\s\S]*?schedule:\s*\n\s*interval:\s*"weekly"\s*\n\s*day:\s*"monday"\s*\n\s*time:\s*"08:00"\s*\n\s*timezone:\s*"Asia\/Tokyo"/
+    );
+    expect(githubActionsSection).toMatch(
+      /schedule:\s*\n\s*interval:\s*"weekly"\s*\n\s*day:\s*"monday"\s*\n\s*time:\s*"08:15"\s*\n\s*timezone:\s*"Asia\/Tokyo"/
+    );
   });
 
   it('妥当なマニフェストと PNG から固定マーカー付きの安全な PR コメントを生成すること', () => {
