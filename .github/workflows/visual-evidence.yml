@@ -4,6 +4,11 @@ on:
   pull_request:
     branches: [main]
 
+# Cancel superseded visual evidence runs on the same PR.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions: {}
 
 jobs:
@@ -56,7 +61,7 @@ jobs:
           name: visual-evidence
           path: visual-evidence-artifact
 
-      - name: Post sanitized sticky PR comment
+      - name: Write summary and post sanitized sticky PR comment
         uses: actions/github-script@v9
         with:
           script: |
@@ -251,6 +256,64 @@ jobs:
                 '> 許可リスト方式により固定フィールドのみを転記しています。画像本体は上記 Actions Run の Artifact からダウンロードして確認できます。',
               ].join('\n');
             }
+
+            function isReadOnlyTokenForbiddenError(err) {
+              if (!err || err.status !== 403) {
+                return false;
+              }
+              const apiMessage =
+                err.response && err.response.data && typeof err.response.data.message === 'string'
+                  ? err.response.data.message.trim()
+                  : '';
+              if (apiMessage.length > 0) {
+                return apiMessage === 'Resource not accessible by integration';
+              }
+              const errorMessage = typeof err.message === 'string' ? err.message.trim() : '';
+              return (
+                errorMessage === 'Resource not accessible by integration' ||
+                errorMessage.startsWith('Resource not accessible by integration - https://docs.github.com/')
+              );
+            }
+
+            async function postStickyPrComment({ github, core, owner, repo, prNumber, body }) {
+              try {
+                const comments = await github.paginate(github.rest.issues.listComments, {
+                  owner,
+                  repo,
+                  issue_number: prNumber,
+                  per_page: 100,
+                });
+
+                const existing = comments.find(
+                  (c) => typeof c.body === 'string' && c.body.includes(STICKY_MARKER)
+                );
+
+                if (existing) {
+                  await github.rest.issues.updateComment({
+                    owner,
+                    repo,
+                    comment_id: existing.id,
+                    body,
+                  });
+                } else {
+                  await github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number: prNumber,
+                    body,
+                  });
+                }
+                return { posted: true };
+              } catch (err) {
+                if (isReadOnlyTokenForbiddenError(err)) {
+                  core.info(
+                    'Skipping sticky PR comment due to read-only GITHUB_TOKEN (HTTP 403: Resource not accessible by integration). Summary and artifact remain available on the workflow run.'
+                  );
+                  return { posted: false, skippedReason: 'forbidden' };
+                }
+                throw err;
+              }
+            }
             // END_VISUAL_EVIDENCE_SANITIZER
 
             const body = sanitizeManifestAndBuildComment({
@@ -262,29 +325,13 @@ jobs:
               runId: context.runId,
             });
 
-            const comments = await github.paginate(github.rest.issues.listComments, {
+            await core.summary.addRaw(body).write();
+
+            await postStickyPrComment({
+              github,
+              core,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              issue_number: context.payload.pull_request.number,
-              per_page: 100,
+              prNumber: context.payload.pull_request.number,
+              body,
             });
-
-            const existing = comments.find(
-              (c) => typeof c.body === 'string' && c.body.includes(STICKY_MARKER)
-            );
-
-            if (existing) {
-              await github.rest.issues.updateComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                comment_id: existing.id,
-                body,
-              });
-            } else {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: context.payload.pull_request.number,
-                body,
-              });
-            }

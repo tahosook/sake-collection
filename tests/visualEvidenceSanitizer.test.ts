@@ -16,7 +16,40 @@ interface SanitizerParams {
   runId: number | string;
 }
 
-function loadWorkflowSanitizer(): (params: SanitizerParams) => string {
+interface StickyCommentResult {
+  posted: boolean;
+  skippedReason?: string;
+}
+
+interface FakeGitHubClient {
+  paginate: (fn: unknown, params: Record<string, unknown>) => Promise<Array<{ id: number; body?: string }>>;
+  rest: {
+    issues: {
+      listComments: unknown;
+      updateComment: (params: Record<string, unknown>) => Promise<void>;
+      createComment: (params: Record<string, unknown>) => Promise<void>;
+    };
+  };
+}
+
+interface PostCommentParams {
+  github: FakeGitHubClient;
+  core: { info: (message: string) => void };
+  owner: string;
+  repo: string;
+  prNumber: number;
+  body: string;
+}
+
+interface LoadedWorkflowHelpers {
+  sanitizeManifestAndBuildComment: (params: SanitizerParams) => string;
+  postStickyPrComment: (params: PostCommentParams) => Promise<StickyCommentResult>;
+}
+
+const DEPENDABOT_CONFIG_PATH = path.resolve(process.cwd(), '.github/dependabot.yml');
+const VERIFY_WORKFLOW_PATH = path.resolve(process.cwd(), '.github/workflows/verify.yml');
+
+function loadWorkflowHelpers(): LoadedWorkflowHelpers {
   const workflowSource = fs.readFileSync(WORKFLOW_PATH, 'utf8');
   const startMarker = '// BEGIN_VISUAL_EVIDENCE_SANITIZER';
   const endMarker = '// END_VISUAL_EVIDENCE_SANITIZER';
@@ -36,20 +69,30 @@ function loadWorkflowSanitizer(): (params: SanitizerParams) => string {
   const dedented = lines.map((line) => line.slice(minIndent)).join('\n');
 
   const script = new vm.Script(
-    `${dedented}\nmodule.exports = { sanitizeManifestAndBuildComment };`
+    `${dedented}\nmodule.exports = { sanitizeManifestAndBuildComment, postStickyPrComment };`
   );
   const sandbox = {
     fs,
     path,
     Buffer,
     Set,
-    module: { exports: {} as { sanitizeManifestAndBuildComment?: (params: SanitizerParams) => string } },
+    module: { exports: {} as Partial<LoadedWorkflowHelpers> },
   };
   script.runInNewContext(sandbox);
-  if (typeof sandbox.module.exports.sanitizeManifestAndBuildComment !== 'function') {
-    throw new Error('sanitizeManifestAndBuildComment was not exported');
+  if (
+    typeof sandbox.module.exports.sanitizeManifestAndBuildComment !== 'function' ||
+    typeof sandbox.module.exports.postStickyPrComment !== 'function'
+  ) {
+    throw new Error('Workflow helpers were not exported');
   }
-  return sandbox.module.exports.sanitizeManifestAndBuildComment;
+  return {
+    sanitizeManifestAndBuildComment: sandbox.module.exports.sanitizeManifestAndBuildComment,
+    postStickyPrComment: sandbox.module.exports.postStickyPrComment,
+  };
+}
+
+function loadWorkflowSanitizer(): (params: SanitizerParams) => string {
+  return loadWorkflowHelpers().sanitizeManifestAndBuildComment;
 }
 
 function createValidArtifactDir(
@@ -116,6 +159,189 @@ describe('visual-evidence ワークフロー境界・許可リスト無害化', 
     expect(commentSection).toContain('github.event.pull_request.head.repo.full_name == github.repository');
     expect(commentSection).toContain('pull-requests: write');
     expect(commentSection).not.toContain('actions/checkout');
+    expect(commentSection).toContain('await core.summary.addRaw(body).write();');
+    expect(workflow).toContain('concurrency:');
+    expect(workflow).toContain('cancel-in-progress: true');
+
+    const verifyWorkflow = fs.readFileSync(VERIFY_WORKFLOW_PATH, 'utf8');
+    expect(verifyWorkflow).toContain('concurrency:');
+    expect(verifyWorkflow).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
+  });
+
+  it('postStickyPrComment が通常時に新規作成・更新を行い、read-only token 起因の HTTP 403 のみスキップしてその他 403・エラーを再送出すること', async () => {
+    const { postStickyPrComment } = loadWorkflowHelpers();
+    const infoLogs: string[] = [];
+    const core = { info: (msg: string) => { infoLogs.push(msg); } };
+
+    // 新規作成
+    const created: Array<Record<string, unknown>> = [];
+    const updated: Array<Record<string, unknown>> = [];
+    const createResult = await postStickyPrComment({
+      github: {
+        paginate: async () => [],
+        rest: {
+          issues: {
+            listComments: {},
+            updateComment: async (params) => { updated.push(params); },
+            createComment: async (params) => { created.push(params); },
+          },
+        },
+      },
+      core,
+      owner: 'tahosook',
+      repo: 'sake-collection',
+      prNumber: 111,
+      body: '<!-- sake-collection-visual-evidence -->\nbody',
+    });
+    expect(createResult).toEqual({ posted: true });
+    expect(created).toHaveLength(1);
+    expect(updated).toHaveLength(0);
+
+    // 既存マーカー更新
+    const updatedOnly: Array<Record<string, unknown>> = [];
+    const createdOnUpdate: Array<Record<string, unknown>> = [];
+    const updateResult = await postStickyPrComment({
+      github: {
+        paginate: async () => [{ id: 42, body: '<!-- sake-collection-visual-evidence -->\nold' }],
+        rest: {
+          issues: {
+            listComments: {},
+            updateComment: async (params) => { updatedOnly.push(params); },
+            createComment: async (params) => { createdOnUpdate.push(params); },
+          },
+        },
+      },
+      core,
+      owner: 'tahosook',
+      repo: 'sake-collection',
+      prNumber: 111,
+      body: '<!-- sake-collection-visual-evidence -->\nnew',
+    });
+    expect(updateResult).toEqual({ posted: true });
+    expect(updatedOnly).toHaveLength(1);
+    expect(updatedOnly[0]?.comment_id).toBe(42);
+    expect(createdOnUpdate).toHaveLength(0);
+
+    // read-only GITHUB_TOKEN 起因の HTTP 403（Dependabot 初回 PR 等）はスキップして正常終了
+    const readOnlyForbiddenErrors = [
+      Object.assign(new Error('Resource not accessible by integration'), { status: 403 }),
+      Object.assign(
+        new Error('Resource not accessible by integration - https://docs.github.com/rest/issues/comments#create-an-issue-comment'),
+        { status: 403 }
+      ),
+      Object.assign(new Error('Request failed with status code 403'), {
+        status: 403,
+        response: { data: { message: 'Resource not accessible by integration' } },
+      }),
+      Object.assign(
+        new Error('Resource not accessible by integration - https://docs.github.com/rest/issues/comments#update-an-issue-comment'),
+        {
+          status: 403,
+          response: { data: { message: 'Resource not accessible by integration' } },
+        }
+      ),
+    ];
+
+    for (const err of readOnlyForbiddenErrors) {
+      infoLogs.length = 0;
+      const forbiddenResult = await postStickyPrComment({
+        github: {
+          paginate: async () => {
+            throw err;
+          },
+          rest: {
+            issues: {
+              listComments: {},
+              updateComment: async () => {},
+              createComment: async () => {},
+            },
+          },
+        },
+        core,
+        owner: 'tahosook',
+        repo: 'sake-collection',
+        prNumber: 111,
+        body: '<!-- sake-collection-visual-evidence -->\nbody',
+      });
+      expect(forbiddenResult).toEqual({ posted: false, skippedReason: 'forbidden' });
+      expect(infoLogs.some((m) => m.includes('Resource not accessible by integration'))).toBe(true);
+    }
+
+    // read-only token 起因以外の HTTP 403（rate limit / abuse / その他）は fail-closed で再送出
+    const nonReadOnlyForbiddenErrors = [
+      Object.assign(new Error('API rate limit exceeded for installation'), {
+        status: 403,
+        response: { data: { message: 'API rate limit exceeded for installation' } },
+      }),
+      Object.assign(new Error('You have exceeded a secondary rate limit.'), { status: 403 }),
+      Object.assign(new Error('Forbidden'), { status: 403 }),
+      Object.assign(new Error('Resource not accessible by integration'), {
+        status: 403,
+        response: { data: { message: 'API rate limit exceeded' } },
+      }),
+      Object.assign(new Error('Resource not accessible by integration (unexpected)'), {
+        status: 403,
+      }),
+    ];
+
+    for (const err of nonReadOnlyForbiddenErrors) {
+      await expect(
+        postStickyPrComment({
+          github: {
+            paginate: async () => {
+              throw err;
+            },
+            rest: {
+              issues: {
+                listComments: {},
+                updateComment: async () => {},
+                createComment: async () => {},
+              },
+            },
+          },
+          core,
+          owner: 'tahosook',
+          repo: 'sake-collection',
+          prNumber: 111,
+          body: '<!-- sake-collection-visual-evidence -->\nbody',
+        })
+      ).rejects.toThrow(err.message);
+    }
+
+    // HTTP 403 以外は握りつぶさず再送出
+    for (const status of [422, 500]) {
+      await expect(
+        postStickyPrComment({
+          github: {
+            paginate: async () => {
+              const err = Object.assign(new Error(`API error ${status}`), { status });
+              throw err;
+            },
+            rest: {
+              issues: {
+                listComments: {},
+                updateComment: async () => {},
+                createComment: async () => {},
+              },
+            },
+          },
+          core,
+          owner: 'tahosook',
+          repo: 'sake-collection',
+          prNumber: 111,
+          body: '<!-- sake-collection-visual-evidence -->\nbody',
+        })
+      ).rejects.toThrow(`API error ${status}`);
+    }
+  });
+
+  it('Dependabot 設定が npm / github-actions の週次更新および TypeScript major ignore を含むこと', () => {
+    const config = fs.readFileSync(DEPENDABOT_CONFIG_PATH, 'utf8');
+    expect(config).toContain('version: 2');
+    expect(config).toContain('package-ecosystem: "npm"');
+    expect(config).toContain('package-ecosystem: "github-actions"');
+    expect(config.match(/interval:\s*"weekly"/g)).toHaveLength(2);
+    expect(config).toMatch(/dependency-name:\s*"typescript"[\s\S]*?version-update:semver-major/);
   });
 
   it('妥当なマニフェストと PNG から固定マーカー付きの安全な PR コメントを生成すること', () => {

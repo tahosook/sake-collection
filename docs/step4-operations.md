@@ -36,6 +36,7 @@
    - [6.5 合言葉漏洩時の緊急対応・データ復旧手順](#65-合言葉漏洩時の緊急対応データ復旧手順)
    - [6.6 トラブルシューティング（FAQ）](#66-トラブルシューティングfaq)
    - [6.7 プレビュー環境の本番 GAS 共有ルールと実機確認の運用基準](#67-プレビュー環境の本番-gas-共有ルールと実機確認の運用基準)
+   - [6.8 依存関係の自動更新（Dependabot）と GitHub セキュリティ設定](#68-依存関係の自動更新dependabotと-github-セキュリティ設定)
 
 ---
 
@@ -547,3 +548,34 @@ GAS の合言葉（`SYNC_PASSPHRASE`）が漏洩した、または漏洩の疑�
    - Preview 上で画面遷移のみ目視したい場合は、「データ管理」から**サンプルデータを読み込んだ状態**（`isSampleDataLoaded: true` により手動同期・自動同期ともにガードで停止する状態）に留めるか、空端末状態のまま「接続テスト (ping)」や `/api/sync-config` 応答ヘッダの確認のみに限定してください。
 3. **実 GAS 書き込みを伴う変更の確認**:
    - 同期・GAS に影響する変更で実エンドポイント確認が必要な場合は、Preview ではなく、事前にローカル JSON バックアップを取得した上で本番デプロイ手順（§6.4 `clasp` 手順＋`curl -L` fail-closed 確認）に従って実施してください。
+
+---
+
+### 6.8 依存関係の自動更新（Dependabot）と GitHub セキュリティ設定
+
+依存更新 PR を自動で受け取りつつ、既存検証を弱めず安全に運用するため、[.github/dependabot.yml](../.github/dependabot.yml) および CI ワークフロー（`verify.yml`・`visual-evidence.yml`）で以下を構成しています。
+
+- **対象・スケジュール・PR 上限**:
+  - `npm`: 週次（月曜 `09:00` `Asia/Tokyo`）、`open-pull-requests-limit: 3`。
+  - `github-actions`: 週次（月曜 `09:30` `Asia/Tokyo`）、`open-pull-requests-limit: 3`（グループ化せず個別 PR）。
+- **`npm` グループ化・除外方針（`minor` / `patch` のみグループ化、`major` は個別 PR）**:
+  - `react`: `react`, `react-dom`, `@types/react`, `@types/react-dom`
+  - `build-and-styling`: `vite`, `@vitejs/plugin-react`, `tailwindcss`, `@tailwindcss/vite`
+  - `lint-and-types`: `typescript`, `eslint`, `@eslint/js`, `typescript-eslint`, `eslint-plugin-react-hooks`, `eslint-plugin-react-refresh`, `globals`, `@types/node`, `tsx`
+  - `testing`: `vitest`, `@playwright/test`, `fake-indexeddb`
+  - **個別 PR 対象**: `idb`（ローカル正本 IndexedDB 永続化層のため影響範囲を明確化）、および全パッケージの `major` 更新。
+  - **除外（`ignore`）**: `typescript` の `major` 更新（`version-update:semver-major`）は `typescript-eslint` の制約により意図的に自動 PR 対象外とする（TODO: `typescript-eslint` の制約が解けたら TypeScript 7 へ更新し、`ignore` 解除を検討する）。
+- **不変条件（絶対制約）**:
+  - 既存の検証（`Verify` の `npm run verify` 6 ステップおよび `Visual Evidence` `capture` ジョブのビルド・Playwright E2E・証跡撮影・Artifact 生成）は Dependabot PR でも一切スキップ・緩和しません。
+  - **自動マージ禁止**: `allow_auto_merge: false` を維持し、auto-merge ワークフローは追加しません。すべての更新 PR は CI 通過後に人間が差分を確認して手動マージします。
+  - **PR 固定コメントの read-only token HTTP `403` 限定フォールバックと Step Summary 維持**: `visual-evidence.yml` の `comment` ジョブは `sanitizeManifestAndBuildComment` の厳格検証を通した結果を常に Job Summary（`core.summary.addRaw`）へ出力し、Dependabot 初回 PR 等の read-only `GITHUB_TOKEN` に起因する HTTP `403`（`Resource not accessible by integration`）の場合のみ PR コメントの投稿・更新をスキップして正常終了します（rate limit 等のその他 `403` および `403` 以外の API エラーは従来どおり失敗させます）。
+  - **`concurrency` 制御**: `verify.yml`（`main` push は非キャンセル）と `visual-evidence.yml` の双方に PR 単位の `concurrency` を設定し、Dependabot の rebase や連続 push 時の重複ランを抑制します。
+- **GitHub UI チェックリスト（リポジトリファイル追加だけでは有効化されない項目）**:
+  - **Settings > Advanced Security**: `Dependabot alerts` および `Dependabot security updates` を Enable（導入時は未有効のため GitHub UI から有効化）。
+  - **Settings > General**: `Allow auto-merge` が OFF のままであることを確認。
+  - **Settings > Actions > General**: `Workflow permissions` が `Read repository contents and packages permissions`、`Allow GitHub Actions to create and approve pull requests` が OFF のままであることを確認。
+  - **Settings > Branches (`main`)**: Required status checks は `verify` のみを対象とし、PR コメント専用ジョブ `comment` は required checks に含めない。
+- **将来の機械的 PR 本文チェック導入時の fail-closed 免除設計基準**:
+  - 現時点で本リポジトリに機械的な PR 本文チェックは未導入のため新設しません。将来導入する場合は、`dependabot[bot]`（`type === 'Bot'`）かつ同一リポジトリ発の `dependabot/*` ブランチであることを検証した上で、`git diff --name-status --no-renames -z` の厳密照合により以下の **両方** のみを免除対象とします（条件逸脱や取得失敗時は fail-closed で免除しません）:
+    1. `npm` 更新: `dependabot/npm_and_yarn/*` かつ変更がルート直下の `package.json` / `package-lock.json` の `M` 変更のみ。
+    2. `github-actions` 更新: `dependabot/github_actions/*` かつ変更が既存の `.github/workflows/*.yml` の `M` 変更のみ。
