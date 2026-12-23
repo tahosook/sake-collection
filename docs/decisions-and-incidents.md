@@ -208,7 +208,7 @@
 - **背景**: 依存関係と GitHub Actions の更新 PR を自動で受け取れる運用を整える一方、既存の標準検証・Playwright E2E・視覚証跡の 2 ジョブ権限分離を弱めず、自動マージも行わない制約を満たす必要があった。
 - **採用方針**:
   - `.github/dependabot.yml` を追加し、`npm`（週次・月曜 09:00 JST・上限 3・`minor`/`patch` 4 グループ化・`idb` および `major` は個別 PR・`typescript` の `major` は `typescript-eslint` の制約により `ignore`）と `github-actions`（週次・月曜 09:30 JST・上限 3・個別 PR）を構成する。TypeScript 7 への更新は `typescript-eslint` の制約解除後に計画的対応とする TODO とする。
-  - `verify.yml`（`main` push 非キャンセル）と `visual-evidence.yml` に PR 単位の `concurrency` を追加し、`visual-evidence.yml` の `comment` ジョブは `sanitizeManifestAndBuildComment` の厳格検証を維持したまま常に Job Summary へ出力し、Dependabot 発 PR 等の read-only `GITHUB_TOKEN`（HTTP `403`）時のみ PR コメント投稿・更新をスキップして正常終了する（`403` 以外は再送出）。
+  - `verify.yml`（`main` push 非キャンセル）と `visual-evidence.yml` に PR 単位の `concurrency` を追加し、`visual-evidence.yml` の `comment` ジョブは `sanitizeManifestAndBuildComment` の厳格検証を維持したまま常に Job Summary へ出力し、Dependabot 発 PR 等の read-only `GITHUB_TOKEN` に起因する HTTP `403`（`Resource not accessible by integration`）時のみ PR コメント投稿・更新をスキップして正常終了する（rate limit 等のその他 `403` および `403` 以外は再送出）。
   - 既存の `allow_auto_merge: false` および Actions 権限（`read`・PR 作成/承認 OFF）を維持し、Dependabot PR は PR 本文チェックリスト記入対象外・CI 通過と差分確認後の手動マージとする（運用手順・GitHub UI 設定チェックリスト・将来機械チェック導入時の fail-closed 免除基準を `docs/step4-operations.md` §6.8 へ集約）。
 - **不採用とした代替案**:
   - `pull_request_target` による書き込みトークン付与案（公開リポジトリでの権限昇格リスクを伴うため不採用）。

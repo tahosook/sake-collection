@@ -168,7 +168,7 @@ describe('visual-evidence ワークフロー境界・許可リスト無害化', 
     expect(verifyWorkflow).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
   });
 
-  it('postStickyPrComment が通常時に新規作成・更新を行い、HTTP 403 のみスキップしてその他エラーを再送出すること', async () => {
+  it('postStickyPrComment が通常時に新規作成・更新を行い、read-only token 起因の HTTP 403 のみスキップしてその他 403・エラーを再送出すること', async () => {
     const { postStickyPrComment } = loadWorkflowHelpers();
     const infoLogs: string[] = [];
     const core = { info: (msg: string) => { infoLogs.push(msg); } };
@@ -222,29 +222,91 @@ describe('visual-evidence ワークフロー境界・許可リスト無害化', 
     expect(updatedOnly[0]?.comment_id).toBe(42);
     expect(createdOnUpdate).toHaveLength(0);
 
-    // HTTP 403（Dependabot 初回 PR 等）はスキップして正常終了
-    const forbiddenResult = await postStickyPrComment({
-      github: {
-        paginate: async () => {
-          const err = Object.assign(new Error('Resource not accessible by integration'), { status: 403 });
-          throw err;
-        },
-        rest: {
-          issues: {
-            listComments: {},
-            updateComment: async () => {},
-            createComment: async () => {},
+    // read-only GITHUB_TOKEN 起因の HTTP 403（Dependabot 初回 PR 等）はスキップして正常終了
+    const readOnlyForbiddenErrors = [
+      Object.assign(new Error('Resource not accessible by integration'), { status: 403 }),
+      Object.assign(
+        new Error('Resource not accessible by integration - https://docs.github.com/rest/issues/comments#create-an-issue-comment'),
+        { status: 403 }
+      ),
+      Object.assign(new Error('Request failed with status code 403'), {
+        status: 403,
+        response: { data: { message: 'Resource not accessible by integration' } },
+      }),
+      Object.assign(
+        new Error('Resource not accessible by integration - https://docs.github.com/rest/issues/comments#update-an-issue-comment'),
+        {
+          status: 403,
+          response: { data: { message: 'Resource not accessible by integration' } },
+        }
+      ),
+    ];
+
+    for (const err of readOnlyForbiddenErrors) {
+      infoLogs.length = 0;
+      const forbiddenResult = await postStickyPrComment({
+        github: {
+          paginate: async () => {
+            throw err;
+          },
+          rest: {
+            issues: {
+              listComments: {},
+              updateComment: async () => {},
+              createComment: async () => {},
+            },
           },
         },
-      },
-      core,
-      owner: 'tahosook',
-      repo: 'sake-collection',
-      prNumber: 111,
-      body: '<!-- sake-collection-visual-evidence -->\nbody',
-    });
-    expect(forbiddenResult).toEqual({ posted: false, skippedReason: 'forbidden' });
-    expect(infoLogs.some((m) => m.includes('403'))).toBe(true);
+        core,
+        owner: 'tahosook',
+        repo: 'sake-collection',
+        prNumber: 111,
+        body: '<!-- sake-collection-visual-evidence -->\nbody',
+      });
+      expect(forbiddenResult).toEqual({ posted: false, skippedReason: 'forbidden' });
+      expect(infoLogs.some((m) => m.includes('Resource not accessible by integration'))).toBe(true);
+    }
+
+    // read-only token 起因以外の HTTP 403（rate limit / abuse / その他）は fail-closed で再送出
+    const nonReadOnlyForbiddenErrors = [
+      Object.assign(new Error('API rate limit exceeded for installation'), {
+        status: 403,
+        response: { data: { message: 'API rate limit exceeded for installation' } },
+      }),
+      Object.assign(new Error('You have exceeded a secondary rate limit.'), { status: 403 }),
+      Object.assign(new Error('Forbidden'), { status: 403 }),
+      Object.assign(new Error('Resource not accessible by integration'), {
+        status: 403,
+        response: { data: { message: 'API rate limit exceeded' } },
+      }),
+      Object.assign(new Error('Resource not accessible by integration (unexpected)'), {
+        status: 403,
+      }),
+    ];
+
+    for (const err of nonReadOnlyForbiddenErrors) {
+      await expect(
+        postStickyPrComment({
+          github: {
+            paginate: async () => {
+              throw err;
+            },
+            rest: {
+              issues: {
+                listComments: {},
+                updateComment: async () => {},
+                createComment: async () => {},
+              },
+            },
+          },
+          core,
+          owner: 'tahosook',
+          repo: 'sake-collection',
+          prNumber: 111,
+          body: '<!-- sake-collection-visual-evidence -->\nbody',
+        })
+      ).rejects.toThrow(err.message);
+    }
 
     // HTTP 403 以外は握りつぶさず再送出
     for (const status of [422, 500]) {

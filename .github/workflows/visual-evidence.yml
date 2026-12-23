@@ -257,6 +257,24 @@ jobs:
               ].join('\n');
             }
 
+            function isReadOnlyTokenForbiddenError(err) {
+              if (!err || err.status !== 403) {
+                return false;
+              }
+              const apiMessage =
+                err.response && err.response.data && typeof err.response.data.message === 'string'
+                  ? err.response.data.message.trim()
+                  : '';
+              if (apiMessage.length > 0) {
+                return apiMessage === 'Resource not accessible by integration';
+              }
+              const errorMessage = typeof err.message === 'string' ? err.message.trim() : '';
+              return (
+                errorMessage === 'Resource not accessible by integration' ||
+                errorMessage.startsWith('Resource not accessible by integration - https://docs.github.com/')
+              );
+            }
+
             async function postStickyPrComment({ github, core, owner, repo, prNumber, body }) {
               try {
                 const comments = await github.paginate(github.rest.issues.listComments, {
@@ -287,9 +305,9 @@ jobs:
                 }
                 return { posted: true };
               } catch (err) {
-                if (err && err.status === 403) {
+                if (isReadOnlyTokenForbiddenError(err)) {
                   core.info(
-                    'Skipping sticky PR comment due to HTTP 403 (read-only GITHUB_TOKEN, e.g. Dependabot-triggered pull_request run). Summary and artifact remain available on the workflow run.'
+                    'Skipping sticky PR comment due to read-only GITHUB_TOKEN (HTTP 403: Resource not accessible by integration). Summary and artifact remain available on the workflow run.'
                   );
                   return { posted: false, skippedReason: 'forbidden' };
                 }

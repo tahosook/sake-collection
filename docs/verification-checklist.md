@@ -83,7 +83,7 @@
 
 1. **実行ジョブとコメント投稿ジョブの分離（1 ワークフロー内 2 ジョブ分離）**:
    - `capture` ジョブには読み取り権限（`contents: read`）のみを与え、`pull-requests: write` 権限を付与しません。
-   - `comment` ジョブは `needs: capture` とし、同一リポジトリからの PR のみ（`github.event.pull_request.head.repo.full_name == github.repository`）実行して `pull-requests: write` 権限のみを持ちます。PR ブランチのコードを `actions/checkout` せず、ダウンロードした Artifact のみから無害化済み Markdown を生成し、常に Job Summary へ出力したうえで固定コメントを更新します（Dependabot 発 PR 等の read-only `GITHUB_TOKEN` により HTTP `403` が返る場合のみ、PR コメント投稿・更新をスキップして正常終了します。`403` 以外の API エラーは失敗させます）。
+   - `comment` ジョブは `needs: capture` とし、同一リポジトリからの PR のみ（`github.event.pull_request.head.repo.full_name == github.repository`）実行して `pull-requests: write` 権限のみを持ちます。PR ブランチのコードを `actions/checkout` せず、ダウンロードした Artifact のみから無害化済み Markdown を生成し、常に Job Summary へ出力したうえで固定コメントを更新します（Dependabot 発 PR 等の read-only `GITHUB_TOKEN` に起因する HTTP `403`（`Resource not accessible by integration`）の場合のみ、PR コメント投稿・更新をスキップして正常終了します。rate limit 等のその他 `403` および `403` 以外の API エラーは失敗させます）。
 2. **許可リスト方式の無害化**:
    - コメント生成側が Artifact から受け取るマニフェストは固定スキーマ・許可リスト（固定 `screenId`・固定 `viewport`・`^[a-z0-9-]+\.png$` ファイル名・固定ステータス・数値範囲・PNG マジックバイト確認）のみを受け入れ、自由記述文字列やエラーログを PR コメントへ転記しません。
    - PR 番号・コミット SHA・Actions Run URL は GitHub イベントコンテキストから取得します。

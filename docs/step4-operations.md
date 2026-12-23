@@ -568,7 +568,7 @@ GAS の合言葉（`SYNC_PASSPHRASE`）が漏洩した、または漏洩の疑�
 - **不変条件（絶対制約）**:
   - 既存の検証（`Verify` の `npm run verify` 6 ステップおよび `Visual Evidence` `capture` ジョブのビルド・Playwright E2E・証跡撮影・Artifact 生成）は Dependabot PR でも一切スキップ・緩和しません。
   - **自動マージ禁止**: `allow_auto_merge: false` を維持し、auto-merge ワークフローは追加しません。すべての更新 PR は CI 通過後に人間が差分を確認して手動マージします。
-  - **PR 固定コメントの HTTP `403` 限定フォールバックと Step Summary 維持**: `visual-evidence.yml` の `comment` ジョブは `sanitizeManifestAndBuildComment` の厳格検証を通した結果を常に Job Summary（`core.summary.addRaw`）へ出力し、Dependabot 初回 PR 等の read-only `GITHUB_TOKEN` により HTTP `403` が返る場合のみ PR コメントの投稿・更新をスキップして正常終了します（`403` 以外の API エラーは従来どおり失敗させます）。
+  - **PR 固定コメントの read-only token HTTP `403` 限定フォールバックと Step Summary 維持**: `visual-evidence.yml` の `comment` ジョブは `sanitizeManifestAndBuildComment` の厳格検証を通した結果を常に Job Summary（`core.summary.addRaw`）へ出力し、Dependabot 初回 PR 等の read-only `GITHUB_TOKEN` に起因する HTTP `403`（`Resource not accessible by integration`）の場合のみ PR コメントの投稿・更新をスキップして正常終了します（rate limit 等のその他 `403` および `403` 以外の API エラーは従来どおり失敗させます）。
   - **`concurrency` 制御**: `verify.yml`（`main` push は非キャンセル）と `visual-evidence.yml` の双方に PR 単位の `concurrency` を設定し、Dependabot の rebase や連続 push 時の重複ランを抑制します。
 - **GitHub UI チェックリスト（リポジトリファイル追加だけでは有効化されない項目）**:
   - **Settings > Advanced Security**: `Dependabot alerts` および `Dependabot security updates` を Enable（導入時は未有効のため GitHub UI から有効化）。
