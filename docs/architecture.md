@@ -226,9 +226,11 @@ export interface BackupData {
 ### 主なディレクトリ・ファイル構成
 ```text
 sake-collection/
-├── .github/workflows/
-│   ├── verify.yml                     # CI 標準検証ワークフロー (npm run verify)
-│   └── visual-evidence.yml            # CI Playwright E2E＋視覚証跡固定コメントワークフロー
+├── .github/
+│   ├── dependabot.yml                 # Dependabot 依存更新設定 (npm / github-actions 週次)
+│   └── workflows/
+│       ├── verify.yml                 # CI 標準検証ワークフロー (npm run verify)
+│       └── visual-evidence.yml        # CI Playwright E2E＋視覚証跡固定コメントワークフロー
 ├── AGENTS.md / README.md              # 開発ルール正本・案内
 ├── docs/                              # 現行正本・運用文書群 (archive/ に履歴設計書・過去監査を分離)
 ├── e2e/                               # Playwright ブラウザ E2E・視覚証跡テスト (5 spec + helpers)

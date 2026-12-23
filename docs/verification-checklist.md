@@ -56,6 +56,9 @@
 - [ ] **秘匿情報・実データ非混入**: サンプルデータ・コード生成画像・架空 `.invalid` ドメインのみを使用し、実データ・実写真・実 GAS URL・合言葉・トークン・他アプリ識別子が含まれていないこと。
 - [ ] **条件付き実機確認の要否判定**: 下記 §5 のトリガーに該当しないこと（該当する場合は対象項目のみ実施して PR に記録）。
 
+> [!NOTE]
+> **Dependabot による自動依存更新 PR の扱い**: Dependabot PR は PR 本文の「設計条件チェックリスト」記入対象外とします。CI（`Verify` および `Visual Evidence`）通過と差分確認後に人間が手動マージします（自動マージ禁止。詳細は [docs/step4-operations.md](step4-operations.md) §6.8）。なお、`vite`（`vite.config.ts` の SW 注入連携）や `idb` 等の `major` 更新で §5 のトリガーに波及する変更が含まれる場合は、マージ後の条件付き確認要否を検討します。
+
 ---
 
 ## 5. 条件付き実機・実環境確認トリガー
@@ -80,7 +83,7 @@
 
 1. **実行ジョブとコメント投稿ジョブの分離（1 ワークフロー内 2 ジョブ分離）**:
    - `capture` ジョブには読み取り権限（`contents: read`）のみを与え、`pull-requests: write` 権限を付与しません。
-   - `comment` ジョブは `needs: capture` とし、同一リポジトリからの PR のみ（`github.event.pull_request.head.repo.full_name == github.repository`）実行して `pull-requests: write` 権限のみを持ちます。PR ブランチのコードを `actions/checkout` せず、ダウンロードした Artifact のみから固定コメントを生成・更新します。
+   - `comment` ジョブは `needs: capture` とし、同一リポジトリからの PR のみ（`github.event.pull_request.head.repo.full_name == github.repository`）実行して `pull-requests: write` 権限のみを持ちます。PR ブランチのコードを `actions/checkout` せず、ダウンロードした Artifact のみから無害化済み Markdown を生成し、常に Job Summary へ出力したうえで固定コメントを更新します（Dependabot 発 PR 等の read-only `GITHUB_TOKEN` により HTTP `403` が返る場合のみ、PR コメント投稿・更新をスキップして正常終了します。`403` 以外の API エラーは失敗させます）。
 2. **許可リスト方式の無害化**:
    - コメント生成側が Artifact から受け取るマニフェストは固定スキーマ・許可リスト（固定 `screenId`・固定 `viewport`・`^[a-z0-9-]+\.png$` ファイル名・固定ステータス・数値範囲・PNG マジックバイト確認）のみを受け入れ、自由記述文字列やエラーログを PR コメントへ転記しません。
    - PR 番号・コミット SHA・Actions Run URL は GitHub イベントコンテキストから取得します。
