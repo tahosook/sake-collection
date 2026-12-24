@@ -168,6 +168,21 @@ describe('visual-evidence ワークフロー境界・許可リスト無害化', 
     expect(verifyWorkflow).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
   });
 
+  it('verify ワークフローが最小権限（permissions: {} / contents: read・write 権限なし）と persist-credentials: false を明示していること', () => {
+    const verifyWorkflow = fs.readFileSync(VERIFY_WORKFLOW_PATH, 'utf8');
+    expect(verifyWorkflow).toMatch(/^permissions:\s*\{\s*\}\s*$/m);
+
+    const verifyJobMatch = verifyWorkflow.match(/ {2}verify:\n([\s\S]*)$/);
+    expect(verifyJobMatch).not.toBeNull();
+    const verifyJobSection = verifyJobMatch?.[1] ?? '';
+
+    expect(verifyJobSection).toMatch(/^ {4}permissions:\s*\n {6}contents:\s*read\s*$/m);
+    expect(verifyJobSection).not.toMatch(/:\s*write\b/);
+    expect(verifyJobSection).toMatch(
+      /uses:\s*actions\/checkout@[^\s]+\s*\n {8}with:\s*\n {10}persist-credentials:\s*false\b/
+    );
+  });
+
   it('postStickyPrComment が通常時に新規作成・更新を行い、read-only token 起因の HTTP 403 のみスキップしてその他 403・エラーを再送出すること', async () => {
     const { postStickyPrComment } = loadWorkflowHelpers();
     const infoLogs: string[] = [];
