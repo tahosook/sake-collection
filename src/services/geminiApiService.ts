@@ -10,10 +10,9 @@
  */
 
 import {
+  GEMINI_MODEL_ID,
   isValidGeminiApiKeyFormat,
-  isValidGeminiModelId,
   normalizeGeminiApiKey,
-  normalizeGeminiModelId,
 } from '../storage/geminiSettingsStorage';
 
 export const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -49,7 +48,6 @@ export interface GeminiApiError {
 
 export interface GeminiGenerateParams {
   apiKey: string;
-  modelId: string;
   prompt: string;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -60,7 +58,7 @@ export type GeminiGenerateResult =
   | {
       ok: true;
       text: string;
-      modelId: string;
+      modelId: typeof GEMINI_MODEL_ID;
       finishReason?: string;
       truncated: boolean;
     }
@@ -71,7 +69,6 @@ export type GeminiGenerateResult =
 
 export interface GeminiConnectionTestParams {
   apiKey: string;
-  modelId: string;
   signal?: AbortSignal;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -80,7 +77,7 @@ export interface GeminiConnectionTestParams {
 export type GeminiConnectionTestResult =
   | {
       ok: true;
-      modelId: string;
+      modelId: typeof GEMINI_MODEL_ID;
       displayName?: string;
     }
   | {
@@ -221,7 +218,7 @@ export function classifyGeminiHttpError(
   if (httpStatus === 404 || status === 'NOT_FOUND') {
     return buildGeminiError(
       'model_not_found',
-      `選択されたモデルが見つからないか、現在の API キーでは利用できません。別のモデルへ変更してください。${detailSuffix}`,
+      `モデル（${GEMINI_MODEL_ID}）が見つからないか、現在の API キーでは利用できません。API キーと利用権限を確認するか、プロンプトコピー方式へ切り替えてください。${detailSuffix}`,
       { httpStatus, retryable: false, shouldSuggestFallback: true }
     );
   }
@@ -328,23 +325,22 @@ function resolveDefaultFetch(): typeof fetch | null {
   return typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null;
 }
 
-function buildGenerateContentUrl(modelId: string): string {
-  return `${GEMINI_API_BASE_URL}/${encodeURIComponent(modelId)}:generateContent`;
+function buildGenerateContentUrl(): string {
+  return `${GEMINI_API_BASE_URL}/${encodeURIComponent(GEMINI_MODEL_ID)}:generateContent`;
 }
 
-function buildModelMetadataUrl(modelId: string): string {
-  return `${GEMINI_API_BASE_URL}/${encodeURIComponent(modelId)}`;
+function buildModelMetadataUrl(): string {
+  return `${GEMINI_API_BASE_URL}/${encodeURIComponent(GEMINI_MODEL_ID)}`;
 }
 
 /**
- * Gemini REST API（generateContent）で食事ペアリング相談を実行する
+ * Gemini REST API（generateContent / gemini-helium 固定）で食事ペアリング相談を実行する
  * プロンプト文字列は加工せずそのまま送信する。
  */
 export async function generateFoodPairingWithGemini(
   params: GeminiGenerateParams
 ): Promise<GeminiGenerateResult> {
   const apiKey = normalizeGeminiApiKey(params.apiKey);
-  const modelId = normalizeGeminiModelId(params.modelId);
   const prompt = params.prompt;
 
   if (!isValidGeminiApiKeyFormat(apiKey)) {
@@ -353,16 +349,6 @@ export async function generateFoodPairingWithGemini(
       error: buildGeminiError(
         'invalid_input',
         '有効な Gemini API キーが設定されていません。設定画面から入力してください。',
-        { retryable: false, shouldSuggestFallback: true }
-      ),
-    };
-  }
-  if (!isValidGeminiModelId(modelId)) {
-    return {
-      ok: false,
-      error: buildGeminiError(
-        'invalid_input',
-        'モデル ID の形式が正しくありません。設定画面からモデルを確認してください。',
         { retryable: false, shouldSuggestFallback: true }
       ),
     };
@@ -395,7 +381,7 @@ export async function generateFoodPairingWithGemini(
   );
 
   try {
-    const response = await fetchImpl(buildGenerateContentUrl(modelId), {
+    const response = await fetchImpl(buildGenerateContentUrl(), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -477,7 +463,7 @@ export async function generateFoodPairingWithGemini(
     return {
       ok: true,
       text: combinedText,
-      modelId,
+      modelId: GEMINI_MODEL_ID,
       ...(finishReason !== undefined ? { finishReason } : {}),
       truncated: finishReason === 'MAX_TOKENS',
     };
@@ -492,13 +478,12 @@ export async function generateFoodPairingWithGemini(
 }
 
 /**
- * トークンを消費しない軽量接続確認（GET /v1beta/models/{model}）
+ * トークンを消費しない軽量接続確認（GET /v1beta/models/gemini-helium）
  */
 export async function testGeminiApiConnection(
   params: GeminiConnectionTestParams
 ): Promise<GeminiConnectionTestResult> {
   const apiKey = normalizeGeminiApiKey(params.apiKey);
-  const modelId = normalizeGeminiModelId(params.modelId);
 
   if (!isValidGeminiApiKeyFormat(apiKey)) {
     return {
@@ -506,16 +491,6 @@ export async function testGeminiApiConnection(
       error: buildGeminiError(
         'invalid_input',
         '有効な Gemini API キーを入力してください。',
-        { retryable: false, shouldSuggestFallback: false }
-      ),
-    };
-  }
-  if (!isValidGeminiModelId(modelId)) {
-    return {
-      ok: false,
-      error: buildGeminiError(
-        'invalid_input',
-        'モデル ID の形式が正しくありません。',
         { retryable: false, shouldSuggestFallback: false }
       ),
     };
@@ -539,7 +514,7 @@ export async function testGeminiApiConnection(
   );
 
   try {
-    const response = await fetchImpl(buildModelMetadataUrl(modelId), {
+    const response = await fetchImpl(buildModelMetadataUrl(), {
       method: 'GET',
       headers: {
         'x-goog-api-key': apiKey,
@@ -563,7 +538,7 @@ export async function testGeminiApiConnection(
 
     return {
       ok: true,
-      modelId,
+      modelId: GEMINI_MODEL_ID,
       ...(displayName !== undefined ? { displayName } : {}),
     };
   } catch (err) {

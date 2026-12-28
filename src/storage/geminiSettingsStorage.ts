@@ -5,54 +5,19 @@
  * - IndexedDB（sake-collection-db）とは物理的に分離し、バックアップ（JSON）・
  *   クラウド同期・サンプルデータ投入・DB 初期化（clearDatabase）の対象外とする。
  * - ビルド時の環境変数埋め込みは行わず、端末ごとの入力値のみを保持する。
+ * - 利用モデルは Helium（gemini-helium）固定とし、モデル選択・カスタム入力は持たない。
  */
 
 export const GEMINI_API_SETTINGS_STORAGE_KEY = 'sake-collection:gemini-api-settings:v1';
 export const GEMINI_API_SETTINGS_SCHEMA_VERSION = 1 as const;
 
+export const GEMINI_MODEL_ID = 'gemini-helium' as const;
+export const GEMINI_MODEL_LABEL = 'Gemini Helium' as const;
+
 export const PAIRING_CONSULT_MODES = ['api', 'prompt_copy'] as const;
 export type PairingConsultMode = (typeof PAIRING_CONSULT_MODES)[number];
 
-export interface GeminiModelPreset {
-  id: string;
-  label: string;
-  description: string;
-  tier: 'recommended' | 'pro';
-}
-
-/**
- * モデル選択プリセット（上位モデルのみ。カスタム入力で他モデルも指定可能）
- * 相談は頻度が低く回答品質が重要なため、上位モデルのみを候補とし既定値は無料枠対応の上位モデルとする。
- */
-export const GEMINI_MODEL_PRESETS: readonly GeminiModelPreset[] = [
-  {
-    id: 'gemini-3.8-flash',
-    label: 'Gemini 3.8 Flash（既定・推奨）',
-    description: '無料枠で利用できる現行の上位バランスモデル。相談品質と安定性を両立します。',
-    tier: 'recommended',
-  },
-  {
-    id: 'gemini-3.1-pro-preview',
-    label: 'Gemini 3.1 Pro Preview（最高品質・有料枠向け）',
-    description: '高度な推論重視の上位モデル。無料枠では制限または利用不可の場合があります。',
-    tier: 'pro',
-  },
-] as const;
-
-export const DEFAULT_GEMINI_MODEL_ID = 'gemini-3.8-flash';
 export const MAX_GEMINI_API_KEY_LENGTH = 256;
-export const MAX_GEMINI_MODEL_ID_LENGTH = 128;
-
-const GEMINI_MODEL_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,127}$/;
-function containsWhitespaceOrControlChar(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x20 || code === 0x7f) {
-      return true;
-    }
-  }
-  return /\s/.test(value);
-}
 
 export interface StorageLike {
   getItem: (key: string) => string | null;
@@ -63,27 +28,43 @@ export interface StorageLike {
 export interface GeminiApiSettings {
   schemaVersion: typeof GEMINI_API_SETTINGS_SCHEMA_VERSION;
   apiKey: string;
-  modelId: string;
   preferredMode: PairingConsultMode | null;
   updatedAt: string;
 }
 
 export interface GeminiApiSettingsInput {
   apiKey: string;
-  modelId: string;
   preferredMode?: PairingConsultMode | null;
 }
 
 export type SaveGeminiApiSettingsResult =
   | { ok: true; settings: GeminiApiSettings }
-  | { ok: false; reason: 'invalid_api_key' | 'invalid_model_id' | 'storage_unavailable' | 'write_failed'; error: string };
+  | {
+      ok: false;
+      reason: 'invalid_api_key' | 'storage_unavailable' | 'write_failed';
+      error: string;
+    };
+
+function containsWhitespaceOrControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return /\s/.test(value);
+}
 
 function getDefaultLocalStorage(): StorageLike | null {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       return window.localStorage;
     }
-    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis && globalThis.localStorage) {
+    if (
+      typeof globalThis !== 'undefined' &&
+      'localStorage' in globalThis &&
+      globalThis.localStorage
+    ) {
       return globalThis.localStorage;
     }
   } catch {
@@ -100,28 +81,12 @@ export function normalizeGeminiApiKey(raw: string): string {
   return raw.trim();
 }
 
-export function normalizeGeminiModelId(raw: string): string {
-  return raw.trim();
-}
-
-export function isPresetGeminiModelId(modelId: string): boolean {
-  return GEMINI_MODEL_PRESETS.some((preset) => preset.id === modelId);
-}
-
 export function isValidGeminiApiKeyFormat(raw: string): boolean {
   const normalized = normalizeGeminiApiKey(raw);
   if (normalized.length === 0 || normalized.length > MAX_GEMINI_API_KEY_LENGTH) {
     return false;
   }
   return !containsWhitespaceOrControlChar(normalized);
-}
-
-export function isValidGeminiModelId(raw: string): boolean {
-  const normalized = normalizeGeminiModelId(raw);
-  if (normalized.length === 0 || normalized.length > MAX_GEMINI_MODEL_ID_LENGTH) {
-    return false;
-  }
-  return GEMINI_MODEL_ID_REGEX.test(normalized);
 }
 
 export function hasConfiguredGeminiApiKey(settings: GeminiApiSettings | null): boolean {
@@ -162,14 +127,10 @@ function parseStoredGeminiApiSettings(raw: string | null): GeminiApiSettings | n
   }
 
   const rawApiKey = record['apiKey'];
-  const rawModelId = record['modelId'];
   const rawPreferredMode = record['preferredMode'];
   const rawUpdatedAt = record['updatedAt'];
 
   if (typeof rawApiKey !== 'string' || !isValidGeminiApiKeyFormat(rawApiKey)) {
-    return null;
-  }
-  if (typeof rawModelId !== 'string' || !isValidGeminiModelId(rawModelId)) {
     return null;
   }
 
@@ -182,7 +143,6 @@ function parseStoredGeminiApiSettings(raw: string | null): GeminiApiSettings | n
   return {
     schemaVersion: GEMINI_API_SETTINGS_SCHEMA_VERSION,
     apiKey: normalizeGeminiApiKey(rawApiKey),
-    modelId: normalizeGeminiModelId(rawModelId),
     preferredMode,
     updatedAt,
   };
@@ -221,16 +181,6 @@ export function saveGeminiApiSettings(
     };
   }
 
-  const modelId = normalizeGeminiModelId(input.modelId);
-  if (!isValidGeminiModelId(modelId)) {
-    return {
-      ok: false,
-      reason: 'invalid_model_id',
-      error:
-        'モデル ID の形式が正しくありません（英数字で始まり、英数字・ハイフン・ドット・アンダースコアのみ）。',
-    };
-  }
-
   const storage = options.storage === undefined ? getDefaultLocalStorage() : options.storage;
   if (!storage) {
     return {
@@ -249,7 +199,6 @@ export function saveGeminiApiSettings(
   const settings: GeminiApiSettings = {
     schemaVersion: GEMINI_API_SETTINGS_SCHEMA_VERSION,
     apiKey,
-    modelId,
     preferredMode,
     updatedAt: options.nowIso ?? new Date().toISOString(),
   };

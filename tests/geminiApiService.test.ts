@@ -6,6 +6,7 @@ import {
   sanitizeGeminiErrorMessage,
   testGeminiApiConnection,
 } from '../src/services/geminiApiService';
+import { GEMINI_MODEL_ID } from '../src/storage/geminiSettingsStorage';
 
 const TEST_API_KEY = 'test-dummy-gemini-key-987654';
 const SYNTHETIC_GOOGLE_KEY = 'AI' + 'za' + 'Z'.repeat(35);
@@ -17,7 +18,7 @@ function createJsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe('geminiApiService', () => {
+describe('geminiApiService（gemini-helium 固定）', () => {
   describe('sanitizeGeminiErrorMessage', () => {
     it('API キー文字列・Google キー形式・クエリ key・改行をマスクして切り詰めること', () => {
       const raw = `Error with ${TEST_API_KEY}\nand ${SYNTHETIC_GOOGLE_KEY}\nurl=https://example.invalid/?key=secret123&foo=1`;
@@ -34,7 +35,7 @@ describe('geminiApiService', () => {
   });
 
   describe('generateFoodPairingWithGemini', () => {
-    it('x-goog-api-key ヘッダーで送信し URL にキーを含めず、プロンプトをそのまま送信すること', async () => {
+    it('gemini-helium 固定で x-goog-api-key ヘッダー送信し URL にキーを含めず、プロンプトをそのまま送信すること', async () => {
       const exactPrompt = 'ソムリエの知識で提案してください。\n\n【今日の食事】\n焼き鳥';
       const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
         createJsonResponse({
@@ -55,7 +56,6 @@ describe('geminiApiService', () => {
 
       const res = await generateFoodPairingWithGemini({
         apiKey: `  ${TEST_API_KEY}  `,
-        modelId: 'gemini-3.8-flash',
         prompt: exactPrompt,
         fetchImpl: fetchMock,
       });
@@ -64,14 +64,14 @@ describe('geminiApiService', () => {
       if (res.ok) {
         expect(res.text).toBe('1. **銘柄A**\n塩焼きに合います。');
         expect(res.text).not.toContain('内部思考テキスト');
-        expect(res.modelId).toBe('gemini-3.8-flash');
+        expect(res.modelId).toBe(GEMINI_MODEL_ID);
         expect(res.finishReason).toBe('STOP');
         expect(res.truncated).toBe(false);
       }
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
       const [calledUrl, calledInit] = fetchMock.mock.calls[0]!;
-      expect(calledUrl).toBe(`${GEMINI_API_BASE_URL}/gemini-3.8-flash:generateContent`);
+      expect(calledUrl).toBe(`${GEMINI_API_BASE_URL}/gemini-helium:generateContent`);
       expect(String(calledUrl)).not.toContain(TEST_API_KEY);
       expect(String(calledUrl)).not.toContain('?key=');
       expect(calledInit?.method).toBe('POST');
@@ -95,7 +95,6 @@ describe('geminiApiService', () => {
 
       const res = await generateFoodPairingWithGemini({
         apiKey: TEST_API_KEY,
-        modelId: 'gemini-3.8-flash',
         prompt: 'テスト',
         fetchImpl: fetchMock,
       });
@@ -163,7 +162,6 @@ describe('geminiApiService', () => {
           .mockResolvedValueOnce(createJsonResponse(tc.body, tc.status));
         const res = await generateFoodPairingWithGemini({
           apiKey: TEST_API_KEY,
-          modelId: 'gemini-3.8-flash',
           prompt: 'テスト',
           fetchImpl: fetchMock,
         });
@@ -189,7 +187,6 @@ describe('geminiApiService', () => {
         .mockResolvedValueOnce(createJsonResponse({ promptFeedback: { blockReason: 'SAFETY' } }));
       const blockedRes = await generateFoodPairingWithGemini({
         apiKey: TEST_API_KEY,
-        modelId: 'gemini-3.8-flash',
         prompt: 'テスト',
         fetchImpl: blockedFetch,
       });
@@ -203,7 +200,6 @@ describe('geminiApiService', () => {
         .mockResolvedValueOnce(createJsonResponse({ candidates: [{ content: { parts: [] } }] }));
       const emptyRes = await generateFoodPairingWithGemini({
         apiKey: TEST_API_KEY,
-        modelId: 'gemini-3.8-flash',
         prompt: 'テスト',
         fetchImpl: emptyFetch,
       });
@@ -217,29 +213,19 @@ describe('geminiApiService', () => {
       const fetchMock = vi.fn<typeof fetch>();
       const res1 = await generateFoodPairingWithGemini({
         apiKey: '',
-        modelId: 'gemini-3.8-flash',
         prompt: 'テスト',
         fetchImpl: fetchMock,
       });
       const res2 = await generateFoodPairingWithGemini({
         apiKey: TEST_API_KEY,
-        modelId: '../bad',
-        prompt: 'テスト',
-        fetchImpl: fetchMock,
-      });
-      const res3 = await generateFoodPairingWithGemini({
-        apiKey: TEST_API_KEY,
-        modelId: 'gemini-3.8-flash',
         prompt: '   ',
         fetchImpl: fetchMock,
       });
       expect(fetchMock).not.toHaveBeenCalled();
       expect(res1.ok).toBe(false);
       expect(res2.ok).toBe(false);
-      expect(res3.ok).toBe(false);
       if (!res1.ok) expect(res1.error.code).toBe('invalid_input');
       if (!res2.ok) expect(res2.error.code).toBe('invalid_input');
-      if (!res3.ok) expect(res3.error.code).toBe('invalid_input');
     });
 
     it('ネットワーク障害・タイムアウト・ユーザーキャンセルを区別すること', async () => {
@@ -248,7 +234,6 @@ describe('geminiApiService', () => {
         .mockRejectedValueOnce(new Error(`network failed with ${TEST_API_KEY}`));
       const netRes = await generateFoodPairingWithGemini({
         apiKey: TEST_API_KEY,
-        modelId: 'gemini-3.8-flash',
         prompt: 'テスト',
         fetchImpl: netFetch,
       });
@@ -268,7 +253,6 @@ describe('geminiApiService', () => {
       );
       const timeoutRes = await generateFoodPairingWithGemini({
         apiKey: TEST_API_KEY,
-        modelId: 'gemini-3.8-flash',
         prompt: 'テスト',
         timeoutMs: 15,
         fetchImpl: timeoutFetch,
@@ -290,7 +274,6 @@ describe('geminiApiService', () => {
       );
       const promise = generateFoodPairingWithGemini({
         apiKey: TEST_API_KEY,
-        modelId: 'gemini-3.8-flash',
         prompt: 'テスト',
         signal: controller.signal,
         fetchImpl: cancelFetch,
@@ -306,27 +289,26 @@ describe('geminiApiService', () => {
   });
 
   describe('testGeminiApiConnection', () => {
-    it('GET /v1beta/models/{model} を x-goog-api-key ヘッダー付きで呼び出すこと', async () => {
+    it('GET /v1beta/models/gemini-helium を x-goog-api-key ヘッダー付きで呼び出すこと', async () => {
       const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
         createJsonResponse({
-          name: 'models/gemini-3.8-flash',
-          displayName: 'Gemini 3.8 Flash',
+          name: 'models/gemini-helium',
+          displayName: 'Gemini Helium',
         })
       );
 
       const res = await testGeminiApiConnection({
         apiKey: TEST_API_KEY,
-        modelId: 'gemini-3.8-flash',
         fetchImpl: fetchMock,
       });
 
       expect(res).toEqual({
         ok: true,
-        modelId: 'gemini-3.8-flash',
-        displayName: 'Gemini 3.8 Flash',
+        modelId: GEMINI_MODEL_ID,
+        displayName: 'Gemini Helium',
       });
       const [calledUrl, calledInit] = fetchMock.mock.calls[0]!;
-      expect(calledUrl).toBe(`${GEMINI_API_BASE_URL}/gemini-3.8-flash`);
+      expect(calledUrl).toBe(`${GEMINI_API_BASE_URL}/gemini-helium`);
       expect(String(calledUrl)).not.toContain(TEST_API_KEY);
       expect(calledInit?.method).toBe('GET');
       expect((calledInit?.headers as Record<string, string>)['x-goog-api-key']).toBe(TEST_API_KEY);
@@ -335,11 +317,12 @@ describe('geminiApiService', () => {
     it('モデル不存在時は model_not_found を返すこと', async () => {
       const fetchMock = vi
         .fn<typeof fetch>()
-        .mockResolvedValueOnce(createJsonResponse({ error: { status: 'NOT_FOUND', message: 'not found' } }, 404));
+        .mockResolvedValueOnce(
+          createJsonResponse({ error: { status: 'NOT_FOUND', message: 'not found' } }, 404)
+        );
 
       const res = await testGeminiApiConnection({
         apiKey: TEST_API_KEY,
-        modelId: 'nonexistent-model',
         fetchImpl: fetchMock,
       });
       expect(res.ok).toBe(false);

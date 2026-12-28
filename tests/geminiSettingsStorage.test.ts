@@ -1,15 +1,13 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  DEFAULT_GEMINI_MODEL_ID,
   GEMINI_API_SETTINGS_STORAGE_KEY,
-  GEMINI_MODEL_PRESETS,
+  GEMINI_MODEL_ID,
+  GEMINI_MODEL_LABEL,
   StorageLike,
   clearGeminiApiSettings,
   hasConfiguredGeminiApiKey,
-  isPresetGeminiModelId,
   isValidGeminiApiKeyFormat,
-  isValidGeminiModelId,
   loadGeminiApiSettings,
   resolveInitialPairingConsultMode,
   saveGeminiApiSettings,
@@ -41,37 +39,24 @@ function createMemoryStorage(): StorageLike & { store: Map<string, string> } {
 
 const TEST_DUMMY_API_KEY = 'test-dummy-key-placeholder-0001';
 
-describe('geminiSettingsStorage（localStorage 分離保管）', () => {
+describe('geminiSettingsStorage（localStorage 分離保管・Helium 固定）', () => {
   beforeEach(async () => {
     closeDb();
     await clearDatabase();
   });
 
-  it('プリセットが上位モデルのみで構成され、既定モデル・カスタム判定が正しく動くこと', () => {
-    expect(DEFAULT_GEMINI_MODEL_ID).toBe('gemini-3.8-flash');
-    expect(isPresetGeminiModelId(DEFAULT_GEMINI_MODEL_ID)).toBe(true);
-    expect(GEMINI_MODEL_PRESETS.some((p) => p.tier === 'pro')).toBe(true);
-    expect(GEMINI_MODEL_PRESETS.every((p) => p.tier === 'recommended' || p.tier === 'pro')).toBe(
-      true
-    );
-    expect(GEMINI_MODEL_PRESETS.some((p) => p.id.includes('lite'))).toBe(false);
-    expect(isPresetGeminiModelId('custom-gemini-model-v9')).toBe(false);
+  it('モデル定数が gemini-helium（Helium）固定であること', () => {
+    expect(GEMINI_MODEL_ID).toBe('gemini-helium');
+    expect(GEMINI_MODEL_LABEL).toBe('Gemini Helium');
   });
 
-  it('API キーとモデル ID のバリデーションが機能し、URL 混入や空白を拒否すること', () => {
+  it('API キーのバリデーションが機能し、空白・制御文字を拒否すること', () => {
     expect(isValidGeminiApiKeyFormat(TEST_DUMMY_API_KEY)).toBe(true);
     expect(isValidGeminiApiKeyFormat(`  ${TEST_DUMMY_API_KEY}  `)).toBe(true);
     expect(isValidGeminiApiKeyFormat('')).toBe(false);
     expect(isValidGeminiApiKeyFormat('has space')).toBe(false);
     expect(isValidGeminiApiKeyFormat('has\nnewline')).toBe(false);
-
-    expect(isValidGeminiModelId('gemini-3.8-flash')).toBe(true);
-    expect(isValidGeminiModelId('gemini-3.1-pro-preview')).toBe(true);
-    expect(isValidGeminiModelId('custom_model.v1-rc1')).toBe(true);
-    expect(isValidGeminiModelId('')).toBe(false);
-    expect(isValidGeminiModelId('../other')).toBe(false);
-    expect(isValidGeminiModelId('gemini-3.8-flash?key=abc')).toBe(false);
-    expect(isValidGeminiModelId('model/sub')).toBe(false);
+    expect(isValidGeminiApiKeyFormat('has\tcontrol')).toBe(false);
   });
 
   it('保存・読み込み・優先方式更新・削除が一貫して動作すること', () => {
@@ -81,7 +66,7 @@ describe('geminiSettingsStorage（localStorage 分離保管）', () => {
     expect(resolveInitialPairingConsultMode(null)).toBe('prompt_copy');
 
     const saveRes = saveGeminiApiSettings(
-      { apiKey: `  ${TEST_DUMMY_API_KEY}  `, modelId: ' gemini-3.1-pro-preview ' },
+      { apiKey: `  ${TEST_DUMMY_API_KEY}  ` },
       { storage, nowIso: '2026-12-28T09:00:00.000Z' }
     );
     expect(saveRes.ok).toBe(true);
@@ -90,7 +75,6 @@ describe('geminiSettingsStorage（localStorage 分離保管）', () => {
     expect(saveRes.settings).toEqual({
       schemaVersion: 1,
       apiKey: TEST_DUMMY_API_KEY,
-      modelId: 'gemini-3.1-pro-preview',
       preferredMode: null,
       updatedAt: '2026-12-28T09:00:00.000Z',
     });
@@ -107,9 +91,9 @@ describe('geminiSettingsStorage（localStorage 分離保管）', () => {
     expect(updated?.preferredMode).toBe('prompt_copy');
     expect(resolveInitialPairingConsultMode(updated)).toBe('prompt_copy');
 
-    // モデル変更時に明示指定しなければ既存 preferredMode を維持する
+    // 再保存時に明示指定しなければ既存 preferredMode を維持する
     const reSaved = saveGeminiApiSettings(
-      { apiKey: TEST_DUMMY_API_KEY, modelId: 'gemini-3.8-flash' },
+      { apiKey: TEST_DUMMY_API_KEY },
       { storage, nowIso: '2026-12-28T09:10:00.000Z' }
     );
     expect(reSaved.ok).toBe(true);
@@ -128,13 +112,13 @@ describe('geminiSettingsStorage（localStorage 分離保管）', () => {
 
     storage.setItem(
       GEMINI_API_SETTINGS_STORAGE_KEY,
-      JSON.stringify({ schemaVersion: 2, apiKey: TEST_DUMMY_API_KEY, modelId: DEFAULT_GEMINI_MODEL_ID })
+      JSON.stringify({ schemaVersion: 2, apiKey: TEST_DUMMY_API_KEY })
     );
     expect(loadGeminiApiSettings(storage)).toBeNull();
 
     storage.setItem(
       GEMINI_API_SETTINGS_STORAGE_KEY,
-      JSON.stringify({ schemaVersion: 1, apiKey: TEST_DUMMY_API_KEY, modelId: '../bad' })
+      JSON.stringify({ schemaVersion: 1, apiKey: 'invalid key' })
     );
     expect(loadGeminiApiSettings(storage)).toBeNull();
 
@@ -150,20 +134,14 @@ describe('geminiSettingsStorage（localStorage 分離保管）', () => {
       },
     };
     expect(loadGeminiApiSettings(throwingStorage)).toBeNull();
-    const failSave = saveGeminiApiSettings(
-      { apiKey: TEST_DUMMY_API_KEY, modelId: DEFAULT_GEMINI_MODEL_ID },
-      { storage: throwingStorage }
-    );
+    const failSave = saveGeminiApiSettings({ apiKey: TEST_DUMMY_API_KEY }, { storage: throwingStorage });
     expect(failSave.ok).toBe(false);
     if (!failSave.ok) {
       expect(failSave.reason).toBe('write_failed');
     }
     expect(clearGeminiApiSettings(throwingStorage)).toBe(false);
 
-    const noStorageRes = saveGeminiApiSettings(
-      { apiKey: TEST_DUMMY_API_KEY, modelId: DEFAULT_GEMINI_MODEL_ID },
-      { storage: null }
-    );
+    const noStorageRes = saveGeminiApiSettings({ apiKey: TEST_DUMMY_API_KEY }, { storage: null });
     expect(noStorageRes.ok).toBe(false);
     if (!noStorageRes.ok) {
       expect(noStorageRes.reason).toBe('storage_unavailable');
@@ -172,10 +150,7 @@ describe('geminiSettingsStorage（localStorage 分離保管）', () => {
 
   it('API キーを保存しても IndexedDB・バックアップ JSON・Blob に一切混入せず、DB 初期化とも独立すること', async () => {
     const storage = createMemoryStorage();
-    const saveRes = saveGeminiApiSettings(
-      { apiKey: TEST_DUMMY_API_KEY, modelId: DEFAULT_GEMINI_MODEL_ID },
-      { storage }
-    );
+    const saveRes = saveGeminiApiSettings({ apiKey: TEST_DUMMY_API_KEY }, { storage });
     expect(saveRes.ok).toBe(true);
 
     const bottle = createNewBottle(
