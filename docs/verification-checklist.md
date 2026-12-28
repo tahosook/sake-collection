@@ -42,6 +42,7 @@
 | **4** | **クリップボードと Gemini 往復** | Playwright で単体登録・一括取り込み（`cropBox`）・説明修正・相場再推定・食事ペアリング相談のプロンプトコピー（非公開情報除外・背景注意表示の構造確認）、ダミー JSON 貼り付け反映、`userEditedFields` 上書き保護を検証 | iOS Safari / Android Chrome の OS クリップボード許可仕様・実 Gemini アプリとの往復導線を大きく変更した場合のみ実機確認 | 実装済（`e2e/gemini-clipboard.spec.ts`） |
 | **5** | **写真の EXIF 除去**（`src/domain/photoUtils.ts`） | Playwright（実 Chromium Canvas）で実行時にメモリ生成した擬似 EXIF（APP1 `0xFFE1` + `Exif\0\0` + ダミー GPS）入り JPEG を `<input type="file">` へ投入し、IndexedDB 保存後の `PhotoRecord.dataUrl` から APP1/EXIF マーカーが完全消失し、長辺 1600px 以下 JPEG・`contentHash`/`byteSize` 一致となることを検証（`cropBox` 切り出し含む） | iOS HEIC 自動変換・実カメラ撮影の EXIF Orientation 回転など OS 固有デコード処理を変更した場合のみ実機確認 | 実装済（`e2e/photo-exif.spec.ts`・`tests/photoAndBatchStorage.test.ts`） |
 | **6** | **低頻度自動同期**（`useAutoSync.ts` / `autoSyncService.ts`） | Vitest（ポリシー・サービス・排他）に加え、Playwright で外部通信遮断＋架空モック URL の `page.route` 応答により、サンプルデータ読み込み時非発火・設定未保存時非発火・`dirty` 時 `visibilitychange(hidden)` Push 発火＆`syncDirty` クリア・失敗時 UI 非ブロック＆クールダウンを検証 | 実スマホ PWA のバックグラウンドサスペンドや OS による通信打ち切りに関わる変更時のみ実機確認 | 実装済（`e2e/auto-sync.spec.ts`・`tests/autoSync*.test.ts`） |
+| **7** | **食事相談 Gemini API 直接相談**（`geminiSettingsStorage.ts` / `geminiApiService.ts` / `FoodPairingConsultModal.tsx`） | Vitest（`localStorage` 分離保存・バックアップ非混入・エラー分類・`supportedGenerationMethods` 検証・キー非露出サニタイズ・安全整形）に加え、Playwright で `page.route` モックにより未設定時コピー既定・設定保存/リロード保持・`x-goog-api-key` ヘッダー送信（URL 非露出）・非公開情報除外・生 HTML 非解釈・HTTP `429` 時の 1 タップフォールバック・バックアップ非混入を検証 | 初回導入時（1 回のみ）に実ブラウザ→実 Gemini REST API の CORS・`x-goog-api-key` 受理・`gemini-helium` 応答を確認 | 実装済（`e2e/food-pairing-api.spec.ts`・`tests/gemini*.test.ts`） |
 
 ---
 
@@ -74,7 +75,7 @@
 | **画像入力／Canvas デコード変更（`photoUtils.ts` / ファイル選択 UI 等）** | 実機（特に iOS Safari）でカメラ撮影／ライブラリ選択（HEIC 含む）による取り込み・回転向き・EXIF 除去を確認 |
 | **クリップボード処理・Gemini 相談導線の大幅変更** | 実機ブラウザでコピー操作→Gemini アプリ貼り付け→JSON コピー→アプリ戻り貼り付けの一連が OS 制約に引っかからないことを確認 |
 | **自動同期のライフサイクル・排他・通信基盤変更** | 実機 PWA でバックグラウンド移行・復帰時の動作、および事前ローカルバックアップ取得後の実同期に異常がないことを確認 |
-| **Gemini API 直接相談（初回導入・通信仕様変更時）** | PR2 での UI 接続完了後に初回 1 回のみ、本人の無料枠キーを用いてブラウザ→Gemini REST API（`x-goog-api-key` ヘッダー送信・CORS・接続確認 `GET /v1beta/models/gemini-helium`・実応答・エラー時フォールバック）を確認 |
+| **Gemini API 直接相談（初回導入・通信仕様変更時）** | 初回導入時に 1 回のみ、本人の無料枠キーを用いてブラウザ→Gemini REST API（`x-goog-api-key` ヘッダー送信・CORS・接続確認 `GET /v1beta/models/gemini-helium` の `generateContent` 対応・実応答・エラー時フォールバック）を確認 |
 
 ---
 

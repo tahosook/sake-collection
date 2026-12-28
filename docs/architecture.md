@@ -196,7 +196,7 @@ export interface BackupData {
 ### セキュリティ境界と先行アプリ分離
 - **画面側（Cloudflare Access）**：本番・プレビュー双方をワンタイムログインコード認証で保護。
 - **データ側（GAS Web App）**：`SYNC_PASSPHRASE` による fail-closed 認証（定数時間比較）。シートの `SyncMeta.appIdentifier === 'sake-collection'` 検証や Drive フォルダ非公開確認を実施。
-- **外部 LLM API 境界（限定許可）**：「食事に合うお酒を相談」機能のみ、ユーザー端末の `localStorage`（`sake-collection:gemini-api-settings:v1`）に保持した Gemini API キーを用いてブラウザから `generativelanguage.googleapis.com` REST API を直接呼び出せる（PR1 で基盤導入、UI 接続は PR2 で実施予定）。API キーは URL クエリではなく `x-goog-api-key` ヘッダーで送信し、IndexedDB・バックアップ・同期対象から完全に分離する。他機能・Pages Functions・GAS・他社 LLM API・外部 LLM SDK は引き続き禁止。
+- **外部 LLM API 境界（限定許可）**：「食事に合うお酒を相談」機能のみ、ユーザー端末の `localStorage`（`sake-collection:gemini-api-settings:v1`）に保持した Gemini API キーを用いてブラウザから `generativelanguage.googleapis.com` REST API（`gemini-helium` 固定）を直接呼び出せる（PR1 で基盤導入、PR2 で方式切替・設定 UI・フォールバック導線・E2E を接続済み）。API キーは URL クエリではなく `x-goog-api-key` ヘッダーで送信し、IndexedDB・バックアップ・同期対象から完全に分離する。他機能・Pages Functions・GAS・他社 LLM API・外部 LLM SDK は引き続き禁止。
 - **PWA**：`public/sw.js` は `/api/*`・`/cdn-cgi/*`・`/sw.js`・外部オリジンを完全に素通しし、`install` 時に Access リダイレクト等を受けた場合は中断して既存キャッシュを保護します。
 - 先行アプリ（Smart Closet）とはリポジトリ・Drive・Sheets・GAS・Cloudflare Pages / Access を完全に分離しています。
 
@@ -209,7 +209,7 @@ export interface BackupData {
 - **家にある酒（一覧）**：
   - レスポンシブ写真グリッド（`BottleGrid` / `BottleCard`）、同一銘柄のまとめ表示（`GroupDetailSheet`）、種類・状態フィルタ、横断検索（`SearchBar`）。`BottleCard` の銘柄名直下にはグループ内の相場目安サマリー（同額時は `相場目安 ¥X`、異額時は `¥最小〜¥最大`、未設定時は非表示。購入価格とは非混在）を表示。
   - **まとめて開封（選択モード）**（`BulkOpenActionBar` / `BulkOpenConfirmModal`）：一覧から複数の未開封ボトルを選択し、開封日指定つきで一括開封。
-  - **食事に合うお酒の相談**（`FoodPairingConsultModal`）：ヘッダボタンから起動。在庫（未開封・開封済み）を銘柄単位で要約（`purchaseInfo`・`tastingNote` 等は型レベルで除外）し、献立・条件付き Gemini 相談プロンプトをコピー出力する読み取り専用機能。※PR1 で Gemini API（無料枠）直接相談の基盤モジュール（`geminiSettingsStorage.ts` / `geminiApiService.ts` / `pairingResponseFormat.ts`）を追加済み（UI 切替・フォールバック導線の接続は PR2 で実施予定）。
+  - **食事に合うお酒の相談**（`FoodPairingConsultModal`）：ヘッダボタンから起動。在庫（未開封・開封済み）を銘柄単位で要約（`purchaseInfo`・`tastingNote` 等は型レベルで除外）し、献立・条件から生成したプロンプトをそのまま用いて **Gemini API（`gemini-helium` 固定）アプリ内相談方式** と **プロンプトコピー方式** を切り替えられる（API キー設定済み時は API 方式、未設定時はコピー方式が既定。無料枠超過・エラー時は入力を保持したまま 1 タップでプロンプトコピー＋コピー方式へ切替）。API キー設定・接続確認（`GeminiApiSettingsPanel`）はデータ管理タブおよび相談モーダル内折りたたみから操作可能。
 - **飲んだ記録**：
   - 飲み切りの時系列一覧と「手放した酒」の画面内サブタブ切り替え、「また買いたいのみ」絞り込み（`BottleHistoryList`）。
 - **ボトル詳細**（`BottleDetailModal`）：
