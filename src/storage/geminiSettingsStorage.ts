@@ -14,6 +14,15 @@ export const GEMINI_API_SETTINGS_SCHEMA_VERSION = 1 as const;
 export const GEMINI_MODEL_ID = 'gemini-helium' as const;
 export const GEMINI_MODEL_LABEL = 'Gemini Helium' as const;
 
+/**
+ * 検索グラウンディング必須機能（登録・相場再推定）の API UI 有効化フラグ
+ *
+ * 実キー確認にて gemini-helium の無料枠では Google Search グラウンディングが利用不可のため、
+ * 既定値は false（コピー方式固定・API ボタン非表示）とする。
+ * API 基盤コードは保持しており、将来 Tier 1 キー等で利用可能になった際に true へ切り替えられる。
+ */
+export const ENABLE_GROUNDED_GEMINI_API_UI: boolean = false;
+
 export const PAIRING_CONSULT_MODES = ['api', 'prompt_copy'] as const;
 export type PairingConsultMode = (typeof PAIRING_CONSULT_MODES)[number];
 export const GEMINI_CONSULT_MODES = PAIRING_CONSULT_MODES;

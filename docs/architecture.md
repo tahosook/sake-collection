@@ -196,7 +196,7 @@ export interface BackupData {
 ### セキュリティ境界と先行アプリ分離
 - **画面側（Cloudflare Access）**：本番・プレビュー双方をワンタイムログインコード認証で保護。
 - **データ側（GAS Web App）**：`SYNC_PASSPHRASE` による fail-closed 認証（定数時間比較）。シートの `SyncMeta.appIdentifier === 'sake-collection'` 検証や Drive フォルダ非公開確認を実施。
-- **外部 LLM API 境界（限定許可）**：ブラウザからの `generativelanguage.googleapis.com` REST API（`gemini-helium` 固定）直接呼び出しは、「食事に合うお酒を相談」「ボトル登録・一括取り込み（写真付き・Web 検索グラウンディング）」「相場目安の再推定（Web 検索グラウンディング）」の 3 機能のみに許可する（ユーザー端末の `localStorage` `sake-collection:gemini-api-settings:v1` に保持した API キーを使用。3 機能すべて接続済み）。API キーは URL クエリではなく `x-goog-api-key` ヘッダーで送信し、IndexedDB・バックアップ・同期対象から完全に分離する。`verify:data` でエンドポイント許可（`src/services/geminiApiService.ts` 単一ファイル）に加え呼び出し元許可リスト（`ALLOWED_GEMINI_API_CALLERS`）を検査する。説明修正・Pages Functions・GAS・Service Worker・他社 LLM API・外部 LLM SDK は引き続き禁止。
+- **外部 LLM API 境界（限定許可）**：ブラウザからの `generativelanguage.googleapis.com` REST API（`gemini-helium` 固定）直接呼び出しは、「食事に合うお酒を相談」「ボトル登録・一括取り込み（写真付き・Web 検索グラウンディング）」「相場目安の再推定（Web 検索グラウンディング）」の 3 機能のみに許可する（ユーザー端末の `localStorage` `sake-collection:gemini-api-settings:v1` に保持した API キーを使用。実キー確認で無料枠では検索グラウンディング不可のため、`ENABLE_GROUNDED_GEMINI_API_UI = false` により登録・相場再推定の API UI は既定非表示・コピー方式運用とし、基盤コードは再有効化可能な状態で保持）。API キーは URL クエリではなく `x-goog-api-key` ヘッダーで送信し、IndexedDB・バックアップ・同期対象から完全に分離する。`verify:data` でエンドポイント許可（`src/services/geminiApiService.ts` 単一ファイル）に加え呼び出し元許可リスト（`ALLOWED_GEMINI_API_CALLERS`）を検査する。説明修正・Pages Functions・GAS・Service Worker・他社 LLM API・外部 LLM SDK は引き続き禁止。
 - **PWA**：`public/sw.js` は `/api/*`・`/cdn-cgi/*`・`/sw.js`・外部オリジンを完全に素通しし、`install` 時に Access リダイレクト等を受けた場合は中断して既存キャッシュを保護します。
 - 先行アプリ（Smart Closet）とはリポジトリ・Drive・Sheets・GAS・Cloudflare Pages / Access を完全に分離しています。
 

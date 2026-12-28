@@ -10,6 +10,7 @@ import {
 import { getTodayDateString } from '../domain/bottleUtils';
 import { resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
 import {
+  ENABLE_GROUNDED_GEMINI_API_UI,
   GEMINI_MODEL_ID,
   GEMINI_MODEL_LABEL,
   GeminiApiSettings,
@@ -70,10 +71,14 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
     loadGeminiApiSettings()
   );
   const [consultMode, setConsultMode] = useState<GeminiConsultMode>(() =>
-    resolveInitialGeminiConsultMode(loadGeminiApiSettings())
+    ENABLE_GROUNDED_GEMINI_API_UI
+      ? resolveInitialGeminiConsultMode(loadGeminiApiSettings())
+      : 'prompt_copy'
   );
   const [isApiSettingsOpen, setIsApiSettingsOpen] = useState<boolean>(
-    () => !hasConfiguredGeminiApiKey(loadGeminiApiSettings())
+    () =>
+      ENABLE_GROUNDED_GEMINI_API_UI &&
+      !hasConfiguredGeminiApiKey(loadGeminiApiSettings())
   );
   const [isOpen, setIsOpen] = useState<boolean>(!isEditing);
   const [allowBatch, setAllowBatch] = useState<boolean>(false);
@@ -168,6 +173,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
   };
 
   const handleSelectConsultMode = (nextMode: GeminiConsultMode) => {
+    if (!ENABLE_GROUNDED_GEMINI_API_UI && nextMode === 'api') return;
     if (nextMode === consultMode) return;
     if (isConsultingApi) {
       abortInFlightRequest();
@@ -466,39 +472,41 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
 
       {isOpen && (
         <div className="p-4 space-y-4 bg-white border-t border-stone-200">
-          {/* 方式切替タブ */}
-          <div
-            role="tablist"
-            aria-label="相談方式の切り替え"
-            className="grid grid-cols-2 gap-1 p-1 bg-stone-200/80 rounded-xl"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={consultMode === 'api'}
-              onClick={() => handleSelectConsultMode('api')}
-              className={`min-h-touch px-2.5 py-2 rounded-lg text-xs font-bold transition ${
-                consultMode === 'api'
-                  ? 'bg-white text-stone-900 shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
+          {/* 方式切替タブ（検索グラウンディング API UI 有効時のみ表示） */}
+          {ENABLE_GROUNDED_GEMINI_API_UI && (
+            <div
+              role="tablist"
+              aria-label="相談方式の切り替え"
+              className="grid grid-cols-2 gap-1 p-1 bg-stone-200/80 rounded-xl"
             >
-              アプリ内で相談（API）
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={consultMode === 'prompt_copy'}
-              onClick={() => handleSelectConsultMode('prompt_copy')}
-              className={`min-h-touch px-2.5 py-2 rounded-lg text-xs font-bold transition ${
-                consultMode === 'prompt_copy'
-                  ? 'bg-white text-stone-900 shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              プロンプトをコピー
-            </button>
-          </div>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={consultMode === 'api'}
+                onClick={() => handleSelectConsultMode('api')}
+                className={`min-h-touch px-2.5 py-2 rounded-lg text-xs font-bold transition ${
+                  consultMode === 'api'
+                    ? 'bg-white text-stone-900 shadow-xs'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                アプリ内で相談（API）
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={consultMode === 'prompt_copy'}
+                onClick={() => handleSelectConsultMode('prompt_copy')}
+                className={`min-h-touch px-2.5 py-2 rounded-lg text-xs font-bold transition ${
+                  consultMode === 'prompt_copy'
+                    ? 'bg-white text-stone-900 shadow-xs'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                プロンプトをコピー
+              </button>
+            </div>
+          )}
 
           {/* 読み取り本数選択（新規時のみ両方式共通） */}
           {!isEditing && (

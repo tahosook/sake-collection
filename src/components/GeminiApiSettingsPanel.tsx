@@ -122,11 +122,14 @@ export const GeminiApiSettingsPanel: React.FC<GeminiApiSettingsPanelProps> = ({
           )}
           <div className="min-w-0">
             <h3 className={compact ? 'text-xs font-bold text-stone-900' : 'text-sm font-bold text-stone-900'}>
-              Gemini API 設定
+              Gemini API 設定（食事相談用）
             </h3>
             <p className="text-xs text-stone-500 mt-0.5 leading-relaxed">
               利用モデル: <strong className="font-bold text-stone-800">{GEMINI_MODEL_LABEL}</strong>（
               <code className="font-mono text-[11px]">{GEMINI_MODEL_ID}</code> 固定）
+            </p>
+            <p className="text-[11px] text-stone-500 mt-0.5 leading-relaxed">
+              ※登録・相場再推定は無料枠で検索グラウンディング不可のため、現在はコピー方式で運用しています。
             </p>
           </div>
         </div>

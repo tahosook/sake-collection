@@ -14,6 +14,7 @@ import {
 import { CATEGORY_ATTRIBUTE_LABELS } from '../domain/categories';
 import { getTodayDateString } from '../domain/bottleUtils';
 import {
+  ENABLE_GROUNDED_GEMINI_API_UI,
   GEMINI_MODEL_ID,
   GEMINI_MODEL_LABEL,
   GeminiApiSettings,
@@ -75,7 +76,9 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
     loadGeminiApiSettings()
   );
   const [consultMode, setConsultMode] = useState<GeminiConsultMode>(() =>
-    resolveInitialGeminiConsultMode(loadGeminiApiSettings())
+    ENABLE_GROUNDED_GEMINI_API_UI
+      ? resolveInitialGeminiConsultMode(loadGeminiApiSettings())
+      : 'prompt_copy'
   );
   const [isApiSettingsOpen, setIsApiSettingsOpen] = useState<boolean>(false);
   const [flowState, setFlowState] = useState<ReferencePriceEstimateFlowState>(() =>
@@ -114,8 +117,14 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
       todayDate: getTodayDateString(),
     });
     setGeminiSettings(latestSettings);
-    setConsultMode(resolveInitialGeminiConsultMode(latestSettings));
-    setIsApiSettingsOpen(!hasConfiguredGeminiApiKey(latestSettings));
+    setConsultMode(
+      ENABLE_GROUNDED_GEMINI_API_UI
+        ? resolveInitialGeminiConsultMode(latestSettings)
+        : 'prompt_copy'
+    );
+    setIsApiSettingsOpen(
+      ENABLE_GROUNDED_GEMINI_API_UI && !hasConfiguredGeminiApiKey(latestSettings)
+    );
     setFlowState(createInitialReferencePriceEstimateFlowState(prompt));
     setShowStep1Preview(false);
     setIsEstimatingApi(false);
@@ -148,6 +157,7 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
     buildReferencePriceEstimatePrompt(target, { todayDate: getTodayDateString() });
 
   const handleSelectConsultMode = (nextMode: GeminiConsultMode) => {
+    if (!ENABLE_GROUNDED_GEMINI_API_UI && nextMode === 'api') return;
     if (nextMode === consultMode) return;
     if (isEstimatingApi) {
       abortInFlightRequest();
@@ -443,7 +453,7 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
       steps={activeSteps}
       currentStepIndex={currentStepIndex}
       isSubmitting={isSubmitting}
-      headerSlot={modeTabHeader}
+      headerSlot={ENABLE_GROUNDED_GEMINI_API_UI ? modeTabHeader : undefined}
       step1PrimaryLabel={
         consultMode === 'api' ? 'APIで再推定' : 'プロンプトをコピーして次へ'
       }
