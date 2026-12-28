@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { SakeCategory } from '../types/sake';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { CategoryBadge } from './Badge';
-import { CloseIcon, CopyIcon, CheckIcon, SparklesIcon } from './Icons';
+import { CloseIcon, CopyIcon, CheckIcon, SparklesIcon, ArrowPathIcon } from './Icons';
 import { ModalShell } from './ModalShell';
 
 export interface GeminiWizardStepItem {
@@ -29,9 +29,16 @@ export interface GeminiWizardModalProps {
   steps: readonly [GeminiWizardStepItem, GeminiWizardStepItem, GeminiWizardStepItem];
   currentStepIndex: 0 | 1 | 2;
   isSubmitting: boolean;
+  headerSlot?: React.ReactNode;
   /* Step 1 */
   renderStep1Body: () => React.ReactNode;
   step1PrimaryLabel: string;
+  step1PrimaryDisabled?: boolean;
+  step1PrimaryIcon?: 'copy' | 'sparkles';
+  step1IsBusy?: boolean;
+  step1BusyLabel?: string;
+  onStep1Cancel?: () => void;
+  onStep1PrimaryAction?: () => Promise<void> | void;
   onStep1GeneratePrompt: () => string | null;
   /* Step 2 */
   generatedPrompt: string;
@@ -49,6 +56,7 @@ export interface GeminiWizardModalProps {
   onValidateJson: () => void;
   /* Step 3 */
   renderStep3Body: () => React.ReactNode;
+  step3ExtraSlot?: React.ReactNode;
   saveError: string | null;
   onBackToStep2: () => void;
   confirmLabel: string;
@@ -71,8 +79,15 @@ export const GeminiWizardModal: React.FC<GeminiWizardModalProps> = ({
   steps,
   currentStepIndex,
   isSubmitting,
+  headerSlot,
   renderStep1Body,
   step1PrimaryLabel,
+  step1PrimaryDisabled = false,
+  step1PrimaryIcon = 'copy',
+  step1IsBusy = false,
+  step1BusyLabel = '処理中...',
+  onStep1Cancel,
+  onStep1PrimaryAction,
   onStep1GeneratePrompt,
   generatedPrompt,
   step2PromptHeaderTitle,
@@ -88,6 +103,7 @@ export const GeminiWizardModal: React.FC<GeminiWizardModalProps> = ({
   step2ValidateLabel,
   onValidateJson,
   renderStep3Body,
+  step3ExtraSlot,
   saveError,
   onBackToStep2,
   confirmLabel,
@@ -137,6 +153,10 @@ export const GeminiWizardModal: React.FC<GeminiWizardModalProps> = ({
   };
 
   const handleStep1Primary = async () => {
+    if (onStep1PrimaryAction) {
+      await onStep1PrimaryAction();
+      return;
+    }
     setClipboardNotice(null);
     const prompt = onStep1GeneratePrompt();
     if (prompt === null) {
@@ -193,6 +213,8 @@ export const GeminiWizardModal: React.FC<GeminiWizardModalProps> = ({
             <CloseIcon className="w-5 h-5" />
           </button>
         </div>
+
+        {headerSlot}
 
         {/* ステップインジケータ */}
         <div className="grid grid-cols-3 gap-1.5" aria-label="進行ステップ">
@@ -344,6 +366,7 @@ export const GeminiWizardModal: React.FC<GeminiWizardModalProps> = ({
         {currentStepIndex === 2 && (
           <>
             {renderStep3Body()}
+            {step3ExtraSlot}
             {saveError && (
               <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl font-medium">
                 {saveError}
@@ -357,20 +380,44 @@ export const GeminiWizardModal: React.FC<GeminiWizardModalProps> = ({
       <div className="p-3 sm:p-4 bg-stone-50 border-t border-stone-200 flex flex-wrap gap-2 md:justify-end shrink-0">
         {currentStepIndex === 0 && (
           <>
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-1/3 md:w-auto md:px-5 min-h-touch bg-stone-200 hover:bg-stone-300 text-stone-800 font-semibold text-sm rounded-xl transition"
-            >
-              キャンセル
-            </button>
+            {step1IsBusy && onStep1Cancel ? (
+              <button
+                type="button"
+                onClick={onStep1Cancel}
+                className="w-1/3 md:w-auto md:px-5 min-h-touch bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm rounded-xl transition"
+              >
+                キャンセル
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-1/3 md:w-auto md:px-5 min-h-touch bg-stone-200 hover:bg-stone-300 text-stone-800 font-semibold text-sm rounded-xl transition"
+              >
+                キャンセル
+              </button>
+            )}
             <button
               type="button"
               onClick={handleStep1Primary}
-              className="flex-1 md:flex-none md:min-w-[230px] md:px-6 min-h-touch bg-stone-900 hover:bg-stone-800 text-white font-bold text-sm rounded-xl transition shadow-xs flex items-center justify-center gap-2"
+              disabled={step1PrimaryDisabled || step1IsBusy}
+              className="flex-1 md:flex-none md:min-w-[230px] md:px-6 min-h-touch bg-stone-900 hover:bg-stone-800 disabled:bg-stone-200 disabled:text-stone-400 text-white font-bold text-sm rounded-xl transition shadow-xs flex items-center justify-center gap-2"
             >
-              <CopyIcon className="w-4 h-4" />
-              <span>{step1PrimaryLabel}</span>
+              {step1IsBusy ? (
+                <>
+                  <ArrowPathIcon className="w-4 h-4 animate-spin shrink-0" />
+                  <span>{step1BusyLabel}</span>
+                </>
+              ) : (
+                <>
+                  {step1PrimaryIcon === 'sparkles' ? (
+                    <SparklesIcon className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <CopyIcon className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{step1PrimaryLabel}</span>
+                </>
+              )}
             </button>
           </>
         )}

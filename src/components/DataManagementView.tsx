@@ -387,7 +387,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
         </div>
       </SyncSection>
 
-      {/* 食事相談 Gemini API 設定カード（localStorage 分離保管） */}
+      {/* Gemini API 設定カード（localStorage 分離保管） */}
       <GeminiApiSettingsPanel idPrefix="data-mgmt-gemini-api" />
 
       {/* コレクション統計カード */}
@@ -422,7 +422,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
       {/* システム仕様・境界情報 */}
       <div className="text-xs text-stone-400 space-y-1 p-2">
         <p>• 正本データは端末内 IndexedDB にローカル保存されています。</p>
-        <p>• 外部 LLM API の直接通信は「食事に合うお酒を相談」のみ（端末設定の Gemini API キー使用／プロンプトコピー方式も併用）。</p>
+        <p>• 外部 LLM API の直接通信は「食事に合うお酒を相談」「相場目安の再推定」「ボトル登録・一括取り込み（順次対応）」のみ（端末設定の Gemini API キー使用／プロンプトコピー方式も併用）。説明修正は非対応。</p>
         <p>• クラウド同期（Google Drive / Sheets）・Access 保護に対応しています。</p>
       </div>
 

@@ -123,7 +123,7 @@ export const GeminiApiSettingsPanel: React.FC<GeminiApiSettingsPanelProps> = ({
           )}
           <div className="min-w-0">
             <h3 className={compact ? 'text-xs font-bold text-stone-900' : 'text-sm font-bold text-stone-900'}>
-              食事相談 Gemini API 設定
+              Gemini API 設定
             </h3>
             <p className="text-xs text-stone-500 mt-0.5 leading-relaxed">
               利用モデル: <strong className="font-bold text-stone-800">{GEMINI_MODEL_LABEL}</strong>（
