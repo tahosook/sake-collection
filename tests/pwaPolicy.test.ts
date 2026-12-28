@@ -28,8 +28,10 @@ describe('pwaPolicy (Service Worker ポリシー純粋関数)', () => {
   });
 
   describe('shouldBypassServiceWorker', () => {
-    it('/api/sync-config および /api/* は必ずバイパス（NetworkOnly）すること', () => {
+    it('/api/sync-config、/api/gemini（GET/POST）および /api/* は必ずバイパス（NetworkOnly）すること', () => {
       expect(shouldBypassServiceWorker(`${ORIGIN}/api/sync-config`, 'GET', ORIGIN)).toBe(true);
+      expect(shouldBypassServiceWorker(`${ORIGIN}/api/gemini`, 'GET', ORIGIN)).toBe(true);
+      expect(shouldBypassServiceWorker(`${ORIGIN}/api/gemini`, 'POST', ORIGIN)).toBe(true);
       expect(shouldBypassServiceWorker(`${ORIGIN}/api/other`, 'GET', ORIGIN)).toBe(true);
     });
 

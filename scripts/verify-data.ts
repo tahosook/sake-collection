@@ -274,6 +274,7 @@ function verifyNoRealPhotosOrData(scanRootSubdir?: string): void {
 
 export const ALLOWED_GEMINI_API_SOURCE_FILES = new Set([
   'src/services/geminiApiService.ts',
+  'functions/api/gemini.ts',
 ]);
 export const ALLOWED_GEMINI_API_CALLERS = new Set([
   'src/components/FoodPairingConsultModal.tsx',
@@ -903,6 +904,13 @@ export function verifySecurityHeadersContent(content: string, label = '_headers'
   assert(
     hasCacheControlDirective(syncConfigHeaders.get('cache-control'), 'no-store'),
     `${label}: '/api/sync-config' の Cache-Control に 'no-store' が含まれていません`
+  );
+
+  const geminiProxyHeaders = routes.get('/api/gemini');
+  assert(geminiProxyHeaders !== undefined, `${label}: '/api/gemini' の定義がありません`);
+  assert(
+    hasCacheControlDirective(geminiProxyHeaders.get('cache-control'), 'no-store'),
+    `${label}: '/api/gemini' の Cache-Control に 'no-store' が含まれていません`
   );
 
   for (const noCacheRoute of ['/sw.js', '/manifest.webmanifest', '/index.html', '/']) {
