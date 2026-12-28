@@ -203,8 +203,16 @@
 - **`MAX_ALLOWED_GEMINI_DIST_FILES`**:
   - 現行: `1`
   - 改定後（PR-2 完了時）: **`0`**（クライアントビルド成果物 `dist/` に `generativelanguage.googleapis.com` が一切含まれないことを機械検査）
-- **`ALLOWED_GEMINI_API_CALLERS`**:
-  - ブラウザ側プロキシクライアント `src/services/geminiApiService.ts` の呼び出し元許可リストは維持（`FoodPairingConsultModal.tsx`・`DataManagementView.tsx` またはステータス表示コンポーネント・`GeminiConsultSection.tsx`・`ReferencePriceEstimateModal.tsx`）。`ExplanationCorrectionModal.tsx`・`syncService.ts`・`src/storage/*`・`gas/`・`public/` は引き続き拒否。
+- **呼び出し元許可リストの分離（API 実行と状態確認を明確分離）**:
+  従来の単一 `ALLOWED_GEMINI_API_CALLERS` を廃止し、責務別に以下 2 つの許可リストへ分離して `verify:data` で機械検査する（import された関数名／参照シンボルが許可区分に収まっていることも検査）。
+  - **`ALLOWED_GEMINI_API_EXECUTE_CALLERS`（`POST /api/gemini` による生成実行）**:
+    - 案 B 時点: **`['src/components/FoodPairingConsultModal.tsx']` のみ**。
+    - 登録（`GeminiConsultSection.tsx`）・相場再推定（`ReferencePriceEstimateModal.tsx`）・説明修正（`ExplanationCorrectionModal.tsx`）・設定／ステータス画面（`GeminiApiSettingsPanel.tsx` / `DataManagementView.tsx`）・`syncService.ts`・`src/storage/*`・`gas/`・`public/` からの実行呼び出しはすべて拒否する。
+  - **`ALLOWED_GEMINI_API_STATUS_CALLERS`（`GET /api/gemini` によるトークン非消費の稼働確認）**:
+    - 案 B 時点: **`['src/components/FoodPairingConsultModal.tsx', 'src/components/GeminiApiSettingsPanel.tsx']`**（`DataManagementView.tsx` が状態確認を直接行う場合はその置換先ファイルのみ）。
+  - **登録・相場再推定の扱い（休眠コードと実呼び出し元の分離）**:
+    - `GeminiConsultSection.tsx` および `ReferencePriceEstimateModal.tsx` は案 B 時点では **いずれの許可リストにも含めず**、`src/services/geminiApiService.ts` からの実行・状態確認呼び出しを持たない（`generateBottleRegistrationWithGemini` / `generateReferencePriceEstimateWithGemini` および `inlineData` / `groundingMetadata` 関連関数・型自体は `src/services/geminiApiService.ts` に保持し、UI 側の休眠呼び出し配線は PR-2 で切り離す）。
+    - 将来 Tier 1（案 C）で有効化する際に、サーバー側 `SAKE_GEMINI_ENABLE_GROUNDING = "true"` と併せて `ALLOWED_GEMINI_API_EXECUTE_CALLERS` へ両ファイルを明示追加する。
 - **`AGENTS.md` §6（キー保管）**:
   - Gemini API キーは **Cloudflare Pages Production Secrets（`SAKE_GEMINI_API_KEY`）のみ** に保管し、Preview 環境には設定しない（fail-closed）。ブラウザの `localStorage`・IndexedDB・バックアップ・同期・`VITE_GEMINI_*`・リポジトリには一切保持しない。
 - **`verifySecurityHeadersContent`**:
@@ -220,7 +228,7 @@
 | :--- | :--- | :--- |
 | **API キー保管** | Production Secret `SAKE_GEMINI_API_KEY`（無料枠キー）、Preview 未設定 | Production の Secret 値を Tier 1 キーへ差し替えるだけ（全端末ゼロ操作） |
 | **プロキシ許可アクション** | `functions/api/gemini.ts` に `reference_price` / `bottle_registration` の型とハンドラ境界を予約し、既定 `enabledActions = ['food_pairing']` で他は `403 action_disabled` | Cloudflare Production 環境変数 `SAKE_GEMINI_ENABLE_GROUNDING = "true"` を設定（または許可リスト解放）し、サーバー側で `tools: [{ googleSearch: {} }]` を自動付与 |
-| **クライアント API 基盤** | `src/services/geminiApiService.ts` の `photoRecordToGeminiInlineImage`・`validateAndPrepareInlineImages`・`extractGeminiGroundingMetadata`・登録/相場呼び出し関数は `/api/gemini` 向けに整合させたまま保持 | `GET /api/gemini` の `enabledActions`（または `ENABLE_GROUNDED_GEMINI_API_UI`）に応じて UI の API タブ／ボタンを自動有効化 |
+| **クライアント API 基盤** | `src/services/geminiApiService.ts` に `photoRecordToGeminiInlineImage`・`validateAndPrepareInlineImages`・`extractGeminiGroundingMetadata`・登録/相場呼び出し関数を `/api/gemini` 向けに整合させたまま保持（`GeminiConsultSection.tsx` / `ReferencePriceEstimateModal.tsx` からの実呼び出しは切り離し、`ALLOWED_GEMINI_API_EXECUTE_CALLERS` 非掲載） | `ALLOWED_GEMINI_API_EXECUTE_CALLERS` へ登録・相場コンポーネントを明示追加し、`GET /api/gemini` の `enabledActions` に応じて UI の API タブ／ボタンを再接続・有効化 |
 | **課金安全弁** | 無料枠のため 429 で自動停止 | Google Cloud 予算アラート＋必要に応じてプロキシ側ソフト回数制限を追加（既存の 1 タップコピー方式フォールバックをそのまま活用） |
 | **データプライバシー** | 食事相談テキストのみ（非公開除外済み） | Tier 1 規約により写真・在庫データともモデル学習・人間レビュー対象外へ自動昇格 |
 
@@ -249,8 +257,8 @@
 - 対象:
   - `src/services/geminiApiService.ts`（`/api/gemini` 呼び出しへ切替、`generativelanguage.googleapis.com` 直参照と `apiKey` 引数を完全削除、`inlineData` / `groundingMetadata` 型と関数は `/api/gemini` 向けに整合保持）
   - `src/storage/geminiSettingsStorage.ts`（`apiKey` 保存廃止、`sake-collection:gemini-ui-prefs:v1` へ分離、旧 `sake-collection:gemini-api-settings:v1` 自動削除マイグレーション追加）
-  - `src/components/FoodPairingConsultModal.tsx`・`src/components/DataManagementView.tsx`・`src/components/GeminiApiSettingsPanel.tsx`（またはプロキシ状態カードへ簡素化）・`src/components/ReferencePriceEstimateModal.tsx`・`src/components/GeminiConsultSection.tsx`（型整合のみ、コピー方式固定維持）
-  - `scripts/verify-data.ts`（`ALLOWED_GEMINI_API_SOURCE_FILES` を `functions/api/gemini.ts` のみ・`MAX_ALLOWED_GEMINI_DIST_FILES = 0` へ引き締め）
+  - `src/components/FoodPairingConsultModal.tsx`・`src/components/DataManagementView.tsx`・`src/components/GeminiApiSettingsPanel.tsx`（またはプロキシ状態カードへ簡素化）・`src/components/ReferencePriceEstimateModal.tsx`・`src/components/GeminiConsultSection.tsx`（`geminiApiService.ts` からの休眠呼び出しを切り離し、コピー方式固定・両許可リスト非掲載）
+  - `scripts/verify-data.ts`（`ALLOWED_GEMINI_API_SOURCE_FILES` を `functions/api/gemini.ts` のみ・`MAX_ALLOWED_GEMINI_DIST_FILES = 0` へ引き締め、呼び出し元検査を `ALLOWED_GEMINI_API_EXECUTE_CALLERS` / `ALLOWED_GEMINI_API_STATUS_CALLERS` の 2 区分へ分離）
   - `tests/geminiApiService.test.ts`・`tests/geminiSettingsStorage.test.ts`・`tests/verifyData.test.ts`
   - `e2e/helpers/testEnv.ts`・`e2e/food-pairing-api.spec.ts`（`/api/gemini` モックへ移行・旧 `localStorage` キー自動削除検証・`503` Preview 未設定フォールバック検証）
   - `AGENTS.md`・`docs/architecture.md`・`docs/requirements.md`・`docs/step4-operations.md`・`docs/verification-checklist.md`・`docs/decisions-and-incidents.md`（`DEC-024` 追記）
