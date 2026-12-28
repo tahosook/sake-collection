@@ -81,7 +81,7 @@ export const CATEGORY_DESCRIPTION_AXES: Record<SakeCategory, DescriptionAxis> = 
 export const REFERENCE_PRICE_PROMPT_RULES = `【相場目安（referencePrice）】
 - 税込・日本円整数のみ。容量（volumeMl）違い混同禁止。
 - 優先1（"market"）: 同商品・同容量の国内販売情報（酒販店・公式・EC）があれば実売目安を入れ、note に容量条件や参照元種別を記載。
-- 優先2（"inferred"）: 国内販売情報がない場合のみ、根拠(a)〜(d)があれば推測可（note に容量と根拠を20〜40字で明記）: (a)同商品・同容量のメーカー希望小売価格（税込換算） (b)同一銘柄の別容量換算 (c)同生産者同格品や同格同容量類似銘柄の国内相場 (d)海外公式・現地価格の税込換算。
+- 優先2（"inferred"）: 国内販売情報が見つからない場合は、根拠(a)〜(d)を順に確認し、成り立つ根拠があれば推測値を入れる（note に容量と根拠を20〜40字で明記）: (a)同商品・同容量のメーカー希望小売価格（税込換算） (b)同一銘柄の別容量換算 (c)同生産者同格品や同格同容量類似銘柄の国内相場 (d)海外公式・現地価格の税込換算。
 - 推測禁止: (a)〜(d)が成り立たない場合は estimatedPriceYen: null、estimationBasis: null（または省略）。`;
 
 /**
@@ -121,6 +121,8 @@ export function buildGeminiConsultationPrompt(options: {
 5. category は先入観なく写真とWebから下記${SAKE_CATEGORIES.length}種類から1つ選択（発泡性ワイン→「スパークリングワイン」、梅酒・果実リキュール→「梅酒・果実酒」、テキーラ・ラム・紹興酒等→「その他」）。
 
 ${REFERENCE_PRICE_PROMPT_RULES}
+- 公式・蔵元情報に価格がない場合も、銘柄名・容量で酒販店・ECを別途Web検索して確認。
+- 容量不明（volumeMl: null）でも標準流通容量が1つに定まる場合はその容量で算出し note に明記（複数流通等で特定不可なら estimatedPriceYen: null）。
 
 【categoryAttributes（全${SAKE_CATEGORIES.length}種類と主要属性キー／不明は省略またはnull）】
 ${buildCategoryAttributesPromptGuide()}
