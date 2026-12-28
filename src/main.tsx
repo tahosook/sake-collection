@@ -3,6 +3,10 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import './index.css';
+import { purgeLegacyGeminiApiKeyStorage } from './storage/geminiSettingsStorage';
+
+// 旧 BYOK 方式で端末 localStorage に残留している平文 API キーを起動時に自動消去
+purgeLegacyGeminiApiKeyStorage();
 
 const rootElement = document.getElementById('root');
 if (rootElement) {

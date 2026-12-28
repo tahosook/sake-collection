@@ -23,19 +23,18 @@ import {
 import {
   GEMINI_MODEL_ID,
   GEMINI_MODEL_LABEL,
-  GeminiApiSettings,
   PairingConsultMode,
-  hasConfiguredGeminiApiKey,
-  loadGeminiApiSettings,
+  loadGeminiUiPrefs,
   resolveInitialPairingConsultMode,
-  updateGeminiPreferredMode,
+  saveGeminiPreferredMode,
 } from '../storage/geminiSettingsStorage';
 import {
-  GeminiApiError,
+  type GeminiApiError,
+  type GeminiProxyStatusResult,
+  fetchGeminiProxyStatus,
   generateFoodPairingWithGemini,
 } from '../services/geminiApiService';
 import { copyTextToClipboard } from '../utils/clipboard';
-import { GeminiApiSettingsPanel } from './GeminiApiSettingsPanel';
 import { ArrowPathIcon, CheckIcon, CloseIcon, CopyIcon, SparklesIcon } from './Icons';
 import { ModalShell } from './ModalShell';
 
@@ -137,17 +136,13 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
   bottles,
   onClose,
 }) => {
-  const [geminiSettings, setGeminiSettings] = useState<GeminiApiSettings | null>(() =>
-    loadGeminiApiSettings()
-  );
-  const [consultMode, setConsultMode] = useState<PairingConsultMode>(() =>
-    resolveInitialPairingConsultMode(loadGeminiApiSettings())
-  );
+  const [proxyStatus, setProxyStatus] = useState<GeminiProxyStatusResult | null>(null);
+  const [isCheckingProxy, setIsCheckingProxy] = useState<boolean>(false);
+  const [consultMode, setConsultMode] = useState<PairingConsultMode>('prompt_copy');
   const [input, setInput] = useState<FoodPairingConsultInput>(() =>
     createInitialFoodPairingInput()
   );
   const [showPromptPreview, setShowPromptPreview] = useState<boolean>(false);
-  const [isApiSettingsOpen, setIsApiSettingsOpen] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
   const [copiedResult, setCopiedResult] = useState<boolean>(false);
   const [clipboardError, setClipboardError] = useState<string | null>(null);
@@ -155,8 +150,9 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
   const [apiResult, setApiResult] = useState<PairingApiResultState | null>(null);
   const [apiError, setApiError] = useState<GeminiApiError | null>(null);
 
-  const prevIsOpenRef = useRef<boolean>(isOpen);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const statusAbortRef = useRef<AbortController | null>(null);
+  const hasUserSelectedModeRef = useRef<boolean>(false);
 
   const abortInFlightRequest = () => {
     if (abortControllerRef.current) {
@@ -165,34 +161,64 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
     }
   };
 
-  useEffect(() => {
-    const wasOpen = prevIsOpenRef.current;
-    prevIsOpenRef.current = isOpen;
-
-    if (!wasOpen && isOpen) {
-      const latestSettings = loadGeminiApiSettings();
-      setGeminiSettings(latestSettings);
-      setConsultMode(resolveInitialPairingConsultMode(latestSettings));
-      setInput(createInitialFoodPairingInput());
-      setShowPromptPreview(false);
-      setIsApiSettingsOpen(!hasConfiguredGeminiApiKey(latestSettings));
-      setCopied(false);
-      setCopiedResult(false);
-      setClipboardError(null);
-      setIsConsultingApi(false);
-      setApiResult(null);
-      setApiError(null);
-    } else if (wasOpen && !isOpen) {
-      abortInFlightRequest();
-      setIsConsultingApi(false);
+  const abortStatusCheck = () => {
+    if (statusAbortRef.current) {
+      statusAbortRef.current.abort();
+      statusAbortRef.current = null;
     }
-  }, [isOpen]);
+  };
 
   useEffect(() => {
+    if (!isOpen) {
+      abortStatusCheck();
+      abortInFlightRequest();
+      setIsCheckingProxy(false);
+      setIsConsultingApi(false);
+      return;
+    }
+
+    const latestPrefs = loadGeminiUiPrefs();
+    hasUserSelectedModeRef.current = false;
+    setProxyStatus(null);
+    setConsultMode('prompt_copy');
+    setInput(createInitialFoodPairingInput());
+    setShowPromptPreview(false);
+    setCopied(false);
+    setCopiedResult(false);
+    setClipboardError(null);
+    setIsConsultingApi(false);
+    setApiResult(null);
+    setApiError(null);
+
+    abortStatusCheck();
+    const statusController = new AbortController();
+    statusAbortRef.current = statusController;
+    setIsCheckingProxy(true);
+
+    void fetchGeminiProxyStatus({ signal: statusController.signal })
+      .then((status) => {
+        if (statusAbortRef.current !== statusController) {
+          return;
+        }
+        setProxyStatus(status);
+        const available =
+          status.ok && status.enabledActions.includes('food_pairing');
+        if (!hasUserSelectedModeRef.current) {
+          setConsultMode(resolveInitialPairingConsultMode(available, latestPrefs));
+        }
+      })
+      .finally(() => {
+        if (statusAbortRef.current === statusController) {
+          statusAbortRef.current = null;
+          setIsCheckingProxy(false);
+        }
+      });
+
     return () => {
+      abortStatusCheck();
       abortInFlightRequest();
     };
-  }, []);
+  }, [isOpen]);
 
   const inventorySummary = useMemo(
     () => getInStockPairingInventorySummary(bottles),
@@ -243,7 +269,10 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
     [apiResult]
   );
 
-  const isApiKeyConfigured = hasConfiguredGeminiApiKey(geminiSettings);
+  const isProxyAvailable =
+    proxyStatus !== null &&
+    proxyStatus.ok &&
+    proxyStatus.enabledActions.includes('food_pairing');
   const hasAnyOpenedBottles = inventorySummary.openedBottles > 0;
   const mealCharCount = Array.from(input.mealDescription).length;
   const noteCharCount = Array.from(input.additionalNote).length;
@@ -284,6 +313,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
   };
 
   const handleSelectConsultMode = (nextMode: PairingConsultMode) => {
+    hasUserSelectedModeRef.current = true;
     if (nextMode === consultMode) return;
     if (isConsultingApi) {
       abortInFlightRequest();
@@ -292,24 +322,8 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
     setConsultMode(nextMode);
     setCopied(false);
     setClipboardError(null);
-    if (nextMode === 'api' && !isApiKeyConfigured) {
-      setIsApiSettingsOpen(true);
-    }
-    if (isApiKeyConfigured) {
-      const updated = updateGeminiPreferredMode(nextMode);
-      if (updated) {
-        setGeminiSettings(updated);
-      }
-    }
-  };
-
-  const handleSettingsChange = (nextSettings: GeminiApiSettings | null) => {
-    setGeminiSettings(nextSettings);
-    setApiError(null);
-    if (hasConfiguredGeminiApiKey(nextSettings)) {
-      setIsApiSettingsOpen(false);
-    } else if (consultMode === 'api') {
-      setIsApiSettingsOpen(true);
+    if (isProxyAvailable) {
+      saveGeminiPreferredMode(nextMode);
     }
   };
 
@@ -376,11 +390,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
   };
 
   const handleConsultViaApi = async () => {
-    if (isConsultingApi || !promptResult.ok) return;
-    if (!geminiSettings || !isApiKeyConfigured) {
-      setIsApiSettingsOpen(true);
-      return;
-    }
+    if (isConsultingApi || !promptResult.ok || !isProxyAvailable) return;
 
     abortInFlightRequest();
     const controller = new AbortController();
@@ -396,7 +406,6 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
 
     try {
       const res = await generateFoodPairingWithGemini({
-        apiKey: geminiSettings.apiKey,
         prompt: promptSnapshot,
         signal: controller.signal,
       });
@@ -508,7 +517,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
         <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-2xl text-xs text-amber-950 leading-relaxed">
           {consultMode === 'api' ? (
             <p>
-              いま家にあるお酒（未開封・開封済み）と食事の内容を Google の Gemini API（
+              いま家にあるお酒（未開封・開封済み）と食事の内容を認証済みサーバー経由で Google の Gemini API（
               <code className="font-mono text-[11px]">{GEMINI_MODEL_ID}</code>
               ）へ送信して提案を取得します。
               <strong className="font-bold">
@@ -525,14 +534,18 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
           )}
         </div>
 
-        {/* API 方式時のインライン設定 */}
-        {consultMode === 'api' && (
+        {/* API 方式時のサーバー利用可否案内 */}
+        {consultMode === 'api' && (isCheckingProxy || !isProxyAvailable) && (
           <section className="space-y-2">
-            {!isApiKeyConfigured && (
-              <div className="p-3 bg-stone-50 border border-stone-200 rounded-2xl text-xs text-stone-700 leading-relaxed flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  アプリ内相談を使うには Gemini API キーの設定が必要です。無料枠がない場合はプロンプトコピー方式も使えます。
-                </span>
+            <div className="p-3 bg-stone-50 border border-stone-200 rounded-2xl text-xs text-stone-700 leading-relaxed flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {isCheckingProxy
+                  ? 'サーバー側の Gemini API プロキシ状態を確認しています…'
+                  : proxyStatus && !proxyStatus.ok
+                    ? proxyStatus.message
+                    : 'この環境ではアプリ内相談を利用できません。プロンプトコピー方式をご利用ください。'}
+              </span>
+              {!isCheckingProxy && (
                 <button
                   type="button"
                   onClick={() => handleSelectConsultMode('prompt_copy')}
@@ -540,29 +553,6 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
                 >
                   コピー方式を使う
                 </button>
-              </div>
-            )}
-
-            <div className="border border-stone-200 rounded-2xl overflow-hidden bg-stone-50">
-              <button
-                type="button"
-                aria-expanded={isApiSettingsOpen}
-                onClick={() => setIsApiSettingsOpen((prev) => !prev)}
-                className="w-full min-h-touch px-3.5 py-2.5 flex items-center justify-between text-xs font-bold text-stone-700 hover:bg-stone-100 transition"
-              >
-                <span>
-                  API 設定（{GEMINI_MODEL_LABEL}・{isApiKeyConfigured ? '設定済み' : '未設定'}）
-                </span>
-                <span>{isApiSettingsOpen ? '閉じる ▲' : '開く ▼'}</span>
-              </button>
-              {isApiSettingsOpen && (
-                <div className="p-3 border-t border-stone-200 bg-white">
-                  <GeminiApiSettingsPanel
-                    idPrefix="pairing-modal-gemini-api"
-                    compact
-                    onSettingsChange={handleSettingsChange}
-                  />
-                </div>
               )}
             </div>
           </section>
@@ -863,16 +853,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
                     <span>プロンプトをコピーして切替</span>
                   </button>
                 )}
-                {(apiError.code === 'invalid_api_key' || apiError.code === 'model_not_found') && (
-                  <button
-                    type="button"
-                    onClick={() => setIsApiSettingsOpen(true)}
-                    className="min-h-touch px-3 py-2 bg-white hover:bg-stone-100 text-stone-800 border border-stone-300 font-bold text-xs rounded-xl transition"
-                  >
-                    API 設定を開く
-                  </button>
-                )}
-                {apiError.retryable && promptResult.ok && isApiKeyConfigured && (
+                {apiError.retryable && promptResult.ok && isProxyAvailable && (
                   <button
                     type="button"
                     onClick={handleConsultViaApi}
@@ -1031,7 +1012,7 @@ export const FoodPairingConsultModal: React.FC<FoodPairingConsultModalProps> = (
             <button
               type="button"
               onClick={handleConsultViaApi}
-              disabled={!promptResult.ok || !isApiKeyConfigured || isConsultingApi}
+              disabled={!promptResult.ok || !isProxyAvailable || isConsultingApi}
               className="min-h-touch px-3.5 sm:px-5 bg-stone-900 hover:bg-stone-800 disabled:bg-stone-200 text-white disabled:text-stone-400 font-bold text-xs sm:text-sm rounded-xl transition shadow-xs flex items-center justify-center gap-1.5 shrink-0"
             >
               {isConsultingApi ? (

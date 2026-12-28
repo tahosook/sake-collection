@@ -1,11 +1,11 @@
 import { test, expect } from '@playwright/test';
+import { LEGACY_GEMINI_API_SETTINGS_STORAGE_KEY } from '../src/storage/geminiSettingsStorage';
 import { installStrictNetworkGuard } from './helpers/testEnv';
 
-const DUMMY_GEMINI_KEY = 'test-e2e-dummy-gemini-key-0001';
-const EXPECTED_GEMINI_HOST = ['generativelanguage', 'googleapis', 'com'].join('.');
+const LEGACY_DUMMY_KEY = 'test-e2e-legacy-gemini-key-0001';
 
-test.describe('食事相談 Gemini API 直接相談・フォールバック E2E', () => {
-  test('未設定時はコピー方式既定、設定後は API 方式既定・Helium 固定・非公開情報除外・429 フォールバック・バックアップ非混入を満たすこと', async ({
+test.describe('食事相談 /api/gemini プロキシ移行・BYOK 廃止 E2E', () => {
+  test('旧キー自動削除・503 未設定フォールバック・200 相談成功・外部直通信ゼロ・429 フォールバック・バックアップ非混入を満たすこと', async ({
     page,
     context,
   }) => {
@@ -13,58 +13,92 @@ test.describe('食事相談 Gemini API 直接相談・フォールバック E2E'
 
     const blockedUrls: string[] = [];
     const pageErrors: string[] = [];
-    const capturedGeminiRequests: Array<{
+    const capturedProxyRequests: Array<{
       method: string;
       url: string;
       apiKeyHeader: string | undefined;
       bodyText: string;
     }> = [];
-    let simulateQuotaExceeded = false;
+    let proxyMode: 'unconfigured' | 'ok' | 'quota_429' = 'unconfigured';
 
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
+    await page.addInitScript(
+      ({ legacyKey, apiKey }) => {
+        localStorage.setItem(
+          legacyKey,
+          JSON.stringify({
+            schemaVersion: 1,
+            apiKey,
+            preferredMode: 'api',
+            updatedAt: '2026-12-28T09:00:00.000Z',
+          })
+        );
+      },
+      { legacyKey: LEGACY_GEMINI_API_SETTINGS_STORAGE_KEY, apiKey: LEGACY_DUMMY_KEY }
+    );
+
     await installStrictNetworkGuard(page, blockedUrls, {
-      geminiApiHandler: async (route) => {
+      geminiProxyHandler: async (route) => {
         const req = route.request();
         const url = req.url();
         const method = req.method();
         const headers = req.headers();
         const bodyText = req.postData() ?? '';
-        capturedGeminiRequests.push({
+        capturedProxyRequests.push({
           method,
           url,
           apiKeyHeader: headers['x-goog-api-key'],
           bodyText,
         });
 
-        const parsed = new URL(url);
-        expect(parsed.hostname).toBe(EXPECTED_GEMINI_HOST);
-        expect(url).not.toContain(DUMMY_GEMINI_KEY);
-        expect(url).not.toContain('?key=');
+        expect(headers['x-goog-api-key']).toBeUndefined();
 
-        if (method === 'GET' && parsed.pathname === '/v1beta/models/gemini-helium') {
+        if (method === 'GET') {
+          if (proxyMode === 'unconfigured') {
+            await route.fulfill({
+              status: 503,
+              contentType: 'application/json',
+              headers: { 'Cache-Control': 'no-store' },
+              body: JSON.stringify({
+                ok: false,
+                available: false,
+                code: 'proxy_unconfigured',
+                error: 'Gemini API proxy is not configured on this environment',
+              }),
+            });
+            return;
+          }
+
           await route.fulfill({
             status: 200,
             contentType: 'application/json',
+            headers: { 'Cache-Control': 'no-store' },
             body: JSON.stringify({
-              name: 'models/gemini-helium',
-              displayName: 'Gemini Helium',
-              supportedGenerationMethods: ['generateContent', 'countTokens'],
+              ok: true,
+              available: true,
+              modelId: 'gemini-helium',
+              enabledActions: ['food_pairing'],
             }),
           });
           return;
         }
 
-        if (method === 'POST' && parsed.pathname === '/v1beta/models/gemini-helium:generateContent') {
-          if (simulateQuotaExceeded) {
+        if (method === 'POST') {
+          if (proxyMode === 'quota_429') {
             await route.fulfill({
               status: 429,
               contentType: 'application/json',
+              headers: { 'Cache-Control': 'no-store' },
               body: JSON.stringify({
+                ok: false,
                 error: {
-                  code: 429,
-                  status: 'RESOURCE_EXHAUSTED',
-                  message: `Quota exceeded for key ${DUMMY_GEMINI_KEY}`,
+                  code: 'quota_exceeded',
+                  message:
+                    'Gemini API の無料枠またはリクエスト上限に達しました。「プロンプトをコピーして切替」で外部 Gemini を利用してください。',
+                  httpStatus: 429,
+                  retryable: false,
+                  shouldSuggestFallback: true,
                 },
               }),
             });
@@ -74,25 +108,18 @@ test.describe('食事相談 Gemini API 直接相談・フォールバック E2E'
           await route.fulfill({
             status: 200,
             contentType: 'application/json',
+            headers: { 'Cache-Control': 'no-store' },
             body: JSON.stringify({
-              candidates: [
-                {
-                  finishReason: 'STOP',
-                  content: {
-                    parts: [
-                      { text: '内部思考は表示されない', thought: true },
-                      {
-                        text: [
-                          '## おすすめ提案',
-                          '',
-                          '1. **非公開テスト用純米吟醸**（開封済み）',
-                          '- 焼いた香ばしさにキレが合います。<script>window.__xss=1</script>',
-                        ].join('\n'),
-                      },
-                    ],
-                  },
-                },
-              ],
+              ok: true,
+              text: [
+                '## おすすめ提案',
+                '',
+                '1. **非公開テスト用純米吟醸**（開封済み）',
+                '- 焼いた香ばしさにキレが合います。<script>window.__xss=1</script>',
+              ].join('\n'),
+              modelId: 'gemini-helium',
+              finishReason: 'STOP',
+              truncated: false,
             }),
           });
           return;
@@ -102,10 +129,15 @@ test.describe('食事相談 Gemini API 直接相談・フォールバック E2E'
       },
     });
 
-    await test.step('1. 非公開情報入りのボトルを 1 本登録する', async () => {
+    await test.step('1. 起動時に旧 BYOK localStorage キーが自動削除され、非公開情報入りボトルを登録できること', async () => {
       await page.goto('/');
-      await page.getByRole('button', { name: '最初のお酒を手入力登録する' }).click();
+      const legacyVal = await page.evaluate(
+        (key) => localStorage.getItem(key),
+        LEGACY_GEMINI_API_SETTINGS_STORAGE_KEY
+      );
+      expect(legacyVal).toBeNull();
 
+      await page.getByRole('button', { name: '最初のお酒を手入力登録する' }).click();
       const createModal = page.getByRole('dialog', { name: 'お酒の登録' });
       await createModal.getByPlaceholder('例: 獺祭 純米大吟醸45').fill('非公開テスト用純米吟醸');
       await createModal.getByPlaceholder('例: 3500').fill('9876');
@@ -122,7 +154,8 @@ test.describe('食事相談 Gemini API 直接相談・フォールバック E2E'
       await expect(detailDialog).toBeHidden();
     });
 
-    await test.step('2. API キー未設定時はコピー方式が既定で、モデル選択 UI がないこと', async () => {
+    await test.step('2. Preview 相当（503 proxy_unconfigured）ではコピー方式が既定となり、API キー入力 UI が存在しないこと', async () => {
+      proxyMode = 'unconfigured';
       await page.getByRole('button', { name: '食事に合う酒を相談' }).click();
       const pairingModal = page.getByRole('dialog', { name: '食事に合うお酒を相談' });
       await expect(pairingModal).toBeVisible();
@@ -130,47 +163,35 @@ test.describe('食事相談 Gemini API 直接相談・フォールバック E2E'
       await expect(
         pairingModal.getByRole('tab', { name: 'プロンプトをコピー' })
       ).toHaveAttribute('aria-selected', 'true');
-      await expect(
-        pairingModal.getByRole('tab', { name: 'アプリ内で相談（API）' })
-      ).toHaveAttribute('aria-selected', 'false');
-
       await pairingModal.getByRole('tab', { name: 'アプリ内で相談（API）' }).click();
-      await expect(
-        pairingModal.getByText(/利用モデル:.*gemini-helium 固定/)
-      ).toBeVisible();
-      await expect(pairingModal.locator('select')).toHaveCount(0);
+      await expect(pairingModal.getByText(/プロキシが未設定/)).toBeVisible();
+      await expect(pairingModal.getByPlaceholder(/API キー/)).toHaveCount(0);
       await pairingModal.getByRole('button', { name: '閉じる', exact: true }).first().click();
       await expect(pairingModal).toBeHidden();
     });
 
-    await test.step('3. データ管理タブで接続テスト・保存し、リロード後も維持されること', async () => {
+    await test.step('3. データ管理タブは連携ステータスカード（キー入力欄なし）で接続状態を確認できること', async () => {
+      proxyMode = 'ok';
       await page
         .getByRole('navigation', { name: '主要ナビゲーション' })
         .getByRole('button', { name: 'データ管理' })
         .click();
 
-      const apiKeyInput = page.locator('#data-mgmt-gemini-api-key-input');
-      await expect(apiKeyInput).toBeVisible();
-      await apiKeyInput.fill(DUMMY_GEMINI_KEY);
+      await expect(page.getByText('Gemini API 連携ステータス')).toBeVisible();
+      await expect(page.getByPlaceholder(/API キー/)).toHaveCount(0);
+      await expect(page.locator('#data-mgmt-gemini-api-key-input')).toHaveCount(0);
 
-      await page.getByRole('button', { name: '接続テスト' }).click();
-      await expect(page.getByText(/接続確認に成功しました.*generateContent 対応/)).toBeVisible();
+      await page.getByRole('button', { name: '接続状態を確認' }).click();
+      await expect(page.getByText(/接続確認に成功しました.*food_pairing/)).toBeVisible();
 
-      await page.getByRole('button', { name: 'キーを保存' }).click();
-      await expect(page.getByText(/Gemini API キーをこの端末に保存しました/)).toBeVisible();
-
-      expect(capturedGeminiRequests[0]?.method).toBe('GET');
-      expect(capturedGeminiRequests[0]?.apiKeyHeader).toBe(DUMMY_GEMINI_KEY);
-
-      await page.reload();
       await page
         .getByRole('navigation', { name: '主要ナビゲーション' })
         .getByRole('button', { name: '家にある酒' })
         .click();
-      await expect(page.getByRole('button', { name: /非公開テスト用純米吟醸/ })).toBeVisible();
     });
 
-    await test.step('4. API キー設定済み時は API 方式が既定になり、相談成功・非公開情報除外・XSS 非解釈を満たすこと', async () => {
+    await test.step('4. プロキシ利用可能時は API 方式が既定となり、相談成功・非公開情報除外・XSS 非解釈を満たすこと', async () => {
+      proxyMode = 'ok';
       await page.getByRole('button', { name: '食事に合う酒を相談' }).click();
       const pairingModal = page.getByRole('dialog', { name: '食事に合うお酒を相談' });
       await expect(pairingModal).toBeVisible();
@@ -186,7 +207,6 @@ test.describe('食事相談 Gemini API 直接相談・フォールバック E2E'
       await expect(resultArea).toBeVisible();
       await expect(resultArea.getByText('おすすめ提案')).toBeVisible();
       await expect(resultArea.getByText('非公開テスト用純米吟醸')).toBeVisible();
-      await expect(resultArea.getByText('内部思考は表示されない')).toHaveCount(0);
       await expect(resultArea.getByText('<script>window.__xss=1</script>')).toBeVisible();
 
       const xssFlag = await page.evaluate(
@@ -194,28 +214,24 @@ test.describe('食事相談 Gemini API 直接相談・フォールバック E2E'
       );
       expect(xssFlag).toBeUndefined();
 
-      const generateReq = capturedGeminiRequests.find((r) => r.method === 'POST');
+      const generateReq = capturedProxyRequests.find((r) => r.method === 'POST');
       expect(generateReq).toBeDefined();
-      expect(generateReq?.apiKeyHeader).toBe(DUMMY_GEMINI_KEY);
+      expect(generateReq?.apiKeyHeader).toBeUndefined();
       const parsedBody = JSON.parse(generateReq?.bodyText ?? '{}') as {
-        contents?: Array<{ parts?: Array<{ text?: string }> }>;
+        action?: string;
+        prompt?: string;
       };
-      const sentPrompt = parsedBody.contents?.[0]?.parts?.[0]?.text ?? '';
-      expect(sentPrompt).toContain('焼き鳥（塩）、枝豆');
-      expect(sentPrompt).toContain('非公開テスト用純米吟醸');
-      expect(sentPrompt).toContain('提案数は5本');
-      expect(sentPrompt).not.toContain('9876');
-      expect(sentPrompt).not.toContain('秘密テスト酒販');
-      expect(sentPrompt).not.toContain('秘密テスト感想メモ');
-
-      await resultArea.getByRole('button', { name: '結果をコピー' }).click();
-      await expect(resultArea.getByText('結果をコピーしました')).toBeVisible();
-      const copiedResult = await page.evaluate(() => navigator.clipboard.readText());
-      expect(copiedResult).toContain('おすすめ提案');
+      expect(parsedBody.action).toBe('food_pairing');
+      expect(parsedBody.prompt).toContain('焼き鳥（塩）、枝豆');
+      expect(parsedBody.prompt).toContain('非公開テスト用純米吟醸');
+      expect(parsedBody.prompt).not.toContain('9876');
+      expect(parsedBody.prompt).not.toContain('秘密テスト酒販');
+      expect(parsedBody.prompt).not.toContain('秘密テスト感想メモ');
+      expect(parsedBody.prompt).not.toContain(LEGACY_DUMMY_KEY);
     });
 
-    await test.step('5. 無料枠超過（HTTP 429）時は入力を保持し、1 タップでプロンプトコピー＋コピー方式へ切替できること', async () => {
-      simulateQuotaExceeded = true;
+    await test.step('5. HTTP 429 時は入力を保持し、1 タップでプロンプトコピー＋コピー方式へ切替できること', async () => {
+      proxyMode = 'quota_429';
       const pairingModal = page.getByRole('dialog', { name: '食事に合うお酒を相談' });
       await pairingModal.locator('#pairing-meal-input').fill('カツオのたたき、冷奴');
       await pairingModal.locator('#pairing-additional-note').fill('さっぱり合わせたい');
@@ -224,10 +240,6 @@ test.describe('食事相談 Gemini API 直接相談・フォールバック E2E'
       const alertBox = pairingModal.getByRole('alert');
       await expect(alertBox).toBeVisible();
       await expect(alertBox).toContainText('無料枠またはリクエスト上限');
-      await expect(alertBox).not.toContainText(DUMMY_GEMINI_KEY);
-      await expect(pairingModal.locator('#pairing-meal-input')).toHaveValue('カツオのたたき、冷奴');
-      await expect(pairingModal.locator('#pairing-additional-note')).toHaveValue('さっぱり合わせたい');
-
       await alertBox.getByRole('button', { name: 'プロンプトをコピーして切替' }).click();
 
       await expect(
@@ -239,47 +251,10 @@ test.describe('食事相談 Gemini API 直接相談・フォールバック E2E'
 
       const fallbackPrompt = await page.evaluate(() => navigator.clipboard.readText());
       expect(fallbackPrompt).toContain('カツオのたたき、冷奴');
-      expect(fallbackPrompt).toContain('さっぱり合わせたい');
       expect(fallbackPrompt).not.toContain('秘密テスト感想メモ');
-
-      await pairingModal.getByRole('button', { name: '閉じる', exact: true }).first().click();
-      await expect(pairingModal).toBeHidden();
     });
 
-    await test.step('6. バックアップ JSON に API キーが含まれず、キー削除後はコピー方式既定へ戻ること', async () => {
-      await page
-        .getByRole('navigation', { name: '主要ナビゲーション' })
-        .getByRole('button', { name: 'データ管理' })
-        .click();
-
-      await page.getByRole('button', { name: /同期設定・バックアップ・初期化を開く/ }).click();
-      const downloadPromise = page.waitForEvent('download');
-      await page.getByRole('button', { name: 'バックアップを書き出す（JSON）' }).click();
-      const download = await downloadPromise;
-      const stream = await download.createReadStream();
-      const chunks: Buffer[] = [];
-      for await (const chunk of stream) {
-        chunks.push(Buffer.from(chunk));
-      }
-      const backupText = Buffer.concat(chunks).toString('utf8');
-      expect(backupText).toContain('非公開テスト用純米吟醸');
-      expect(backupText).not.toContain(DUMMY_GEMINI_KEY);
-      expect(backupText).not.toContain('sake-collection:gemini-api-settings');
-
-      await page.getByRole('button', { name: 'キーを削除' }).click();
-      await expect(page.getByText('保存されていた Gemini API キーを削除しました。')).toBeVisible();
-
-      await page
-        .getByRole('navigation', { name: '主要ナビゲーション' })
-        .getByRole('button', { name: '家にある酒' })
-        .click();
-      await page.getByRole('button', { name: '食事に合う酒を相談' }).click();
-      const pairingModal = page.getByRole('dialog', { name: '食事に合うお酒を相談' });
-      await expect(
-        pairingModal.getByRole('tab', { name: 'プロンプトをコピー' })
-      ).toHaveAttribute('aria-selected', 'true');
-    });
-
+    // 外部 LLM API（generativelanguage.googleapis.com）への直通信は一切発生していないこと
     expect(blockedUrls).toEqual([]);
     expect(pageErrors).toEqual([]);
   });

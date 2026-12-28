@@ -196,7 +196,7 @@ export interface BackupData {
 ### セキュリティ境界と先行アプリ分離
 - **画面側（Cloudflare Access）**：本番・プレビュー双方をワンタイムログインコード認証で保護。
 - **データ側（GAS Web App）**：`SYNC_PASSPHRASE` による fail-closed 認証（定数時間比較）。シートの `SyncMeta.appIdentifier === 'sake-collection'` 検証や Drive フォルダ非公開確認を実施。
-- **外部 LLM API 境界（限定許可）**：ブラウザからの `generativelanguage.googleapis.com` REST API（`gemini-helium` 固定）直接呼び出しは、「食事に合うお酒を相談」「ボトル登録・一括取り込み（写真付き・Web 検索グラウンディング）」「相場目安の再推定（Web 検索グラウンディング）」の 3 機能のみに許可する（ユーザー端末の `localStorage` `sake-collection:gemini-api-settings:v1` に保持した API キーを使用。実キー確認で無料枠では検索グラウンディング不可のため、`ENABLE_GROUNDED_GEMINI_API_UI = false` により登録・相場再推定の API UI は既定非表示・コピー方式運用とし、基盤コードは再有効化可能な状態で保持）。API キーは URL クエリではなく `x-goog-api-key` ヘッダーで送信し、IndexedDB・バックアップ・同期対象から完全に分離する。`verify:data` でエンドポイント許可（`src/services/geminiApiService.ts` 単一ファイル）に加え呼び出し元許可リスト（`ALLOWED_GEMINI_API_CALLERS`）を検査する。説明修正・Pages Functions・GAS・Service Worker・他社 LLM API・外部 LLM SDK は引き続き禁止。
+- **外部 LLM API 境界（Pages Functions プロキシ限定）**：外部 LLM API（`generativelanguage.googleapis.com`、`gemini-helium` 固定）の呼び出しは **Cloudflare Pages Functions プロキシ（`functions/api/gemini.ts` 単一ファイルのみ）** に限定し、Cloudflare Access JWT 検証を通過した認証済みリクエストに対して Production Secret（`SAKE_GEMINI_API_KEY`、Preview 未設定時は `503` fail-closed）を用いて実行する。案 B 時点の有効アクションは **`food_pairing`（「食事に合うお酒を相談」）のみ** とし、`reference_price` / `bottle_registration` はサーバー側で `403 action_disabled` 拒否する（`tools` / `generationConfig` のクライアント指定は無視）。ブラウザ側 `localStorage` BYOK は廃止済み（残留旧キー `sake-collection:gemini-api-settings:v1` は起動時・読込時に自動削除）。`verify:data` / `verify:dist` では `functions/api/gemini.ts` 以外のエンドポイント参照（`dist/` 上限 **0 ファイル**）および呼び出し元許可リスト 2 区分（`ALLOWED_GEMINI_API_EXECUTE_CALLERS` / `ALLOWED_GEMINI_API_STATUS_CALLERS`）と参照シンボルを検査する。
 - **PWA**：`public/sw.js` は `/api/*`・`/cdn-cgi/*`・`/sw.js`・外部オリジンを完全に素通しし、`install` 時に Access リダイレクト等を受けた場合は中断して既存キャッシュを保護します。
 - 先行アプリ（Smart Closet）とはリポジトリ・Drive・Sheets・GAS・Cloudflare Pages / Access を完全に分離しています。
 
@@ -209,7 +209,7 @@ export interface BackupData {
 - **家にある酒（一覧）**：
   - レスポンシブ写真グリッド（`BottleGrid` / `BottleCard`）、同一銘柄のまとめ表示（`GroupDetailSheet`）、種類・状態フィルタ、横断検索（`SearchBar`）。`BottleCard` の銘柄名直下にはグループ内の相場目安サマリー（同額時は `相場目安 ¥X`、異額時は `¥最小〜¥最大`、未設定時は非表示。購入価格とは非混在）を表示。
   - **まとめて開封（選択モード）**（`BulkOpenActionBar` / `BulkOpenConfirmModal`）：一覧から複数の未開封ボトルを選択し、開封日指定つきで一括開封。
-  - **食事に合うお酒の相談**（`FoodPairingConsultModal`）：ヘッダボタンから起動。在庫（未開封・開封済み）を銘柄単位で要約（`purchaseInfo`・`tastingNote` 等は型レベルで除外）し、献立・条件から生成したプロンプトをそのまま用いて **Gemini API（`gemini-helium` 固定）アプリ内相談方式** と **プロンプトコピー方式** を切り替えられる（API キー設定済み時は API 方式、未設定時はコピー方式が既定。無料枠超過・エラー時は入力を保持したまま 1 タップでプロンプトコピー＋コピー方式へ切替）。API キー設定・接続確認（`GeminiApiSettingsPanel`）はデータ管理タブおよび相談モーダル内折りたたみから操作可能。
+  - **食事に合うお酒の相談**（`FoodPairingConsultModal`）：ヘッダボタンから起動。在庫（未開封・開封済み）を銘柄単位で要約（`purchaseInfo`・`tastingNote` 等は型レベルで除外）し、献立・条件から生成したプロンプトを用いて **認証済みサーバー（`/api/gemini`、`gemini-helium` 固定）経由のアプリ内相談方式** と **プロンプトコピー方式** を切り替えられる（`GET /api/gemini` 利用可能時は保存済み `preferredMode ?? 'api'`、Preview 未設定 `503`・未認証 `403`・ローカル `404`・オフライン時はコピー方式が既定。無料枠超過・エラー時は入力を保持したまま 1 タップでプロンプトコピー＋コピー方式へ切替）。連携ステータス確認（`GeminiApiSettingsPanel`）はデータ管理タブに配置（API キー入力 UI なし）。
 - **飲んだ記録**：
   - 飲み切りの時系列一覧と「手放した酒」の画面内サブタブ切り替え、「また買いたいのみ」絞り込み（`BottleHistoryList`）。
 - **ボトル詳細**（`BottleDetailModal`）：
@@ -235,7 +235,11 @@ sake-collection/
 ├── AGENTS.md / README.md              # 開発ルール正本・案内
 ├── docs/                              # 現行正本・運用文書群 (archive/ に履歴設計書・過去監査を分離)
 ├── e2e/                               # Playwright ブラウザ E2E・視覚証跡テスト (5 spec + helpers)
-├── functions/api/sync-config.ts       # Cloudflare Pages Functions (Access JWT 検証)
+├── functions/
+│   ├── _lib/accessJwt.ts              # Cloudflare Access JWT 検証共有モジュール
+│   └── api/
+│       ├── gemini.ts                  # Gemini API プロキシ (GET 稼働確認 / POST food_pairing 限定)
+│       └── sync-config.ts             # 同期設定配信 (Access JWT 検証)
 ├── gas/                               # Code.gs, appsscript.json (clasp デプロイ対象)
 ├── playwright.config.ts               # Playwright 実行設定 (vite preview / SW block)
 ├── public/                            # sw.js, manifest.webmanifest, _headers, icons/
@@ -266,7 +270,7 @@ sake-collection/
    - サンプルデータ整合性・双方向参照整合性（`validateBackupData` 委譲＋全 12 種・全 4 状態・SHA-256/byteSize）
    - 禁止コメント検査（`public/` を含む対象全体で `@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` / `eslint-disable` を検出）
    - 許可外 JSON・画像ファイル混入防止（ホワイトリスト方式＋`local-data/` Git 未追跡検査）
-   - 許可ファイル以外の外部 LLM API 直呼び出し・呼び出し元許可リスト（`ALLOWED_GEMINI_API_CALLERS`）外の `geminiApiService` 参照・全 LLM SDK 参照禁止検査（`src/services/geminiApiService.ts` のみ `generativelanguage.googleapis.com` を許可。リポジトリ直下の設定ファイル・`index.html` および `functions/`・`gas/`・`public/`・`scripts/`・他 `src/` ファイル、他社 LLM API、SDK は全面禁止）
+   - 許可ファイル以外の外部 LLM API 直呼び出し・呼び出し元許可リスト 2 区分（`ALLOWED_GEMINI_API_EXECUTE_CALLERS` / `ALLOWED_GEMINI_API_STATUS_CALLERS`）外の `geminiApiService` 参照およびシンボル違反・全 LLM SDK 参照禁止検査（`functions/api/gemini.ts` のみ `generativelanguage.googleapis.com` を許可。`src/`・リポジトリ直下設定ファイル・`index.html`・`functions/` 他ファイル・`gas/`・`public/`・`scripts/`、他社 LLM API、SDK は全面禁止）
    - 秘密情報（実 GAS URL・`VITE_GAS_`・`VITE_GEMINI_`・Google API キー形式）および他アプリ識別子混入防止検査
    - `gas/Code.gs` の `VALID_CATEGORIES` / `VALID_STATUSES` と `src/types/sake.ts` の完全一致検査
    - `public/_headers` の必須セキュリティ・キャッシュヘッダ検査
@@ -274,6 +278,6 @@ sake-collection/
 3. `verify:lint`（`eslint . --max-warnings 0`：`gas/**/*.gs`・`e2e/` を含む JS/TS/GAS 全域検査、`no-explicit-any`・`ban-ts-comment` 強制）
 4. `verify:test`（`vitest run`：ロジック・ストレージ・PWA ポリシー・GAS `node:vm` 結合・Functions JWT 検証・`_headers`・視覚証跡無害化テスト）
 5. `verify:build`（`vite build`：本番ビルド＋SW プリキャッシュ注入）
-6. `verify:dist`（`tsx scripts/verify-data.ts --dist`：ビルド後の `dist/` に対する許可外画像・JSON・許可外 LLM API 参照（`dist/assets/*.js` 最大 1 ファイルのみ `generativelanguage.googleapis.com` 許可）・秘密情報（`VITE_GAS_`・`VITE_GEMINI_`・Google API キー形式）・他アプリ識別子の混入検査および `dist/_headers` セキュリティヘッダ検査）
+6. `verify:dist`（`tsx scripts/verify-data.ts --dist`：ビルド後の `dist/` に対する許可外画像・JSON・許可外 LLM API 参照（`dist/` 許可数 **0 ファイル**）・秘密情報（`VITE_GAS_`・`VITE_GEMINI_`・Google API キー形式）・他アプリ識別子の混入検査および `dist/_headers` セキュリティヘッダ（`/api/gemini` の `Cache-Control: no-store` を含む）検査）
 
 ※ 上記 6 ステップに加えて、ブラウザ E2E・視覚証跡テスト（`npm run test:e2e` / CI `visual-evidence.yml`）を恒常実行します（詳細は [docs/verification-checklist.md](verification-checklist.md) 参照）。

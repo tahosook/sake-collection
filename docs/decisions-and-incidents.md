@@ -250,4 +250,14 @@
 - **関連 PR**: PR-A #120（`a74a839`：基盤・検証ガード・単体テスト）、PR-B #121（`eedc785`：相場再推定 UI）、PR-C #122（`ef0a56d`：登録 UI）
 - **追記（2026-12-28・実キー確認結果と UI ゲート運用）**: 実キーでの動作確認により、`gemini-helium` の無料枠では Google Search グラウンディングが利用不可であることが判明したため、登録・相場再推定はプロンプトコピー方式での運用へ切り替えた。API 基盤コード（`geminiApiService.ts`・呼び出し元許可リスト・単体テスト）は削除せず残し、`src/storage/geminiSettingsStorage.ts` の単一フラグ `ENABLE_GROUNDED_GEMINI_API_UI = false` で両機能の API タブ／ボタンのみを非表示・コピー方式固定とした（食事相談 API はそのまま維持）。将来 Tier 1 キー等で利用可能になった際は同フラグを有効化するだけで復帰できる構成を保つ。
 
+### DEC-024（2026-12-28）: Cloudflare Pages Functions プロキシ（`/api/gemini`）移行と `localStorage` BYOK 廃止（案 B）
+
+- **背景**: `DEC-022` / `DEC-023` のブラウザ直接呼び出し（`localStorage` BYOK）では端末ごとの手動キー入力・漏洩リスク・将来 Tier 1 課金キー差し替え時の運用負荷が課題となっていたため、API キーをサーバー側 Secret へ集約する `/api/gemini` プロキシ移行を決定した（設計書: `docs/gemini-proxy-design.md`）。
+- **採用方針**:
+  - **Access JWT 検証の共通化と `/api/gemini` 新設（PR-1）**: `functions/_lib/accessJwt.ts` へ RS256 検証を抽出し、`functions/api/gemini.ts` を追加。`SAKE_GEMINI_API_KEY` は Production Secrets のみ（Preview 未設定＝`503 proxy_unconfigured` fail-closed）、案 B 時点の有効アクションは `food_pairing` のみ（他は `403 action_disabled`）、モデル `gemini-helium` 固定・`tools` / `generationConfig` クライアント指定無視・`x-goog-api-key` ヘッダー送信・chunked 対応ストリーム上限（256 KiB）・全応答 `Cache-Control: no-store`。
+  - **クライアント移行・BYOK 廃止・ガード引き締め（PR-2）**: `src/services/geminiApiService.ts` を `/api/gemini` 呼び出し専用へ切替え、`localStorage` BYOK 保存・キー入力 UI を廃止。既存端末に残留する旧キー `sake-collection:gemini-api-settings:v1` は起動時・読込時に `purgeLegacyGeminiApiKeyStorage()` で自動消去し、非秘匿 UI 設定 `sake-collection:gemini-ui-prefs:v1`（`preferredMode` のみ）へ分離した。
+  - **休眠呼び出し切り離しと呼び出し元許可リスト 2 区分化**: `GeminiConsultSection.tsx` / `ReferencePriceEstimateModal.tsx` から `geminiApiService.ts` への参照を切り離し、`scripts/verify-data.ts` で `ALLOWED_GEMINI_API_SOURCE_FILES` を `functions/api/gemini.ts` のみ・`MAX_ALLOWED_GEMINI_DIST_FILES = 0`・`ALLOWED_GEMINI_API_EXECUTE_CALLERS` / `ALLOWED_GEMINI_API_STATUS_CALLERS` のシンボル単位検査へ引き締めた。
+- **制約・トレードオフ**: 案 B では引き続き無料枠のため登録・相場再推定はコピー方式運用とする。将来 Tier 1 キー（案 C）へ移行する際は Production Secret 差し替え＋サーバー側許可解放＋クライアント側許可リスト追加で最小差分移行可能。
+- **関連 PR**: PR-0 #124（`756215c`：設計書）、PR-1 #125（`2bc967b`：サーバー側基盤）、PR-2（`feat/gemini-proxy-client-migration`：クライアント移行・BYOK 廃止・ガード引き締め）
+
 

@@ -273,45 +273,149 @@ function verifyNoRealPhotosOrData(scanRootSubdir?: string): void {
 }
 
 export const ALLOWED_GEMINI_API_SOURCE_FILES = new Set([
-  'src/services/geminiApiService.ts',
   'functions/api/gemini.ts',
 ]);
-export const ALLOWED_GEMINI_API_CALLERS = new Set([
+export const ALLOWED_GEMINI_API_EXECUTE_CALLERS = new Set([
+  'src/components/FoodPairingConsultModal.tsx',
+]);
+export const ALLOWED_GEMINI_API_STATUS_CALLERS = new Set([
   'src/components/FoodPairingConsultModal.tsx',
   'src/components/GeminiApiSettingsPanel.tsx',
-  'src/components/GeminiConsultSection.tsx',
-  'src/components/ReferencePriceEstimateModal.tsx',
 ]);
-export const MAX_ALLOWED_GEMINI_DIST_FILES = 1;
+export const MAX_ALLOWED_GEMINI_DIST_FILES = 0;
 
-const GEMINI_API_CALLER_IMPORT_REGEX =
-  /\b(?:from|import|require)\s*(?:\(\s*)?['"][^'"]*geminiApiService(?:\.(?:ts|tsx|js|jsx|mjs|cjs))?['"]/;
+const GEMINI_API_STATUS_SYMBOLS = new Set(['fetchGeminiProxyStatus']);
+const GEMINI_API_EXECUTE_SYMBOLS = new Set([
+  'generateFoodPairingWithGemini',
+  'generateReferencePriceEstimateWithGemini',
+  'generateBottleRegistrationWithGemini',
+]);
+
+const GEMINI_API_DYNAMIC_OR_REQUIRE_REGEX =
+  /\b(?:import|require)\s*\(\s*['"][^'"]*geminiApiService(?:\.(?:ts|tsx|js|jsx|mjs|cjs))?['"]\s*\)/g;
+const GEMINI_API_STATIC_IMPORT_REGEX =
+  /\b(?:import|export)\s+(type\s+)?([^;'"]*?)\s+from\s+['"][^'"]*geminiApiService(?:\.(?:ts|tsx|js|jsx|mjs|cjs))?['"]/g;
+const GEMINI_API_SIDE_EFFECT_IMPORT_REGEX =
+  /\bimport\s+['"][^'"]*geminiApiService(?:\.(?:ts|tsx|js|jsx|mjs|cjs))?['"]/g;
+
+function extractNamedValueSpecifiers(clause: string): {
+  valid: boolean;
+  valueNames: string[];
+  reason?: string;
+} {
+  const trimmed = clause.trim();
+  if (trimmed.includes('*')) {
+    return { valid: false, valueNames: [], reason: '名前空間インポート（*）は禁止されています' };
+  }
+  const openBrace = trimmed.indexOf('{');
+  const closeBrace = trimmed.lastIndexOf('}');
+  if (openBrace === -1 || closeBrace === -1 || closeBrace < openBrace) {
+    return { valid: false, valueNames: [], reason: 'デフォルトインポートまたは不正な形式は禁止されています' };
+  }
+  const beforeBrace = trimmed.slice(0, openBrace).trim();
+  if (beforeBrace.length > 0) {
+    return { valid: false, valueNames: [], reason: 'デフォルトインポートの併用は禁止されています' };
+  }
+  const inside = trimmed.slice(openBrace + 1, closeBrace);
+  const valueNames: string[] = [];
+  for (const rawPart of inside.split(',')) {
+    const part = rawPart.trim();
+    if (!part) continue;
+    if (part.startsWith('type ')) continue;
+    const origName = part.split(/\s+as\s+/)[0]?.trim();
+    if (origName) {
+      valueNames.push(origName);
+    }
+  }
+  return { valid: true, valueNames };
+}
 
 /**
- * 許可リスト外のソースファイルが geminiApiService を import / require していないか検査する
+ * 呼び出し元許可リスト（実行系・状態確認系の 2 区分）と参照シンボルを検査する
  */
 export function checkGeminiApiCallerContent(
   content: string,
   normalizedRelPath: string
 ): string[] {
-  if (
-    ALLOWED_GEMINI_API_SOURCE_FILES.has(normalizedRelPath) ||
-    ALLOWED_GEMINI_API_CALLERS.has(normalizedRelPath)
-  ) {
+  if (normalizedRelPath === 'src/services/geminiApiService.ts') {
     return [];
   }
 
+  const isExecuteAllowed = ALLOWED_GEMINI_API_EXECUTE_CALLERS.has(normalizedRelPath);
+  const isStatusAllowed = ALLOWED_GEMINI_API_STATUS_CALLERS.has(normalizedRelPath);
+  const isAnyAllowed = isExecuteAllowed || isStatusAllowed;
+
   const stripped = stripJsComments(content);
-  const lines = stripped.split('\n');
   const errors: string[] = [];
 
-  lines.forEach((line, index) => {
-    if (GEMINI_API_CALLER_IMPORT_REGEX.test(line)) {
+  const lineNumberAt = (offset: number): number =>
+    stripped.slice(0, offset).split('\n').length;
+
+  // 1. 動的 import() / require() は全面禁止（許可ファイル内も含む）
+  GEMINI_API_DYNAMIC_OR_REQUIRE_REGEX.lastIndex = 0;
+  let dynMatch: RegExpExecArray | null;
+  while ((dynMatch = GEMINI_API_DYNAMIC_OR_REQUIRE_REGEX.exec(stripped)) !== null) {
+    errors.push(
+      `${normalizedRelPath}:${lineNumberAt(dynMatch.index)} は geminiApiService の動的 import / require を使用しています（許可リスト検証の迂回防止のため禁止）`
+    );
+  }
+
+  // 2. 副作用 import
+  GEMINI_API_SIDE_EFFECT_IMPORT_REGEX.lastIndex = 0;
+  let sideMatch: RegExpExecArray | null;
+  while ((sideMatch = GEMINI_API_SIDE_EFFECT_IMPORT_REGEX.exec(stripped)) !== null) {
+    errors.push(
+      `${normalizedRelPath}:${lineNumberAt(sideMatch.index)} は geminiApiService の副作用 import を使用しています`
+    );
+  }
+
+  // 3. 静的 import / re-export
+  GEMINI_API_STATIC_IMPORT_REGEX.lastIndex = 0;
+  let staticMatch: RegExpExecArray | null;
+  while ((staticMatch = GEMINI_API_STATIC_IMPORT_REGEX.exec(stripped)) !== null) {
+    const lineNum = lineNumberAt(staticMatch.index);
+    const isTypeOnly = Boolean(staticMatch[1]);
+    const clause = staticMatch[2] ?? '';
+
+    if (!isAnyAllowed) {
       errors.push(
-        `${normalizedRelPath}:${index + 1} は geminiApiService の呼び出し元許可リスト（ALLOWED_GEMINI_API_CALLERS）に含まれていません`
+        `${normalizedRelPath}:${lineNum} は geminiApiService の呼び出し元許可リスト（ALLOWED_GEMINI_API_EXECUTE_CALLERS / ALLOWED_GEMINI_API_STATUS_CALLERS）に含まれていません`
       );
+      continue;
     }
-  });
+
+    if (isTypeOnly) {
+      continue;
+    }
+
+    const parsed = extractNamedValueSpecifiers(clause);
+    if (!parsed.valid) {
+      errors.push(
+        `${normalizedRelPath}:${lineNum} の geminiApiService import 形式は許可されていません（${parsed.reason ?? '不明'}）`
+      );
+      continue;
+    }
+
+    for (const symbol of parsed.valueNames) {
+      if (GEMINI_API_EXECUTE_SYMBOLS.has(symbol)) {
+        if (!isExecuteAllowed) {
+          errors.push(
+            `${normalizedRelPath}:${lineNum} は実行シンボル '${symbol}' を参照していますが ALLOWED_GEMINI_API_EXECUTE_CALLERS に含まれていません`
+          );
+        }
+      } else if (GEMINI_API_STATUS_SYMBOLS.has(symbol)) {
+        if (!isStatusAllowed) {
+          errors.push(
+            `${normalizedRelPath}:${lineNum} は状態確認シンボル '${symbol}' を参照していますが ALLOWED_GEMINI_API_STATUS_CALLERS に含まれていません`
+          );
+        }
+      } else if (!isExecuteAllowed) {
+        errors.push(
+          `${normalizedRelPath}:${lineNum} は状態確認専用許可リストで非許可のシンボル '${symbol}' を参照しています`
+        );
+      }
+    }
+  }
 
   return errors;
 }
@@ -447,8 +551,8 @@ export function listDirectLlmRepoRootFiles(projectRoot: string): string[] {
 
 /**
  * 4. 外部 LLM API 直呼び出し制限検査（AGENTS.md §1 準拠）
- * - src/services/geminiApiService.ts（ビルド後は dist/assets/*.js 最大 1 ファイル）のみ Gemini REST API 参照を許可
- * - それ以外のファイル（リポジトリ直下設定ファイル・index.html・functions/, gas/, public/, scripts/ 等）、他社 LLM API、全 LLM SDK パッケージを禁止
+ * - functions/api/gemini.ts のみ Gemini REST API 参照を許可（ブラウザ側 src/ および dist/ は 0 件）
+ * - それ以外のファイル（リポジトリ直下設定ファイル・index.html・src/, functions/, gas/, public/, scripts/ 等）、他社 LLM API、全 LLM SDK パッケージを禁止
  */
 function verifyNoDirectLlmApi(scanRootSubdir?: string): void {
   const mode: 'repo' | 'dist' = scanRootSubdir ? 'dist' : 'repo';
