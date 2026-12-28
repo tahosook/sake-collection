@@ -8,6 +8,7 @@ export const MOCK_GAS_URL = 'https://mock-gas.invalid/exec';
 export interface NetworkGuardOptions {
   mockGasHandler?: (route: Route) => Promise<void>;
   syncConfigHandler?: (route: Route) => Promise<void>;
+  geminiApiHandler?: (route: Route) => Promise<void>;
 }
 
 export interface IdbSnapshot {
@@ -39,6 +40,15 @@ export async function installStrictNetworkGuard(
 
     if (reqUrl === MOCK_GAS_URL && options.mockGasHandler) {
       await options.mockGasHandler(route);
+      return;
+    }
+
+    if (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === ['generativelanguage', 'googleapis', 'com'].join('.') &&
+      options.geminiApiHandler
+    ) {
+      await options.geminiApiHandler(route);
       return;
     }
 
