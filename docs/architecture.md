@@ -196,6 +196,7 @@ export interface BackupData {
 ### セキュリティ境界と先行アプリ分離
 - **画面側（Cloudflare Access）**：本番・プレビュー双方をワンタイムログインコード認証で保護。
 - **データ側（GAS Web App）**：`SYNC_PASSPHRASE` による fail-closed 認証（定数時間比較）。シートの `SyncMeta.appIdentifier === 'sake-collection'` 検証や Drive フォルダ非公開確認を実施。
+- **外部 LLM API 境界（限定許可）**：「食事に合うお酒を相談」機能のみ、ユーザー端末の `localStorage`（`sake-collection:gemini-api-settings:v1`）に保持した Gemini API キーを用いてブラウザから `generativelanguage.googleapis.com` REST API を直接呼び出せる（PR1 で基盤導入、UI 接続は PR2 で実施予定）。API キーは URL クエリではなく `x-goog-api-key` ヘッダーで送信し、IndexedDB・バックアップ・同期対象から完全に分離する。他機能・Pages Functions・GAS・他社 LLM API・外部 LLM SDK は引き続き禁止。
 - **PWA**：`public/sw.js` は `/api/*`・`/cdn-cgi/*`・`/sw.js`・外部オリジンを完全に素通しし、`install` 時に Access リダイレクト等を受けた場合は中断して既存キャッシュを保護します。
 - 先行アプリ（Smart Closet）とはリポジトリ・Drive・Sheets・GAS・Cloudflare Pages / Access を完全に分離しています。
 
@@ -208,7 +209,7 @@ export interface BackupData {
 - **家にある酒（一覧）**：
   - レスポンシブ写真グリッド（`BottleGrid` / `BottleCard`）、同一銘柄のまとめ表示（`GroupDetailSheet`）、種類・状態フィルタ、横断検索（`SearchBar`）。`BottleCard` の銘柄名直下にはグループ内の相場目安サマリー（同額時は `相場目安 ¥X`、異額時は `¥最小〜¥最大`、未設定時は非表示。購入価格とは非混在）を表示。
   - **まとめて開封（選択モード）**（`BulkOpenActionBar` / `BulkOpenConfirmModal`）：一覧から複数の未開封ボトルを選択し、開封日指定つきで一括開封。
-  - **食事に合うお酒の相談**（`FoodPairingConsultModal`）：ヘッダボタンから起動。在庫（未開封・開封済み）を銘柄単位で要約（`purchaseInfo`・`tastingNote` 等は型レベルで除外）し、献立・条件付き Gemini 相談プロンプトをコピー出力する読み取り専用機能。
+  - **食事に合うお酒の相談**（`FoodPairingConsultModal`）：ヘッダボタンから起動。在庫（未開封・開封済み）を銘柄単位で要約（`purchaseInfo`・`tastingNote` 等は型レベルで除外）し、献立・条件付き Gemini 相談プロンプトをコピー出力する読み取り専用機能。※PR1 で Gemini API（無料枠）直接相談の基盤モジュール（`geminiSettingsStorage.ts` / `geminiApiService.ts` / `pairingResponseFormat.ts`）を追加済み（UI 切替・フォールバック導線の接続は PR2 で実施予定）。
 - **飲んだ記録**：
   - 飲み切りの時系列一覧と「手放した酒」の画面内サブタブ切り替え、「また買いたいのみ」絞り込み（`BottleHistoryList`）。
 - **ボトル詳細**（`BottleDetailModal`）：
@@ -243,9 +244,9 @@ sake-collection/
 │   ├── types/sake.ts                  # 全データモデル・同期型定義
 │   ├── utils/                         # 汎用ブラウザ・表示整形 (clipboard.ts, format.ts)
 │   ├── hooks/                         # 画面・ライフサイクルフック (useBulkOpenSelection.ts, useAutoSync.ts, useSyncInProgress.ts)
-│   ├── domain/                        # 純粋ドメインロジック (21 モジュール；geminiParser.ts 分離を含む)
-│   ├── storage/                       # IndexedDB 分割層 (dbConnection [runReadWriteTx] / photoStore / bottleStore / syncStorage / backupStorage + db.ts 公開ファサード), useCollection.ts, useBottlePhotos.ts
-│   ├── services/                      # 同期オーケストレーター (syncService.ts / autoSyncService.ts)
+│   ├── domain/                        # 純粋ドメインロジック (22 モジュール；geminiParser.ts / pairingResponseFormat.ts を含む)
+│   ├── storage/                       # IndexedDB 分割層 (dbConnection [runReadWriteTx] / photoStore / bottleStore / syncStorage / backupStorage + db.ts 公開ファサード), geminiSettingsStorage.ts (localStorage 分離), useCollection.ts, useBottlePhotos.ts
+│   ├── services/                      # 同期・外部連携サービス (syncService.ts / autoSyncService.ts / geminiApiService.ts)
 │   ├── data/                          # サンプルメタ定義 (sampleMeta.ts) + 受入確認用サンプルデータ本体 (sampleData.ts 動的 import・17 本・写真 4 枚)
 │   ├── components/                    # UI コンポーネント (28 ファイル + bottle-form/ 4 セクション；DateInputWithShortcuts.tsx 追加)
 │   ├── App.tsx / main.tsx / index.css
@@ -265,14 +266,14 @@ sake-collection/
    - サンプルデータ整合性・双方向参照整合性（`validateBackupData` 委譲＋全 12 種・全 4 状態・SHA-256/byteSize）
    - 禁止コメント検査（`public/` を含む対象全体で `@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` / `eslint-disable` を検出）
    - 許可外 JSON・画像ファイル混入防止（ホワイトリスト方式＋`local-data/` Git 未追跡検査）
-   - 外部 LLM API 直呼び出し・SDK 参照禁止検査（`public/`・`scripts/` を含む）
-   - 秘密情報（実 GAS URL・`VITE_GAS_`）および他アプリ識別子混入防止検査
+   - 許可ファイル以外の外部 LLM API 直呼び出し・全 LLM SDK 参照禁止検査（`src/services/geminiApiService.ts` のみ `generativelanguage.googleapis.com` を許可。リポジトリ直下の設定ファイル・`index.html` および `functions/`・`gas/`・`public/`・`scripts/`・他 `src/` ファイル、他社 LLM API、SDK は全面禁止）
+   - 秘密情報（実 GAS URL・`VITE_GAS_`・`VITE_GEMINI_`・Google API キー形式）および他アプリ識別子混入防止検査
    - `gas/Code.gs` の `VALID_CATEGORIES` / `VALID_STATUSES` と `src/types/sake.ts` の完全一致検査
    - `public/_headers` の必須セキュリティ・キャッシュヘッダ検査
 2. `verify:types`（`tsc --noEmit`）
 3. `verify:lint`（`eslint . --max-warnings 0`：`gas/**/*.gs`・`e2e/` を含む JS/TS/GAS 全域検査、`no-explicit-any`・`ban-ts-comment` 強制）
 4. `verify:test`（`vitest run`：ロジック・ストレージ・PWA ポリシー・GAS `node:vm` 結合・Functions JWT 検証・`_headers`・視覚証跡無害化テスト）
 5. `verify:build`（`vite build`：本番ビルド＋SW プリキャッシュ注入）
-6. `verify:dist`（`tsx scripts/verify-data.ts --dist`：ビルド後の `dist/` に対する許可外画像・JSON・LLM API 参照・秘密情報・`VITE_GAS_`・他アプリ識別子の混入検査および `dist/_headers` セキュリティヘッダ検査）
+6. `verify:dist`（`tsx scripts/verify-data.ts --dist`：ビルド後の `dist/` に対する許可外画像・JSON・許可外 LLM API 参照（`dist/assets/*.js` 最大 1 ファイルのみ `generativelanguage.googleapis.com` 許可）・秘密情報（`VITE_GAS_`・`VITE_GEMINI_`・Google API キー形式）・他アプリ識別子の混入検査および `dist/_headers` セキュリティヘッダ検査）
 
 ※ 上記 6 ステップに加えて、ブラウザ E2E・視覚証跡テスト（`npm run test:e2e` / CI `visual-evidence.yml`）を恒常実行します（詳細は [docs/verification-checklist.md](verification-checklist.md) 参照）。

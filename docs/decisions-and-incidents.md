@@ -217,4 +217,20 @@
 - **追記（2026-12-24）**: 実行開始時刻を月曜 `08:00` JST 開始に統一するため、`npm` を `08:00`、`github-actions` を `08:15`（いずれも `day: "monday"`, `timezone: "Asia/Tokyo"`）へ変更した（`chore/align-dependabot-schedule`）。
 - **追記（2026-12-28）**: `minor`/`patch` 更新 PR が複数グループに分かれる手間を減らすため、`npm` の 4 グループ（`react` / `build-and-styling` / `lint-and-types` / `testing`）を `npm-dependencies`（`patterns: ["*"]`、`update-types: ["minor", "patch"]`）の単一グループへ統合し、`idb` を含む全 `npm` パッケージの `minor`/`patch` 更新を 1 PR にまとめる方針とした（`major` は引き続き個別 PR、`typescript` の `major` `ignore`・スケジュール・PR 上限・`github-actions` 設定は維持、`chore/consolidate-dependabot-npm-group`）。
 
+### DEC-022（2026-12-28）: 「食事に合うお酒を相談」における Gemini API 直接呼び出し方針の限定緩和
+
+- **背景**: 食事ペアリング相談のたびにプロンプトをコピーして外部 Gemini アプリへ往復する手間を減らすため、無料枠の Gemini API をアプリ内から直接呼び出せるようにしたいニーズが生じた。一方で、既存の「外部 LLM API 直呼び出し禁止」（`AGENTS.md` §1・`DEC-011`）と、在庫データ・同期・バックアップからの API キー完全分離を維持する必要がある。
+- **採用方針**:
+  - **最小許可（許可リスト方式）**: 全面解除ではなく、**「食事に合うお酒を相談」機能のみ**、ユーザー端末に設定した Gemini API キーによるブラウザからの `generativelanguage.googleapis.com` REST API 直接呼び出し（`fetch`、外部 SDK 不使用）を許可する。無料枠超過・エラー時のフォールバック用にプロンプトコピー方式も継続維持する。
+  - **禁止維持と機械検査**: ボトル登録・一括取り込み・説明修正・相場再推定・`functions/`・`gas/`・`public/`・他社 LLM API・全 LLM SDK は引き続き禁止する。`scripts/verify-data.ts` で許可ファイル（`src/services/geminiApiService.ts` および `dist/assets/*.js` 最大 1 ファイル）以外からの参照を拒否し、`VITE_GEMINI_*` 環境変数および Google API キー形式（`<AIza...>` 39 文字相当）のリポジトリ／`dist/` 混入を検査する。
+  - **キー保管の完全分離**: Gemini API キーは IndexedDB（`sake-collection-db`）ではなくブラウザの `localStorage`（`sake-collection:gemini-api-settings:v1`）にのみ保存し、バックアップ（JSON）・同期（4 フェーズ / GAS）・DB 初期化から物理分離する。通信時は URL クエリではなく `x-goog-api-key` ヘッダーで送信する。
+  - **モデル選択**: 相談は頻度が低く回答品質が重要なため、利用モデルは Helium（`gemini-helium`）固定とし、モデル候補選択・カスタム入力は設けない。
+  - **2 PR 分割**: PR1 で方針改定・検証ガード・設定/API/整形基盤および Vitest 単体テストを導入し（既存 UI 挙動不変）、PR2 で相談モーダル方式切替・設定 UI・フォールバック導線・Playwright E2E を実装する。
+- **不採用とした代替案**:
+  - Pages Functions / GAS を経由するプロキシ案（サーバー側への API キー預託・課金/クォータ境界・運用複雑性が増えるため不採用）。
+  - 外部 LLM 禁止ルールの全面解除や `@google/genai` SDK 導入（バンドル増・権限境界拡大を避けるため不採用）。
+  - IndexedDB `meta` ストア（`syncConfig` と同居）への保存（将来的なストア走査や誤エクスポート・`clearDatabase()` との結合を避け、同期・バックアップ非混入を構造上徹底するため `localStorage` を採用）。
+- **制約・トレードオフ**: 端末ごとに API キー設定が必要であり、ブラウザ→Gemini API 間の CORS・実無料枠挙動は初回導入時のみ実環境での確認（1 回）を要する。また `localStorage` 保存値は同一オリジン上の JS から参照可能なため、既存のセキュリティヘッダ・外部スクリプト非導入・エラー出力時キーサニタイズを維持する。
+- **関連 PR**: PR1 `feat/food-pairing-gemini-api-foundation`（基盤・方針改定）、PR2（予定：UI・フォールバック・E2E）
+
 
