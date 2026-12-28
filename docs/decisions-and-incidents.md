@@ -247,6 +247,7 @@
   - 説明修正フロー（URL 指定）を同時に API 化する案（今回のスコープ外とし、許可範囲拡大を最小限に抑えるため不採用）。
   - Gemini Files API を用いた写真アップロード案（外部ストレージに画像を一時残置せず、`inlineData` 送信で完結させる方が単純かつプライバシー上安全なため不採用）。
 - **制約・トレードオフ**: `gemini-helium` での `googleSearch` ツールの無料枠利用可否は PR-A 実装後の実キー疎通スパイクで確認する。無料枠で利用不可の場合はエラー（`grounding_unavailable` / `quota_exceeded`）からプロンプトコピー方式へフォールバックする設計で吸収する。
-- **関連 PR**: PR-A `feat/gemini-api-multimodal-grounding-foundation`（基盤・検証ガード・単体テスト）、PR-B（予定：相場再推定 UI）、PR-C（予定：登録 UI）
+- **関連 PR**: PR-A #120（`a74a839`：基盤・検証ガード・単体テスト）、PR-B #121（`eedc785`：相場再推定 UI）、PR-C #122（`ef0a56d`：登録 UI）
+- **追記（2026-12-28・実キー確認結果と UI ゲート運用）**: 実キーでの動作確認により、`gemini-helium` の無料枠では Google Search グラウンディングが利用不可であることが判明したため、登録・相場再推定はプロンプトコピー方式での運用へ切り替えた。API 基盤コード（`geminiApiService.ts`・呼び出し元許可リスト・単体テスト）は削除せず残し、`src/storage/geminiSettingsStorage.ts` の単一フラグ `ENABLE_GROUNDED_GEMINI_API_UI = false` で両機能の API タブ／ボタンのみを非表示・コピー方式固定とした（食事相談 API はそのまま維持）。将来 Tier 1 キー等で利用可能になった際は同フラグを有効化するだけで復帰できる構成を保つ。
 
 

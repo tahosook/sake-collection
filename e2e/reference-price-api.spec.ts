@@ -1,14 +1,65 @@
 import { test, expect } from '@playwright/test';
+import {
+  ENABLE_GROUNDED_GEMINI_API_UI,
+  GEMINI_API_SETTINGS_STORAGE_KEY,
+} from '../src/storage/geminiSettingsStorage';
 import { installStrictNetworkGuard, readIdbSnapshot } from './helpers/testEnv';
 
 const DUMMY_GEMINI_KEY = 'test-e2e-dummy-refprice-key-0001';
 const EXPECTED_GEMINI_HOST = ['generativelanguage', 'googleapis', 'com'].join('.');
 
 test.describe('相場目安再推定 Gemini API（googleSearch グラウンディング）E2E', () => {
+  test('検索グラウンディング API UI 無効時は API キー設定済みでもコピー方式既定で API ボタンが非表示であること', async ({
+    page,
+  }) => {
+    test.skip(ENABLE_GROUNDED_GEMINI_API_UI, 'ENABLE_GROUNDED_GEMINI_API_UI が有効なためスキップ');
+    const blockedUrls: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    await installStrictNetworkGuard(page, blockedUrls);
+
+    await page.addInitScript(
+      ({ key, apiKey }) => {
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            schemaVersion: 1,
+            apiKey,
+            preferredMode: 'api',
+            updatedAt: '2026-12-28T09:00:00.000Z',
+          })
+        );
+      },
+      { key: GEMINI_API_SETTINGS_STORAGE_KEY, apiKey: DUMMY_GEMINI_KEY }
+    );
+
+    await page.goto('/');
+    await page.getByRole('button', { name: '最初のお酒を手入力登録する' }).click();
+    const createModal = page.getByRole('dialog', { name: 'お酒の登録' });
+    await createModal.getByPlaceholder('例: 獺祭 純米大吟醸45').fill('ゲート確認純米');
+    await createModal.getByRole('button', { name: '登録する' }).click();
+    await expect(createModal).toBeHidden();
+
+    const detailDialog = page.getByRole('dialog', { name: 'ボトル詳細' });
+    await detailDialog.getByRole('button', { name: '相場目安を調べる' }).click();
+    const priceModal = page.getByRole('dialog', { name: '相場目安を再推定' });
+    await expect(priceModal).toBeVisible();
+    await expect(priceModal.getByRole('tab', { name: 'アプリ内で推定（API）' })).toHaveCount(0);
+    await expect(priceModal.getByRole('button', { name: 'APIで再推定' })).toHaveCount(0);
+    await expect(priceModal.getByRole('button', { name: 'プロンプトをコピーして次へ' })).toBeVisible();
+
+    expect(blockedUrls).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
   test('未設定時はボタン無効化＋誘導、設定後は API 推定→比較画面で手動確定（自動適用しない）、429/grounding 不可/不正 JSON フォールバック・非公開情報除外を満たすこと', async ({
     page,
     context,
   }) => {
+    test.skip(
+      !ENABLE_GROUNDED_GEMINI_API_UI,
+      '無料枠では検索グラウンディング不可のため API UI 非表示中（DEC-023）'
+    );
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 
     const blockedUrls: string[] = [];

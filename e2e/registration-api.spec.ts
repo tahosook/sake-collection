@@ -1,5 +1,9 @@
 import { test, expect } from '@playwright/test';
 import {
+  ENABLE_GROUNDED_GEMINI_API_UI,
+  GEMINI_API_SETTINGS_STORAGE_KEY,
+} from '../src/storage/geminiSettingsStorage';
+import {
   createSyntheticExifJpegBuffer,
   hasJpegApp1Marker,
   installStrictNetworkGuard,
@@ -17,10 +21,50 @@ interface CapturedRequest {
 }
 
 test.describe('登録用 Gemini API（写真 inlineData + googleSearch）E2E', () => {
+  test('検索グラウンディング API UI 無効時は API キー設定済みでもコピー方式既定で API ボタンが非表示であること', async ({
+    page,
+  }) => {
+    test.skip(ENABLE_GROUNDED_GEMINI_API_UI, 'ENABLE_GROUNDED_GEMINI_API_UI が有効なためスキップ');
+    const blockedUrls: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    await installStrictNetworkGuard(page, blockedUrls);
+
+    await page.addInitScript(
+      ({ key, apiKey }) => {
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            schemaVersion: 1,
+            apiKey,
+            preferredMode: 'api',
+            updatedAt: '2026-12-28T09:00:00.000Z',
+          })
+        );
+      },
+      { key: GEMINI_API_SETTINGS_STORAGE_KEY, apiKey: DUMMY_GEMINI_KEY }
+    );
+
+    await page.goto('/');
+    await page.getByRole('button', { name: '最初のお酒を手入力登録する' }).click();
+    const createModal = page.getByRole('dialog', { name: 'お酒の登録' });
+    await expect(createModal).toBeVisible();
+    await expect(createModal.getByRole('tab', { name: 'アプリ内で相談（API）' })).toHaveCount(0);
+    await expect(createModal.getByRole('button', { name: 'APIで相談' })).toHaveCount(0);
+    await expect(createModal.getByRole('button', { name: '相談プロンプトをコピー' })).toBeVisible();
+
+    expect(blockedUrls).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
   test('未設定誘導・写真送信明示・EXIF 除去送信・手編集保護・複数本1枚固定＋cropBox連携・429/403/不正JSONフォールバックを満たすこと', async ({
     page,
     context,
   }) => {
+    test.skip(
+      !ENABLE_GROUNDED_GEMINI_API_UI,
+      '無料枠では検索グラウンディング不可のため API UI 非表示中（DEC-023）'
+    );
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 
     const blockedUrls: string[] = [];
