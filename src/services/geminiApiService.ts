@@ -1,28 +1,24 @@
 /**
- * Gemini REST API クライアント（限定許可機能専用）
+ * Gemini API クライアント（同一オリジン Pages Functions プロキシ `/api/gemini` 経由専用）
  *
- * 設計方針（DEC-022 / DEC-023）:
- * - 本ファイルはリポジトリ内で唯一 generativelanguage.googleapis.com への参照を許可されたモジュール。
- * - 許可対象は「食事に合うお酒を相談」「ボトル登録・一括取り込み（写真付き・Web 検索）」「相場目安の再推定（Web 検索）」の 3 機能のみ。
- * - API キーは URL クエリ（?key=...）に付与せず、HTTP ヘッダー x-goog-api-key で送信する。
- * - 自動リトライは行わない（無料枠消費の抑止・検索なし黙殺フォールバック禁止）。
- * - 外部 LLM SDK は使用せず、標準 fetch のみで構成する。
- * - エラーメッセージ出力前に API キー文字列・キー相当パターン・画像 Data URL をマスクする。
+ * 設計方針（DEC-024 / docs/gemini-proxy-design.md）:
+ * - ブラウザから外部 LLM API へは一切直接通信せず、認証済みプロキシ `/api/gemini` のみを呼び出す。
+ * - API キーはクライアントに一切保持・送信しない（Cloudflare Pages Production Secrets のみで管理）。
+ * - 案 B 時点のサーバー側有効アクションは `food_pairing` のみ。
+ *   登録・相場再推定用の呼び出し関数・inlineData・groundingMetadata 型は将来 Tier 1（案 C）向けに保持する。
+ * - 自動リトライは行わない（無料枠消費の抑止）。
+ * - エラー文面からキー相当パターン・?key=・画像 Data URL をマスクする。
  */
 
 import { PhotoRecord } from '../types/sake';
 import { isValidHttpUrl } from '../domain/validation';
-import {
-  GEMINI_MODEL_ID,
-  isValidGeminiApiKeyFormat,
-  normalizeGeminiApiKey,
-} from '../storage/geminiSettingsStorage';
+import { GEMINI_MODEL_ID } from '../storage/geminiSettingsStorage';
 
-export const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+export const GEMINI_PROXY_PATH = '/api/gemini' as const;
 export const GEMINI_API_TIMEOUT_MS = 30_000;
 export const GEMINI_GROUNDED_TIMEOUT_MS = 60_000;
 export const GEMINI_BATCH_REGISTRATION_TIMEOUT_MS = 90_000;
-export const GEMINI_CONNECTION_TEST_TIMEOUT_MS = 15_000;
+export const GEMINI_STATUS_TIMEOUT_MS = 10_000;
 export const MAX_SANITIZED_ERROR_LENGTH = 240;
 
 export const GEMINI_ALLOWED_INLINE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/webp'] as const;
@@ -39,8 +35,14 @@ const GOOGLE_API_KEY_PATTERN = new RegExp(['AI', 'za', '[0-9A-Za-z_-]{10,}'].joi
 const QUERY_KEY_PATTERN = /([?&]key=)[^&\s"']+/gi;
 const DATA_IMAGE_URL_PATTERN = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi;
 const BASE64_PAYLOAD_PATTERN = /^[A-Za-z0-9+/=]+$/;
-const GROUNDING_ERROR_PATTERN =
-  /(?:google[\s_-]?search|grounding|search[\s_-]?tool|search[\s_-]?retrieval)/i;
+
+export const GEMINI_PROXY_ACTIONS = [
+  'food_pairing',
+  'reference_price',
+  'bottle_registration',
+] as const;
+
+export type GeminiProxyAction = (typeof GEMINI_PROXY_ACTIONS)[number];
 
 export const GEMINI_API_ERROR_CODES = [
   'quota_exceeded',
@@ -54,6 +56,9 @@ export const GEMINI_API_ERROR_CODES = [
   'request_error',
   'blocked_or_empty',
   'invalid_input',
+  'proxy_unconfigured',
+  'action_disabled',
+  'unauthorized',
   'aborted',
 ] as const;
 
@@ -97,7 +102,6 @@ export interface GeminiGroundingMetadata {
 }
 
 export interface GeminiGenerateParams {
-  apiKey: string;
   prompt: string;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -105,7 +109,6 @@ export interface GeminiGenerateParams {
 }
 
 export interface GeminiReferencePriceParams {
-  apiKey: string;
   prompt: string;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -113,7 +116,6 @@ export interface GeminiReferencePriceParams {
 }
 
 export interface GeminiBottleRegistrationParams {
-  apiKey: string;
   prompt: string;
   images: readonly GeminiInlineImage[];
   allowBatch?: boolean;
@@ -149,60 +151,55 @@ export type GeminiGroundedGenerateResult =
       error: GeminiApiError;
     };
 
-export interface GeminiConnectionTestParams {
-  apiKey: string;
+export interface GeminiProxyStatusParams {
   signal?: AbortSignal;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
 }
 
-export type GeminiConnectionTestResult =
+export type GeminiProxyStatusResult =
   | {
       ok: true;
+      available: true;
       modelId: typeof GEMINI_MODEL_ID;
-      displayName?: string;
+      enabledActions: GeminiProxyAction[];
     }
   | {
       ok: false;
-      error: GeminiApiError;
+      available: false;
+      reason: 'unconfigured' | 'unauthorized' | 'not_found' | 'offline' | 'timeout' | 'error';
+      httpStatus?: number;
+      message: string;
     };
 
-interface GeminiErrorEnvelope {
+interface ProxyErrorResponseBody {
+  ok?: false;
   error?: {
-    code?: number;
-    message?: string;
-    status?: string;
-    details?: Array<{
-      reason?: string;
-      [key: string]: unknown;
-    }>;
+    code?: unknown;
+    message?: unknown;
+    httpStatus?: unknown;
+    retryable?: unknown;
+    shouldSuggestFallback?: unknown;
   };
 }
 
-interface GeminiGenerateResponseBody {
-  candidates?: Array<{
-    content?: {
-      parts?: Array<{
-        text?: unknown;
-        thought?: unknown;
-      }>;
-    };
-    finishReason?: unknown;
-    groundingMetadata?: unknown;
-  }>;
-  promptFeedback?: {
-    blockReason?: unknown;
-  };
+interface ProxySuccessResponseBody {
+  ok?: true;
+  text?: unknown;
+  modelId?: unknown;
+  finishReason?: unknown;
+  truncated?: unknown;
+  groundingMetadata?: unknown;
 }
 
-type GeminiRequestPart =
-  | { text: string }
-  | {
-      inlineData: {
-        mimeType: GeminiInlineImageMimeType;
-        data: string;
-      };
-    };
+interface ProxyStatusResponseBody {
+  ok?: unknown;
+  available?: unknown;
+  modelId?: unknown;
+  enabledActions?: unknown;
+  code?: unknown;
+  error?: unknown;
+}
 
 interface GeminiRawGroundingMetadata {
   webSearchQueries?: unknown;
@@ -212,20 +209,11 @@ interface GeminiRawGroundingMetadata {
   };
 }
 
-interface GeminiModelMetadataResponseBody {
-  name?: unknown;
-  displayName?: unknown;
-  supportedGenerationMethods?: unknown;
-}
-
 /**
- * 外部エラー文面から API キー文字列・キー相当パターン・画像 Data URL・改行を無害化する
+ * 外部エラー文面からキー相当パターン・?key=・画像 Data URL・改行を無害化する
  */
-export function sanitizeGeminiErrorMessage(rawMessage: string, apiKey?: string): string {
+export function sanitizeGeminiErrorMessage(rawMessage: string): string {
   let sanitized = rawMessage;
-  if (apiKey && apiKey.length > 0) {
-    sanitized = sanitized.split(apiKey).join('[REDACTED]');
-  }
   sanitized = sanitized.replace(GOOGLE_API_KEY_PATTERN, '[REDACTED]');
   sanitized = sanitized.replace(QUERY_KEY_PATTERN, '$1[REDACTED]');
   sanitized = sanitized.replace(DATA_IMAGE_URL_PATTERN, '[REDACTED_IMAGE]');
@@ -252,29 +240,18 @@ function buildGeminiError(
   };
 }
 
-function extractErrorEnvelopeDetails(errorBody: unknown): {
-  status: string;
-  reasons: string[];
-  message: string;
-} {
-  if (typeof errorBody !== 'object' || errorBody === null || Array.isArray(errorBody)) {
-    return { status: '', reasons: [], message: '' };
-  }
-  const envelope = errorBody as GeminiErrorEnvelope;
-  const errObj = envelope.error;
-  if (!errObj || typeof errObj !== 'object') {
-    return { status: '', reasons: [], message: '' };
-  }
+function isGeminiApiErrorCode(value: unknown): value is GeminiApiErrorCode {
+  return (
+    typeof value === 'string' &&
+    (GEMINI_API_ERROR_CODES as readonly string[]).includes(value)
+  );
+}
 
-  const status = typeof errObj.status === 'string' ? errObj.status.toUpperCase() : '';
-  const message = typeof errObj.message === 'string' ? errObj.message : '';
-  const reasons = Array.isArray(errObj.details)
-    ? errObj.details
-        .map((d) => (d && typeof d.reason === 'string' ? d.reason.toUpperCase() : ''))
-        .filter((r) => r.length > 0)
-    : [];
-
-  return { status, reasons, message };
+function isGeminiProxyAction(value: unknown): value is GeminiProxyAction {
+  return (
+    typeof value === 'string' &&
+    (GEMINI_PROXY_ACTIONS as readonly string[]).includes(value)
+  );
 }
 
 function isAllowedInlineImageMimeType(value: unknown): value is GeminiInlineImageMimeType {
@@ -420,7 +397,7 @@ export function validateAndPrepareInlineImages(
 }
 
 /**
- * 応答 candidate.groundingMetadata から検証済みの表示用メタデータを抽出する
+ * 応答 groundingMetadata から検証済みの表示用メタデータを抽出する
  * - 永続保存せず画面メモリ上の一時表示専用として扱う。
  * - URL は isValidHttpUrl で http/https のみに限定し、重複を除去する。
  */
@@ -505,103 +482,6 @@ export function extractGeminiGroundingMetadata(rawMetadata: unknown): GeminiGrou
   };
 }
 
-/**
- * Gemini REST API の HTTP ステータス・エラー本文を内部エラーコードへ分類する
- */
-export function classifyGeminiHttpError(
-  httpStatus: number,
-  errorBody: unknown,
-  apiKey?: string,
-  options: { expectGrounding?: boolean } = {}
-): GeminiApiError {
-  const { status, reasons, message } = extractErrorEnvelopeDetails(errorBody);
-  const safeDetail = message ? sanitizeGeminiErrorMessage(message, apiKey) : '';
-  const detailSuffix = safeDetail ? `（詳細: ${safeDetail}）` : '';
-
-  if (httpStatus === 429 || status === 'RESOURCE_EXHAUSTED') {
-    return buildGeminiError(
-      'quota_exceeded',
-      'Gemini API の無料枠またはリクエスト上限に達しました。「プロンプトをコピーして切替」で外部 Gemini を利用してください。',
-      { httpStatus, retryable: false, shouldSuggestFallback: true }
-    );
-  }
-
-  if (httpStatus === 413 || status === 'PAYLOAD_TOO_LARGE') {
-    return buildGeminiError(
-      'payload_too_large',
-      `送信データのサイズが上限を超えました。選択する写真の枚数を減らすか、プロンプトコピー方式へ切り替えてください。${detailSuffix}`,
-      { httpStatus, retryable: false, shouldSuggestFallback: true }
-    );
-  }
-
-  const hasInvalidKeyReason =
-    reasons.includes('API_KEY_INVALID') ||
-    reasons.includes('API_KEY_EXPIRED') ||
-    reasons.includes('API_KEY_SERVICE_BLOCKED') ||
-    /api key not valid|invalid api key|api key expired/i.test(safeDetail);
-
-  if (hasInvalidKeyReason) {
-    return buildGeminiError(
-      'invalid_api_key',
-      `API キーが無効、期限切れ、または権限が不足しています。設定からキーを確認してください。${detailSuffix}`,
-      { httpStatus, retryable: false, shouldSuggestFallback: true }
-    );
-  }
-
-  const isGroundingUnavailableStatus =
-    httpStatus === 400 ||
-    httpStatus === 403 ||
-    status === 'PERMISSION_DENIED' ||
-    status === 'FAILED_PRECONDITION' ||
-    status === 'INVALID_ARGUMENT';
-  const mentionsGrounding =
-    GROUNDING_ERROR_PATTERN.test(safeDetail) ||
-    reasons.some((r) => GROUNDING_ERROR_PATTERN.test(r));
-
-  if (options.expectGrounding && isGroundingUnavailableStatus && mentionsGrounding) {
-    return buildGeminiError(
-      'grounding_unavailable',
-      `この API キー・プランでは Web 検索グラウンディングを利用できません（検索なしでの自動再送は行いません）。外部 Gemini のプロンプトコピー方式へ切り替えてください。${detailSuffix}`,
-      { httpStatus, retryable: false, shouldSuggestFallback: true }
-    );
-  }
-
-  if (
-    httpStatus === 401 ||
-    httpStatus === 403 ||
-    status === 'PERMISSION_DENIED' ||
-    status === 'UNAUTHENTICATED'
-  ) {
-    return buildGeminiError(
-      'invalid_api_key',
-      `API キーが無効、期限切れ、または権限が不足しています。設定からキーを確認してください。${detailSuffix}`,
-      { httpStatus, retryable: false, shouldSuggestFallback: true }
-    );
-  }
-
-  if (httpStatus === 404 || status === 'NOT_FOUND') {
-    return buildGeminiError(
-      'model_not_found',
-      `モデル（${GEMINI_MODEL_ID}）が見つからないか、現在の API キーでは利用できません。API キーと利用権限を確認するか、プロンプトコピー方式へ切り替えてください。${detailSuffix}`,
-      { httpStatus, retryable: false, shouldSuggestFallback: true }
-    );
-  }
-
-  if (httpStatus >= 500) {
-    return buildGeminiError(
-      'server_error',
-      `Gemini API 側で一時的な障害が発生しました。しばらく待って再試行するか、プロンプトコピー方式へ切り替えてください。${detailSuffix}`,
-      { httpStatus, retryable: true, shouldSuggestFallback: true }
-    );
-  }
-
-  return buildGeminiError(
-    'request_error',
-    `Gemini API リクエストが失敗しました（HTTP ${httpStatus}）。${detailSuffix}`,
-    { httpStatus, retryable: false, shouldSuggestFallback: true }
-  );
-}
-
 function createAbortCoordinator(externalSignal: AbortSignal | undefined, timeoutMs: number): {
   signal: AbortSignal;
   didTimeout: () => boolean;
@@ -649,10 +529,94 @@ function createAbortCoordinator(externalSignal: AbortSignal | undefined, timeout
   };
 }
 
+async function safeParseJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+function resolveDefaultFetch(): typeof fetch | null {
+  return typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null;
+}
+
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function mapProxyHttpError(httpStatus: number, body: unknown): GeminiApiError {
+  if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
+    const errObj = (body as ProxyErrorResponseBody).error;
+    if (errObj && typeof errObj === 'object' && isGeminiApiErrorCode(errObj.code)) {
+      const message =
+        typeof errObj.message === 'string' && errObj.message.trim().length > 0
+          ? sanitizeGeminiErrorMessage(errObj.message)
+          : `Gemini API プロキシでエラーが発生しました（HTTP ${httpStatus}）。`;
+      return buildGeminiError(errObj.code, message, {
+        httpStatus:
+          typeof errObj.httpStatus === 'number' && Number.isFinite(errObj.httpStatus)
+            ? errObj.httpStatus
+            : httpStatus,
+        retryable: typeof errObj.retryable === 'boolean' ? errObj.retryable : false,
+        shouldSuggestFallback:
+          typeof errObj.shouldSuggestFallback === 'boolean' ? errObj.shouldSuggestFallback : true,
+      });
+    }
+  }
+
+  if (httpStatus === 429) {
+    return buildGeminiError(
+      'quota_exceeded',
+      'Gemini API の無料枠またはリクエスト上限に達しました。「プロンプトをコピーして切替」で外部 Gemini を利用してください。',
+      { httpStatus, retryable: false, shouldSuggestFallback: true }
+    );
+  }
+  if (httpStatus === 413) {
+    return buildGeminiError(
+      'payload_too_large',
+      '送信データのサイズが上限を超えました。条件を絞るか、プロンプトコピー方式へ切り替えてください。',
+      { httpStatus, retryable: false, shouldSuggestFallback: true }
+    );
+  }
+  if (httpStatus === 503 || httpStatus === 404) {
+    return buildGeminiError(
+      'proxy_unconfigured',
+      'この環境では Gemini API プロキシを利用できません。プロンプトコピー方式をご利用ください。',
+      { httpStatus, retryable: false, shouldSuggestFallback: true }
+    );
+  }
+  if (httpStatus === 401 || httpStatus === 403) {
+    return buildGeminiError(
+      'unauthorized',
+      '認証を確認できないため Gemini API プロキシを利用できません。ページを再読み込みするか、プロンプトコピー方式をご利用ください。',
+      { httpStatus, retryable: false, shouldSuggestFallback: true }
+    );
+  }
+  if (httpStatus === 504) {
+    return buildGeminiError(
+      'timeout',
+      'Gemini API の応答がタイムアウトしました。再試行するか、プロンプトコピー方式へ切り替えてください。',
+      { httpStatus, retryable: true, shouldSuggestFallback: true }
+    );
+  }
+  if (httpStatus >= 500) {
+    return buildGeminiError(
+      'server_error',
+      'Gemini API サーバー側で一時的な障害が発生しました。しばらく待って再試行するか、プロンプトコピー方式へ切り替えてください。',
+      { httpStatus, retryable: true, shouldSuggestFallback: true }
+    );
+  }
+  return buildGeminiError(
+    'request_error',
+    `Gemini API プロキシへのリクエストが失敗しました（HTTP ${httpStatus}）。`,
+    { httpStatus, retryable: false, shouldSuggestFallback: true }
+  );
+}
+
 function mapFetchExceptionToError(
   err: unknown,
-  coordinator: ReturnType<typeof createAbortCoordinator>,
-  apiKey: string
+  coordinator: ReturnType<typeof createAbortCoordinator>
 ): GeminiApiError {
   if (coordinator.wasExternallyAborted()) {
     return buildGeminiError('aborted', '相談をキャンセルしました。', {
@@ -668,45 +632,164 @@ function mapFetchExceptionToError(
     );
   }
   const rawMessage = err instanceof Error ? err.message : String(err);
-  const safeDetail = sanitizeGeminiErrorMessage(rawMessage, apiKey);
+  const safeDetail = sanitizeGeminiErrorMessage(rawMessage);
   const detailSuffix = safeDetail ? `（詳細: ${safeDetail}）` : '';
   return buildGeminiError(
     'network_error',
-    `Gemini API に接続できませんでした。通信環境やオフライン状態を確認してください。${detailSuffix}`,
+    `Gemini API プロキシに接続できませんでした。通信環境やオフライン状態を確認してください。${detailSuffix}`,
     { retryable: true, shouldSuggestFallback: true }
   );
 }
 
-async function safeParseJson(response: Response): Promise<unknown> {
+/**
+ * トークンを消費しない軽量プロキシ稼働確認（GET /api/gemini）
+ */
+export async function fetchGeminiProxyStatus(
+  params: GeminiProxyStatusParams = {}
+): Promise<GeminiProxyStatusResult> {
+  if (!params.fetchImpl && isBrowserOffline()) {
+    return {
+      ok: false,
+      available: false,
+      reason: 'offline',
+      message: 'オフラインのためアプリ内相談は利用できません。プロンプトコピー方式をご利用ください。',
+    };
+  }
+
+  const fetchImpl = params.fetchImpl ?? resolveDefaultFetch();
+  if (!fetchImpl) {
+    return {
+      ok: false,
+      available: false,
+      reason: 'error',
+      message: 'この環境では通信機能（fetch）を利用できません。',
+    };
+  }
+
+  const coordinator = createAbortCoordinator(
+    params.signal,
+    params.timeoutMs ?? GEMINI_STATUS_TIMEOUT_MS
+  );
+
   try {
-    return await response.json();
-  } catch {
-    return null;
+    const response = await fetchImpl(GEMINI_PROXY_PATH, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+      },
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: coordinator.signal,
+    });
+
+    if (response.status === 503) {
+      return {
+        ok: false,
+        available: false,
+        reason: 'unconfigured',
+        httpStatus: 503,
+        message:
+          'この環境では Gemini API プロキシが未設定です（Preview 環境等）。プロンプトコピー方式をご利用ください。',
+      };
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      return {
+        ok: false,
+        available: false,
+        reason: 'unauthorized',
+        httpStatus: response.status,
+        message:
+          '認証状態を確認できないためアプリ内相談を利用できません。プロンプトコピー方式をご利用ください。',
+      };
+    }
+
+    if (response.status === 404) {
+      return {
+        ok: false,
+        available: false,
+        reason: 'not_found',
+        httpStatus: 404,
+        message:
+          'この環境では /api/gemini プロキシが利用できません（ローカル開発等）。プロンプトコピー方式をご利用ください。',
+      };
+    }
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        available: false,
+        reason: 'error',
+        httpStatus: response.status,
+        message: `プロキシ状態の取得に失敗しました（HTTP ${response.status}）。`,
+      };
+    }
+
+    const data = (await safeParseJson(response)) as ProxyStatusResponseBody | null;
+    if (!data || typeof data !== 'object' || data.ok !== true || data.available !== true) {
+      // SPA フォールバック（HTML を 200 で返す環境等）を安全に not_found として扱う
+      return {
+        ok: false,
+        available: false,
+        reason: 'not_found',
+        httpStatus: response.status,
+        message:
+          'この環境では /api/gemini プロキシが利用できません。プロンプトコピー方式をご利用ください。',
+      };
+    }
+
+    const enabledActions = Array.isArray(data.enabledActions)
+      ? data.enabledActions.filter(isGeminiProxyAction)
+      : [];
+
+    return {
+      ok: true,
+      available: true,
+      modelId: GEMINI_MODEL_ID,
+      enabledActions,
+    };
+  } catch (err) {
+    if (coordinator.wasExternallyAborted()) {
+      return {
+        ok: false,
+        available: false,
+        reason: 'error',
+        message: '状態確認をキャンセルしました。',
+      };
+    }
+    if (coordinator.didTimeout()) {
+      return {
+        ok: false,
+        available: false,
+        reason: 'timeout',
+        message: 'プロキシ状態の取得がタイムアウトしました。プロンプトコピー方式をご利用ください。',
+      };
+    }
+    const detail = sanitizeGeminiErrorMessage(err instanceof Error ? err.message : String(err));
+    return {
+      ok: false,
+      available: false,
+      reason: 'error',
+      message: detail
+        ? `プロキシへ接続できませんでした（詳細: ${detail}）。`
+        : 'プロキシへ接続できませんでした。',
+    };
+  } finally {
+    coordinator.cleanup();
   }
 }
 
-function resolveDefaultFetch(): typeof fetch | null {
-  return typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null;
-}
-
-function buildGenerateContentUrl(): string {
-  return `${GEMINI_API_BASE_URL}/${encodeURIComponent(GEMINI_MODEL_ID)}:generateContent`;
-}
-
-function buildModelMetadataUrl(): string {
-  return `${GEMINI_API_BASE_URL}/${encodeURIComponent(GEMINI_MODEL_ID)}`;
-}
-
-interface InternalGenerateContentParams {
-  apiKey: string;
-  parts: GeminiRequestPart[];
-  enableGoogleSearch: boolean;
+interface InternalProxyPostParams {
+  action: GeminiProxyAction;
+  prompt: string;
+  images?: GeminiInlineImage[];
+  allowBatch?: boolean;
   signal?: AbortSignal;
   timeoutMs: number;
   fetchImpl?: typeof fetch;
 }
 
-type InternalGenerateContentResult =
+type InternalProxyPostResult =
   | {
       ok: true;
       text: string;
@@ -720,18 +803,16 @@ type InternalGenerateContentResult =
       error: GeminiApiError;
     };
 
-async function executeGeminiGenerateContent(
-  params: InternalGenerateContentParams
-): Promise<InternalGenerateContentResult> {
-  const apiKey = normalizeGeminiApiKey(params.apiKey);
-
-  if (!isValidGeminiApiKeyFormat(apiKey)) {
+async function executeGeminiProxyPost(
+  params: InternalProxyPostParams
+): Promise<InternalProxyPostResult> {
+  if (!params.fetchImpl && isBrowserOffline()) {
     return {
       ok: false,
       error: buildGeminiError(
-        'invalid_input',
-        '有効な Gemini API キーが設定されていません。設定画面から入力してください。',
-        { retryable: false, shouldSuggestFallback: true }
+        'network_error',
+        'オフラインのためアプリ内相談は利用できません。プロンプトコピー方式をご利用ください。',
+        { retryable: true, shouldSuggestFallback: true }
       ),
     };
   }
@@ -750,31 +831,27 @@ async function executeGeminiGenerateContent(
 
   const coordinator = createAbortCoordinator(params.signal, params.timeoutMs);
 
-  const requestBody: {
-    contents: Array<{ role: 'user'; parts: GeminiRequestPart[] }>;
-    tools?: Array<{ googleSearch: Record<string, never> }>;
-  } = {
-    contents: [
-      {
-        role: 'user',
-        parts: params.parts,
-      },
-    ],
+  const payload: Record<string, unknown> = {
+    action: params.action,
+    prompt: params.prompt,
   };
-
-  // Search Grounding 有効時は responseMimeType: "application/json" を併用しない
-  if (params.enableGoogleSearch) {
-    requestBody.tools = [{ googleSearch: {} }];
+  if (params.images !== undefined) {
+    payload['images'] = params.images;
+  }
+  if (params.allowBatch !== undefined) {
+    payload['allowBatch'] = params.allowBatch;
   }
 
   try {
-    const response = await fetchImpl(buildGenerateContentUrl(), {
+    const response = await fetchImpl(GEMINI_PROXY_PATH, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
+        Accept: 'application/json',
       },
-      body: JSON.stringify(requestBody),
+      credentials: 'same-origin',
+      cache: 'no-store',
+      body: JSON.stringify(payload),
       signal: coordinator.signal,
     });
 
@@ -782,52 +859,23 @@ async function executeGeminiGenerateContent(
       const errorBody = await safeParseJson(response);
       return {
         ok: false,
-        error: classifyGeminiHttpError(response.status, errorBody, apiKey, {
-          expectGrounding: params.enableGoogleSearch,
-        }),
+        error: mapProxyHttpError(response.status, errorBody),
       };
     }
 
-    const data = (await safeParseJson(response)) as GeminiGenerateResponseBody | null;
-    if (!data || typeof data !== 'object') {
+    const data = (await safeParseJson(response)) as ProxySuccessResponseBody | null;
+    if (!data || typeof data !== 'object' || data.ok !== true || typeof data.text !== 'string') {
       return {
         ok: false,
         error: buildGeminiError(
           'blocked_or_empty',
-          'Gemini API の応答形式を読み取れませんでした。プロンプトコピー方式をお試しください。',
+          'Gemini API プロキシの応答形式を読み取れませんでした。プロンプトコピー方式をお試しください。',
           { retryable: false, shouldSuggestFallback: true }
         ),
       };
     }
 
-    const blockReason = data.promptFeedback?.blockReason;
-    if (typeof blockReason === 'string' && blockReason.length > 0) {
-      return {
-        ok: false,
-        error: buildGeminiError(
-          'blocked_or_empty',
-          '安全フィルタ等により応答を生成できませんでした。表現を変えるかプロンプトコピー方式をお試しください。',
-          { retryable: false, shouldSuggestFallback: true }
-        ),
-      };
-    }
-
-    const firstCandidate = Array.isArray(data.candidates) ? data.candidates[0] : undefined;
-    const parts = firstCandidate?.content?.parts;
-    const textChunks: string[] = [];
-
-    if (Array.isArray(parts)) {
-      for (const part of parts) {
-        if (part && part.thought === true) {
-          continue;
-        }
-        if (part && typeof part.text === 'string' && part.text.length > 0) {
-          textChunks.push(part.text);
-        }
-      }
-    }
-
-    const combinedText = textChunks.join('').trim();
+    const combinedText = data.text.trim();
     if (combinedText.length === 0) {
       return {
         ok: false,
@@ -840,21 +888,21 @@ async function executeGeminiGenerateContent(
     }
 
     const finishReason =
-      typeof firstCandidate?.finishReason === 'string' ? firstCandidate.finishReason : undefined;
-    const groundingMetadata = extractGeminiGroundingMetadata(firstCandidate?.groundingMetadata);
+      typeof data.finishReason === 'string' ? data.finishReason : undefined;
+    const groundingMetadata = extractGeminiGroundingMetadata(data.groundingMetadata);
 
     return {
       ok: true,
       text: combinedText,
       modelId: GEMINI_MODEL_ID,
       ...(finishReason !== undefined ? { finishReason } : {}),
-      truncated: finishReason === 'MAX_TOKENS',
+      truncated: data.truncated === true || finishReason === 'MAX_TOKENS',
       groundingMetadata,
     };
   } catch (err) {
     return {
       ok: false,
-      error: mapFetchExceptionToError(err, coordinator, apiKey),
+      error: mapFetchExceptionToError(err, coordinator),
     };
   } finally {
     coordinator.cleanup();
@@ -862,7 +910,7 @@ async function executeGeminiGenerateContent(
 }
 
 /**
- * Gemini REST API（generateContent / gemini-helium 固定）で食事ペアリング相談を実行する
+ * `/api/gemini` プロキシ（gemini-helium 固定）で食事ペアリング相談を実行する
  * プロンプト文字列は加工せずそのまま送信する。
  */
 export async function generateFoodPairingWithGemini(
@@ -878,10 +926,9 @@ export async function generateFoodPairingWithGemini(
     };
   }
 
-  const res = await executeGeminiGenerateContent({
-    apiKey: params.apiKey,
-    parts: [{ text: params.prompt }],
-    enableGoogleSearch: false,
+  const res = await executeGeminiProxyPost({
+    action: 'food_pairing',
+    prompt: params.prompt,
     signal: params.signal,
     timeoutMs: params.timeoutMs ?? GEMINI_API_TIMEOUT_MS,
     fetchImpl: params.fetchImpl,
@@ -901,8 +948,8 @@ export async function generateFoodPairingWithGemini(
 }
 
 /**
- * Gemini REST API（gemini-helium 固定 + Google Search Grounding）で相場目安再推定を実行する
- * プロンプト文字列は加工せずそのまま送信し、検索なしでの自動再送は行わない。
+ * 将来 Tier 1（案 C）向け予約: `/api/gemini` 経由で相場目安再推定を実行する
+ * 案 B ではサーバー側許可リストで 403 action_disabled が返り、UI からも未接続。
  */
 export async function generateReferencePriceEstimateWithGemini(
   params: GeminiReferencePriceParams
@@ -917,10 +964,9 @@ export async function generateReferencePriceEstimateWithGemini(
     };
   }
 
-  return executeGeminiGenerateContent({
-    apiKey: params.apiKey,
-    parts: [{ text: params.prompt }],
-    enableGoogleSearch: true,
+  return executeGeminiProxyPost({
+    action: 'reference_price',
+    prompt: params.prompt,
     signal: params.signal,
     timeoutMs: params.timeoutMs ?? GEMINI_GROUNDED_TIMEOUT_MS,
     fetchImpl: params.fetchImpl,
@@ -928,27 +974,12 @@ export async function generateReferencePriceEstimateWithGemini(
 }
 
 /**
- * Gemini REST API（gemini-helium 固定 + inlineData 写真 + Google Search Grounding）で
- * ボトル登録（単体 / 複数本一括）解析を実行する
- * - 単体モード: 1〜3 枚、既定タイムアウト 60 秒
- * - 複数本一括モード: cropBox 整合のため 1 枚固定、既定タイムアウト 90 秒
- * - プロンプト文字列は加工せずそのまま送信し、検索なしでの自動再送は行わない。
+ * 将来 Tier 1（案 C）向け予約: `/api/gemini` 経由でボトル登録（単体 / 複数本一括）解析を実行する
+ * 案 B ではサーバー側許可リストで 403 action_disabled が返り、UI からも未接続。
  */
 export async function generateBottleRegistrationWithGemini(
   params: GeminiBottleRegistrationParams
 ): Promise<GeminiGroundedGenerateResult> {
-  const apiKey = normalizeGeminiApiKey(params.apiKey);
-  if (!isValidGeminiApiKeyFormat(apiKey)) {
-    return {
-      ok: false,
-      error: buildGeminiError(
-        'invalid_input',
-        '有効な Gemini API キーが設定されていません。設定画面から入力してください。',
-        { retryable: false, shouldSuggestFallback: true }
-      ),
-    };
-  }
-
   if (params.prompt.trim().length === 0) {
     return {
       ok: false,
@@ -969,125 +1000,17 @@ export async function generateBottleRegistrationWithGemini(
     return imageCheck;
   }
 
-  const parts: GeminiRequestPart[] = [
-    { text: params.prompt },
-    ...imageCheck.images.map((image) => ({
-      inlineData: {
-        mimeType: image.mimeType,
-        data: image.data,
-      },
-    })),
-  ];
-
   const defaultTimeout = allowBatch
     ? GEMINI_BATCH_REGISTRATION_TIMEOUT_MS
     : GEMINI_GROUNDED_TIMEOUT_MS;
 
-  return executeGeminiGenerateContent({
-    apiKey,
-    parts,
-    enableGoogleSearch: true,
+  return executeGeminiProxyPost({
+    action: 'bottle_registration',
+    prompt: params.prompt,
+    images: imageCheck.images,
+    allowBatch,
     signal: params.signal,
     timeoutMs: params.timeoutMs ?? defaultTimeout,
     fetchImpl: params.fetchImpl,
   });
-}
-
-/**
- * トークンを消費しない軽量接続確認（GET /v1beta/models/gemini-helium）
- */
-export async function testGeminiApiConnection(
-  params: GeminiConnectionTestParams
-): Promise<GeminiConnectionTestResult> {
-  const apiKey = normalizeGeminiApiKey(params.apiKey);
-
-  if (!isValidGeminiApiKeyFormat(apiKey)) {
-    return {
-      ok: false,
-      error: buildGeminiError(
-        'invalid_input',
-        '有効な Gemini API キーを入力してください。',
-        { retryable: false, shouldSuggestFallback: false }
-      ),
-    };
-  }
-
-  const fetchImpl = params.fetchImpl ?? resolveDefaultFetch();
-  if (!fetchImpl) {
-    return {
-      ok: false,
-      error: buildGeminiError(
-        'network_error',
-        'この環境では通信機能（fetch）を利用できません。',
-        { retryable: false, shouldSuggestFallback: false }
-      ),
-    };
-  }
-
-  const coordinator = createAbortCoordinator(
-    params.signal,
-    params.timeoutMs ?? GEMINI_CONNECTION_TEST_TIMEOUT_MS
-  );
-
-  try {
-    const response = await fetchImpl(buildModelMetadataUrl(), {
-      method: 'GET',
-      headers: {
-        'x-goog-api-key': apiKey,
-      },
-      signal: coordinator.signal,
-    });
-
-    if (!response.ok) {
-      const errorBody = await safeParseJson(response);
-      return {
-        ok: false,
-        error: classifyGeminiHttpError(response.status, errorBody, apiKey),
-      };
-    }
-
-    const data = (await safeParseJson(response)) as GeminiModelMetadataResponseBody | null;
-    if (!data || typeof data !== 'object' || !Array.isArray(data.supportedGenerationMethods)) {
-      return {
-        ok: false,
-        error: buildGeminiError(
-          'model_not_found',
-          `モデル（${GEMINI_MODEL_ID}）の対応機能を確認できませんでした（generateContent 対応を確認できません）。プロンプトコピー方式をご利用ください。`,
-          { retryable: false, shouldSuggestFallback: true }
-        ),
-      };
-    }
-
-    const supportsGenerateContent = data.supportedGenerationMethods.some(
-      (method) => method === 'generateContent'
-    );
-    if (!supportsGenerateContent) {
-      return {
-        ok: false,
-        error: buildGeminiError(
-          'model_not_found',
-          `モデル（${GEMINI_MODEL_ID}）はテキスト生成（generateContent）に対応していません。プロンプトコピー方式をご利用ください。`,
-          { retryable: false, shouldSuggestFallback: true }
-        ),
-      };
-    }
-
-    const displayName =
-      typeof data.displayName === 'string' && data.displayName.trim().length > 0
-        ? data.displayName.trim()
-        : undefined;
-
-    return {
-      ok: true,
-      modelId: GEMINI_MODEL_ID,
-      ...(displayName !== undefined ? { displayName } : {}),
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      error: mapFetchExceptionToError(err, coordinator, apiKey),
-    };
-  } finally {
-    coordinator.cleanup();
-  }
 }

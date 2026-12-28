@@ -8,7 +8,7 @@ export const MOCK_GAS_URL = 'https://mock-gas.invalid/exec';
 export interface NetworkGuardOptions {
   mockGasHandler?: (route: Route) => Promise<void>;
   syncConfigHandler?: (route: Route) => Promise<void>;
-  geminiApiHandler?: (route: Route) => Promise<void>;
+  geminiProxyHandler?: (route: Route) => Promise<void>;
 }
 
 export interface IdbSnapshot {
@@ -43,18 +43,28 @@ export async function installStrictNetworkGuard(
       return;
     }
 
-    if (
-      parsed.protocol === 'https:' &&
-      parsed.hostname === ['generativelanguage', 'googleapis', 'com'].join('.') &&
-      options.geminiApiHandler
-    ) {
-      await options.geminiApiHandler(route);
-      return;
-    }
-
     if (parsed.origin !== ALLOWED_LOCAL_ORIGIN) {
       blockedUrls.push(reqUrl);
       await route.abort('blockedbyclient');
+      return;
+    }
+
+    if (parsed.pathname === '/api/gemini') {
+      if (options.geminiProxyHandler) {
+        await options.geminiProxyHandler(route);
+      } else {
+        await route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          headers: { 'Cache-Control': 'no-store' },
+          body: JSON.stringify({
+            ok: false,
+            available: false,
+            code: 'proxy_unconfigured',
+            error: 'Local E2E mode (proxy unconfigured)',
+          }),
+        });
+      }
       return;
     }
 

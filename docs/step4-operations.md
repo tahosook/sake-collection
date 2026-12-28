@@ -576,3 +576,16 @@ GAS の合言葉（`SYNC_PASSPHRASE`）が漏洩した、または漏洩の疑�
   - 現時点で本リポジトリに機械的な PR 本文チェックは未導入のため新設しません。将来導入する場合は、`dependabot[bot]`（`type === 'Bot'`）かつ同一リポジトリ発の `dependabot/*` ブランチであることを検証した上で、`git diff --name-status --no-renames -z` の厳密照合により以下の **両方** のみを免除対象とします（条件逸脱や取得失敗時は fail-closed で免除しません）:
     1. `npm` 更新: `dependabot/npm_and_yarn/*` かつ変更がルート直下の `package.json` / `package-lock.json` の `M` 変更のみ。
     2. `github-actions` 更新: `dependabot/github_actions/*` かつ変更が既存の `.github/workflows/*.yml` の `M` 変更のみ。
+
+---
+
+### 6.9 Gemini API プロキシ（`/api/gemini`）の Secret 管理・緊急対応
+
+- **キー保管の境界**:
+  - `SAKE_GEMINI_API_KEY` は Cloudflare Pages の **Production 環境 Secrets のみ** に設定します。
+  - **Preview 環境には意図的に設定しません**（未設定時は `/api/gemini` が `503 proxy_unconfigured` で fail-closed し、UI は自動的にコピー方式へフォールバックします）。
+  - ブラウザの `localStorage`（旧キー `sake-collection:gemini-api-settings:v1` は起動時・読込時に自動削除）・IndexedDB・バックアップ・同期・リポジトリには一切保管しません。
+- **キー漏洩・無料枠停止・緊急遮断**:
+  - Cloudflare Pages > `sake-collection` > Settings > Environment variables > Production の `SAKE_GEMINI_API_KEY` を削除または差し替えて再デプロイするだけで全端末に即反映されます（各端末での手動再入力は不要）。
+- **将来 Tier 1（案 C）への拡張**:
+  - 案 B 時点では `food_pairing` のみ有効で、`reference_price` / `bottle_registration` はサーバー側で `403 action_disabled` 拒否されます（`SAKE_GEMINI_ENABLE_GROUNDING` は予約変数であり案 B では未解釈）。将来開放する場合は Production Secret を Tier 1 キーへ差し替えた上で、専用 PR でサーバー側許可リスト・`ALLOWED_GEMINI_API_EXECUTE_CALLERS`・UI 配線を明示的に有効化します。

@@ -108,7 +108,7 @@
 - ローカルファースト（端末内保存が正、同期は複製）。
 - Smart Closet の本番に一切影響を与えない。
 - スマホでの操作性を優先（タップ対象は44px以上、写真中心の画面）。
-- Gemini API キー（アプリ内直接呼び出し用）はユーザー端末の `localStorage` のみに保持し、IndexedDB・バックアップ・同期・リポジトリ・ビルド成果物へは含めない。外部 LLM API への直接通信はブラウザからの「食事に合うお酒を相談」「ボトル登録・一括取り込み（写真付き・Web 検索グラウンディング）」「相場目安の再推定（Web 検索グラウンディング）」の 3 機能（`generativelanguage.googleapis.com`）のみに限定し（無料枠超過・検索グラウンディング不可時はプロンプトコピー方式へフォールバック可能）、説明修正・Pages Functions・GAS・Service Worker からは直接呼ばない。
+- Gemini API キーは Cloudflare Pages Production Secrets（`SAKE_GEMINI_API_KEY`）のみに保持し、Preview 環境には設定しない（`503` fail-closed）。ブラウザの `localStorage`（残留旧キーは自動削除）・IndexedDB・バックアップ・同期・リポジトリ・ビルド成果物へは含めない。外部 LLM API への通信は認証済み Pages Functions プロキシ（`functions/api/gemini.ts`、`generativelanguage.googleapis.com`）のみに限定し、現在の有効機能は「食事に合うお酒を相談」（`food_pairing`）のみ（登録・相場再推定・説明修正はコピー方式運用、無料枠超過・プロキシ未設定・オフライン時はコピー方式へフォールバック可能）。
 
 ## 7. 開発プロセス
 

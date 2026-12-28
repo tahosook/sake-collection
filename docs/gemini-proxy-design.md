@@ -1,7 +1,7 @@
 # Gemini API Pages Functions プロキシ移行 設計書（案 B）
 
 作成日: 2026-12-28  
-ステータス: 設計レビュー待ち（docs-only PR 承認・マージ後に実装着手）  
+ステータス: 実装中（PR-0 #124・PR-1 #125 マージ済、PR-2 実装 PR 作成済）  
 開発ゲート: **重**（`AGENTS.md` §4：認証済み Pages Functions 新設・LLM API ポリシー改定・キー管理方式変更・検証ガード改定）  
 関連正本: [AGENTS.md](../AGENTS.md) ／ [docs/architecture.md](architecture.md) ／ [docs/requirements.md](requirements.md) ／ [docs/verification-checklist.md](verification-checklist.md) ／ [docs/decisions-and-incidents.md](decisions-and-incidents.md)
 

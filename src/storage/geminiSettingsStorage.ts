@@ -1,15 +1,17 @@
 /**
- * Gemini API 設定の端末ローカル保存層（localStorage 専用）
+ * Gemini API UI 設定の端末ローカル保存層（localStorage 専用・非秘匿設定のみ）
  *
- * 設計方針（DEC-022）:
- * - IndexedDB（sake-collection-db）とは物理的に分離し、バックアップ（JSON）・
- *   クラウド同期・サンプルデータ投入・DB 初期化（clearDatabase）の対象外とする。
- * - ビルド時の環境変数埋め込みは行わず、端末ごとの入力値のみを保持する。
- * - 利用モデルは Helium（gemini-helium）固定とし、モデル選択・カスタム入力は持たない。
+ * 設計方針（DEC-024 / docs/gemini-proxy-design.md §5）:
+ * - API キーのブラウザ保存（BYOK）は廃止済み。API キーは Cloudflare Pages Production Secrets のみで管理する。
+ * - 旧キー（sake-collection:gemini-api-settings:v1）が端末に残留している場合は自動削除する。
+ * - 本モジュールが保持するのは優先相談方式（preferredMode: 'api' | 'prompt_copy'）のみで、
+ *   API キー等の秘匿情報は構造上保存できない。
+ * - IndexedDB（sake-collection-db）とは物理分離し、バックアップ・クラウド同期・DB 初期化の対象外とする。
  */
 
-export const GEMINI_API_SETTINGS_STORAGE_KEY = 'sake-collection:gemini-api-settings:v1';
-export const GEMINI_API_SETTINGS_SCHEMA_VERSION = 1 as const;
+export const LEGACY_GEMINI_API_SETTINGS_STORAGE_KEY = 'sake-collection:gemini-api-settings:v1';
+export const GEMINI_UI_PREFS_STORAGE_KEY = 'sake-collection:gemini-ui-prefs:v1';
+export const GEMINI_UI_PREFS_SCHEMA_VERSION = 1 as const;
 
 export const GEMINI_MODEL_ID = 'gemini-helium' as const;
 export const GEMINI_MODEL_LABEL = 'Gemini Helium' as const;
@@ -17,9 +19,8 @@ export const GEMINI_MODEL_LABEL = 'Gemini Helium' as const;
 /**
  * 検索グラウンディング必須機能（登録・相場再推定）の API UI 有効化フラグ
  *
- * 実キー確認にて gemini-helium の無料枠では Google Search グラウンディングが利用不可のため、
- * 既定値は false（コピー方式固定・API ボタン非表示）とする。
- * API 基盤コードは保持しており、将来 Tier 1 キー等で利用可能になった際に true へ切り替えられる。
+ * 案 B 時点では false（コピー方式固定・サーバー側も food_pairing のみ許可）。
+ * 将来 Tier 1（案 C）移行時にサーバー側 SAKE_GEMINI_ENABLE_GROUNDING と併せて切り替える。
  */
 export const ENABLE_GROUNDED_GEMINI_API_UI: boolean = false;
 
@@ -28,42 +29,16 @@ export type PairingConsultMode = (typeof PAIRING_CONSULT_MODES)[number];
 export const GEMINI_CONSULT_MODES = PAIRING_CONSULT_MODES;
 export type GeminiConsultMode = PairingConsultMode;
 
-export const MAX_GEMINI_API_KEY_LENGTH = 256;
-
 export interface StorageLike {
   getItem: (key: string) => string | null;
   setItem: (key: string, value: string) => void;
   removeItem: (key: string) => void;
 }
 
-export interface GeminiApiSettings {
-  schemaVersion: typeof GEMINI_API_SETTINGS_SCHEMA_VERSION;
-  apiKey: string;
-  preferredMode: PairingConsultMode | null;
+export interface GeminiUiPrefs {
+  schemaVersion: typeof GEMINI_UI_PREFS_SCHEMA_VERSION;
+  preferredMode: PairingConsultMode;
   updatedAt: string;
-}
-
-export interface GeminiApiSettingsInput {
-  apiKey: string;
-  preferredMode?: PairingConsultMode | null;
-}
-
-export type SaveGeminiApiSettingsResult =
-  | { ok: true; settings: GeminiApiSettings }
-  | {
-      ok: false;
-      reason: 'invalid_api_key' | 'storage_unavailable' | 'write_failed';
-      error: string;
-    };
-
-function containsWhitespaceOrControlChar(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x20 || code === 0x7f) {
-      return true;
-    }
-  }
-  return /\s/.test(value);
 }
 
 function getDefaultLocalStorage(): StorageLike | null {
@@ -88,39 +63,41 @@ function isPairingConsultMode(value: unknown): value is PairingConsultMode {
   return value === 'api' || value === 'prompt_copy';
 }
 
-export function normalizeGeminiApiKey(raw: string): string {
-  return raw.trim();
-}
-
-export function isValidGeminiApiKeyFormat(raw: string): boolean {
-  const normalized = normalizeGeminiApiKey(raw);
-  if (normalized.length === 0 || normalized.length > MAX_GEMINI_API_KEY_LENGTH) {
+/**
+ * 旧 BYOK 方式で localStorage に残留している API キー設定を削除するマイグレーション
+ */
+export function purgeLegacyGeminiApiKeyStorage(
+  storage: StorageLike | null = getDefaultLocalStorage()
+): boolean {
+  if (!storage) {
     return false;
   }
-  return !containsWhitespaceOrControlChar(normalized);
-}
-
-export function hasConfiguredGeminiApiKey(settings: GeminiApiSettings | null): boolean {
-  return settings !== null && isValidGeminiApiKeyFormat(settings.apiKey);
+  try {
+    storage.removeItem(LEGACY_GEMINI_API_SETTINGS_STORAGE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
  * 相談モーダル起動時の初期方式を決定する
- * - API キー未設定時は常に既存の 'prompt_copy'
- * - API キー設定時は保存済み preferredMode、未設定なら 'api'
+ * - プロキシ利用不可（Preview 未設定・未認証・ローカル・オフライン等）時は常に 'prompt_copy'
+ * - プロキシ利用可能時は保存済み preferredMode、未設定なら 'api'
  */
 export function resolveInitialPairingConsultMode(
-  settings: GeminiApiSettings | null
+  proxyAvailable: boolean,
+  prefs: GeminiUiPrefs | null
 ): PairingConsultMode {
-  if (!hasConfiguredGeminiApiKey(settings)) {
+  if (!proxyAvailable) {
     return 'prompt_copy';
   }
-  return settings?.preferredMode ?? 'api';
+  return prefs?.preferredMode ?? 'api';
 }
 
 export const resolveInitialGeminiConsultMode = resolveInitialPairingConsultMode;
 
-function parseStoredGeminiApiSettings(raw: string | null): GeminiApiSettings | null {
+function parseStoredGeminiUiPrefs(raw: string | null): GeminiUiPrefs | null {
   if (!raw) {
     return null;
   }
@@ -135,138 +112,82 @@ function parseStoredGeminiApiSettings(raw: string | null): GeminiApiSettings | n
   }
 
   const record = parsed as Record<string, unknown>;
-  if (record['schemaVersion'] !== GEMINI_API_SETTINGS_SCHEMA_VERSION) {
+  if (record['schemaVersion'] !== GEMINI_UI_PREFS_SCHEMA_VERSION) {
     return null;
   }
 
-  const rawApiKey = record['apiKey'];
   const rawPreferredMode = record['preferredMode'];
-  const rawUpdatedAt = record['updatedAt'];
-
-  if (typeof rawApiKey !== 'string' || !isValidGeminiApiKeyFormat(rawApiKey)) {
+  if (!isPairingConsultMode(rawPreferredMode)) {
     return null;
   }
 
-  const preferredMode: PairingConsultMode | null = isPairingConsultMode(rawPreferredMode)
-    ? rawPreferredMode
-    : null;
+  const rawUpdatedAt = record['updatedAt'];
   const updatedAt =
     typeof rawUpdatedAt === 'string' && rawUpdatedAt.length > 0 ? rawUpdatedAt : '';
 
   return {
-    schemaVersion: GEMINI_API_SETTINGS_SCHEMA_VERSION,
-    apiKey: normalizeGeminiApiKey(rawApiKey),
-    preferredMode,
+    schemaVersion: GEMINI_UI_PREFS_SCHEMA_VERSION,
+    preferredMode: rawPreferredMode,
     updatedAt,
   };
 }
 
 /**
- * localStorage から Gemini API 設定を読み込む（未設定・破損・利用不可時は null）
+ * localStorage から非秘匿 UI 設定を読み込む（読込時に旧 BYOK キーも自動削除）
  */
-export function loadGeminiApiSettings(
+export function loadGeminiUiPrefs(
   storage: StorageLike | null = getDefaultLocalStorage()
-): GeminiApiSettings | null {
+): GeminiUiPrefs | null {
   if (!storage) {
     return null;
   }
+  purgeLegacyGeminiApiKeyStorage(storage);
   try {
-    const raw = storage.getItem(GEMINI_API_SETTINGS_STORAGE_KEY);
-    return parseStoredGeminiApiSettings(raw);
+    const raw = storage.getItem(GEMINI_UI_PREFS_STORAGE_KEY);
+    return parseStoredGeminiUiPrefs(raw);
   } catch {
     return null;
   }
 }
 
 /**
- * Gemini API 設定を検証して localStorage に保存する
+ * 優先相談方式（'api' | 'prompt_copy'）のみを localStorage に保存する
  */
-export function saveGeminiApiSettings(
-  input: GeminiApiSettingsInput,
-  options: { storage?: StorageLike | null; nowIso?: string } = {}
-): SaveGeminiApiSettingsResult {
-  const apiKey = normalizeGeminiApiKey(input.apiKey);
-  if (!isValidGeminiApiKeyFormat(apiKey)) {
-    return {
-      ok: false,
-      reason: 'invalid_api_key',
-      error: '有効な Gemini API キーを入力してください（空白・改行は含められません）。',
-    };
-  }
-
-  const storage = options.storage === undefined ? getDefaultLocalStorage() : options.storage;
-  if (!storage) {
-    return {
-      ok: false,
-      reason: 'storage_unavailable',
-      error: 'この環境ではブラウザのローカル保存領域（localStorage）を利用できません。',
-    };
-  }
-
-  const existing = loadGeminiApiSettings(storage);
-  const preferredMode: PairingConsultMode | null =
-    input.preferredMode !== undefined
-      ? input.preferredMode
-      : existing?.preferredMode ?? null;
-
-  const settings: GeminiApiSettings = {
-    schemaVersion: GEMINI_API_SETTINGS_SCHEMA_VERSION,
-    apiKey,
-    preferredMode,
-    updatedAt: options.nowIso ?? new Date().toISOString(),
-  };
-
-  try {
-    storage.setItem(GEMINI_API_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-    return { ok: true, settings };
-  } catch {
-    return {
-      ok: false,
-      reason: 'write_failed',
-      error: 'Gemini API 設定の保存に失敗しました（ブラウザの容量・保存設定をご確認ください）。',
-    };
-  }
-}
-
-/**
- * 既存設定が保存されている場合のみ、優先相談方式（api / prompt_copy）を更新する
- */
-export function updateGeminiPreferredMode(
+export function saveGeminiPreferredMode(
   mode: PairingConsultMode,
   options: { storage?: StorageLike | null; nowIso?: string } = {}
-): GeminiApiSettings | null {
+): GeminiUiPrefs | null {
   const storage = options.storage === undefined ? getDefaultLocalStorage() : options.storage;
   if (!storage) {
     return null;
   }
-  const existing = loadGeminiApiSettings(storage);
-  if (!existing) {
-    return null;
-  }
-  const updated: GeminiApiSettings = {
-    ...existing,
+  purgeLegacyGeminiApiKeyStorage(storage);
+
+  const prefs: GeminiUiPrefs = {
+    schemaVersion: GEMINI_UI_PREFS_SCHEMA_VERSION,
     preferredMode: mode,
     updatedAt: options.nowIso ?? new Date().toISOString(),
   };
+
   try {
-    storage.setItem(GEMINI_API_SETTINGS_STORAGE_KEY, JSON.stringify(updated));
-    return updated;
+    storage.setItem(GEMINI_UI_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    return prefs;
   } catch {
     return null;
   }
 }
 
 /**
- * localStorage から Gemini API 設定を完全削除する
+ * localStorage から非秘匿 UI 設定を削除する
  */
-export function clearGeminiApiSettings(
+export function clearGeminiUiPrefs(
   storage: StorageLike | null = getDefaultLocalStorage()
 ): boolean {
   if (!storage) {
     return false;
   }
   try {
-    storage.removeItem(GEMINI_API_SETTINGS_STORAGE_KEY);
+    storage.removeItem(GEMINI_UI_PREFS_STORAGE_KEY);
     return true;
   } catch {
     return false;
