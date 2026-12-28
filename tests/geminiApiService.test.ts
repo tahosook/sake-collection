@@ -289,11 +289,12 @@ describe('geminiApiService（gemini-helium 固定）', () => {
   });
 
   describe('testGeminiApiConnection', () => {
-    it('GET /v1beta/models/gemini-helium を x-goog-api-key ヘッダー付きで呼び出すこと', async () => {
+    it('GET /v1beta/models/gemini-helium を x-goog-api-key ヘッダー付きで呼び出し、generateContent 対応を検証すること', async () => {
       const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
         createJsonResponse({
           name: 'models/gemini-helium',
           displayName: 'Gemini Helium',
+          supportedGenerationMethods: ['generateContent', 'countTokens'],
         })
       );
 
@@ -312,6 +313,39 @@ describe('geminiApiService（gemini-helium 固定）', () => {
       expect(String(calledUrl)).not.toContain(TEST_API_KEY);
       expect(calledInit?.method).toBe('GET');
       expect((calledInit?.headers as Record<string, string>)['x-goog-api-key']).toBe(TEST_API_KEY);
+    });
+
+    it('supportedGenerationMethods に generateContent がない・欠損・不正型の場合は失敗させること', async () => {
+      const cases: unknown[] = [
+        {
+          name: 'models/gemini-helium',
+          displayName: 'Gemini Helium',
+          supportedGenerationMethods: ['embedContent', 'countTokens'],
+        },
+        {
+          name: 'models/gemini-helium',
+          displayName: 'Gemini Helium',
+        },
+        {
+          name: 'models/gemini-helium',
+          displayName: 'Gemini Helium',
+          supportedGenerationMethods: 'generateContent',
+        },
+        null,
+      ];
+
+      for (const body of cases) {
+        const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(createJsonResponse(body));
+        const res = await testGeminiApiConnection({
+          apiKey: TEST_API_KEY,
+          fetchImpl: fetchMock,
+        });
+        expect(res.ok).toBe(false);
+        if (!res.ok) {
+          expect(res.error.code).toBe('model_not_found');
+          expect(res.error.shouldSuggestFallback).toBe(true);
+        }
+      }
     });
 
     it('モデル不存在時は model_not_found を返すこと', async () => {

@@ -115,6 +115,7 @@ interface GeminiGenerateResponseBody {
 interface GeminiModelMetadataResponseBody {
   name?: unknown;
   displayName?: unknown;
+  supportedGenerationMethods?: unknown;
 }
 
 /**
@@ -531,8 +532,33 @@ export async function testGeminiApiConnection(
     }
 
     const data = (await safeParseJson(response)) as GeminiModelMetadataResponseBody | null;
+    if (!data || typeof data !== 'object' || !Array.isArray(data.supportedGenerationMethods)) {
+      return {
+        ok: false,
+        error: buildGeminiError(
+          'model_not_found',
+          `モデル（${GEMINI_MODEL_ID}）の対応機能を確認できませんでした（generateContent 対応を確認できません）。プロンプトコピー方式をご利用ください。`,
+          { retryable: false, shouldSuggestFallback: true }
+        ),
+      };
+    }
+
+    const supportsGenerateContent = data.supportedGenerationMethods.some(
+      (method) => method === 'generateContent'
+    );
+    if (!supportsGenerateContent) {
+      return {
+        ok: false,
+        error: buildGeminiError(
+          'model_not_found',
+          `モデル（${GEMINI_MODEL_ID}）はテキスト生成（generateContent）に対応していません。プロンプトコピー方式をご利用ください。`,
+          { retryable: false, shouldSuggestFallback: true }
+        ),
+      };
+    }
+
     const displayName =
-      data && typeof data.displayName === 'string' && data.displayName.trim().length > 0
+      typeof data.displayName === 'string' && data.displayName.trim().length > 0
         ? data.displayName.trim()
         : undefined;
 

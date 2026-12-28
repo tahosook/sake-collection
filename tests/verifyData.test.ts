@@ -7,6 +7,7 @@ import {
   verifyGasSchemaConstantsAlignmentFromSource,
   checkDirectLlmApiContent,
   checkSecretOrCrossAppContent,
+  listDirectLlmRepoRootFiles,
 } from '../scripts/verify-data';
 import { BOTTLE_STATUSES, SAKE_CATEGORIES } from '../src/types/sake';
 
@@ -122,6 +123,26 @@ describe('verify-data 外部 LLM API 許可リスト・秘密情報検査', () =
     expect(checkDirectLlmApiContent(sampleBundle, 'dist/assets/index-abc123.js', 'dist').errors).toEqual([]);
     expect(checkDirectLlmApiContent(sampleBundle, 'dist/sw.js', 'dist').errors.length).toBeGreaterThan(0);
     expect(checkDirectLlmApiContent(sampleBundle, 'dist/index.html', 'dist').errors.length).toBeGreaterThan(0);
+  });
+
+  it('リポジトリ直下の設定ファイル・index.html が LLM API 検査対象に含まれ、許可外参照を拒否する', () => {
+    const rootFiles = listDirectLlmRepoRootFiles(process.cwd()).map((filePath) =>
+      path.basename(filePath)
+    );
+    expect(rootFiles).toContain('vite.config.ts');
+    expect(rootFiles).toContain('eslint.config.js');
+    expect(rootFiles).toContain('playwright.config.ts');
+    expect(rootFiles).toContain('index.html');
+
+    const geminiCode = `export const endpoint = 'https://${geminiEndpoint}/v1beta/models';`;
+    const openaiCode = `fetch('https://${openaiEndpoint}/v1/chat/completions');`;
+    const sdkCode = `import { GoogleGenAI } from '${sdkPackage}';`;
+
+    for (const rootFile of ['vite.config.ts', 'eslint.config.js', 'playwright.config.ts', 'index.html']) {
+      expect(checkDirectLlmApiContent(geminiCode, rootFile, 'repo').errors.length).toBeGreaterThan(0);
+      expect(checkDirectLlmApiContent(openaiCode, rootFile, 'repo').errors.length).toBeGreaterThan(0);
+      expect(checkDirectLlmApiContent(sdkCode, rootFile, 'repo').errors.length).toBeGreaterThan(0);
+    }
   });
 
   it('クライアント埋め込み Gemini 環境変数と Google API キー形式の混入を検出する', () => {

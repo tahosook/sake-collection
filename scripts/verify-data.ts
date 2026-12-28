@@ -337,14 +337,28 @@ export function checkDirectLlmApiContent(
   return { errors, matchedGeminiEndpoint };
 }
 
+export const DIRECT_LLM_REPO_FILE_EXT_REGEX = /\.(ts|tsx|js|jsx|gs|mjs|cjs|html)$/;
+
+/**
+ * リポジトリ直下に置かれた LLM API 検査対象ファイル（設定ファイル・index.html 等）を列挙する
+ */
+export function listDirectLlmRepoRootFiles(projectRoot: string): string[] {
+  if (!fs.existsSync(projectRoot)) return [];
+  return fs
+    .readdirSync(projectRoot, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && DIRECT_LLM_REPO_FILE_EXT_REGEX.test(entry.name))
+    .map((entry) => path.join(projectRoot, entry.name))
+    .sort();
+}
+
 /**
  * 4. 外部 LLM API 直呼び出し制限検査（AGENTS.md §1 準拠）
  * - src/services/geminiApiService.ts（ビルド後は dist/assets/*.js 最大 1 ファイル）のみ Gemini REST API 参照を許可
- * - それ以外のファイル（functions/, gas/, public/, scripts/ 等）、他社 LLM API、全 LLM SDK パッケージを禁止
+ * - それ以外のファイル（リポジトリ直下設定ファイル・index.html・functions/, gas/, public/, scripts/ 等）、他社 LLM API、全 LLM SDK パッケージを禁止
  */
 function verifyNoDirectLlmApi(scanRootSubdir?: string): void {
   const mode: 'repo' | 'dist' = scanRootSubdir ? 'dist' : 'repo';
-  const label = mode === 'dist' ? 'dist/ 対象' : 'ソース・スクリプト対象';
+  const label = mode === 'dist' ? 'dist/ 対象' : 'ソース・設定・スクリプト対象';
   console.log(`--- 4. 外部 LLM API 直呼び出し制限検査 (${label}) ---`);
   const projectRoot = process.cwd();
   const currentScriptPath = path.resolve(__filename);
@@ -355,6 +369,30 @@ function verifyNoDirectLlmApi(scanRootSubdir?: string): void {
   const foundErrors: string[] = [];
   const geminiDistMatchedFiles: string[] = [];
 
+  function checkFile(fullPath: string): void {
+    if (path.resolve(fullPath) === currentScriptPath) {
+      return;
+    }
+    const ext = path.extname(fullPath).toLowerCase();
+    const isTargetExt = scanRootSubdir
+      ? !BINARY_EXTENSIONS.has(ext)
+      : DIRECT_LLM_REPO_FILE_EXT_REGEX.test(path.basename(fullPath));
+    if (!isTargetExt) {
+      return;
+    }
+    const normalizedRelPath = path.relative(projectRoot, fullPath).replace(/\\/g, '/');
+    const content = fs.readFileSync(fullPath, 'utf8');
+    const res = checkDirectLlmApiContent(content, normalizedRelPath, mode);
+    foundErrors.push(...res.errors);
+    if (
+      mode === 'dist' &&
+      res.matchedGeminiEndpoint &&
+      isAllowedGeminiDistAsset(normalizedRelPath)
+    ) {
+      geminiDistMatchedFiles.push(normalizedRelPath);
+    }
+  }
+
   function scan(currentDir: string): void {
     if (!fs.existsSync(currentDir)) return;
     const entries = fs.readdirSync(currentDir, { withFileTypes: true });
@@ -363,28 +401,14 @@ function verifyNoDirectLlmApi(scanRootSubdir?: string): void {
       if (entry.isDirectory()) {
         scan(fullPath);
       } else if (entry.isFile()) {
-        if (path.resolve(fullPath) === currentScriptPath) {
-          continue;
-        }
-        const ext = path.extname(entry.name).toLowerCase();
-        const isTargetExt = scanRootSubdir
-          ? !BINARY_EXTENSIONS.has(ext)
-          : /\.(ts|tsx|js|jsx|gs|mjs|cjs)$/.test(entry.name);
-        if (!isTargetExt) {
-          continue;
-        }
-        const normalizedRelPath = path.relative(projectRoot, fullPath).replace(/\\/g, '/');
-        const content = fs.readFileSync(fullPath, 'utf8');
-        const res = checkDirectLlmApiContent(content, normalizedRelPath, mode);
-        foundErrors.push(...res.errors);
-        if (
-          mode === 'dist' &&
-          res.matchedGeminiEndpoint &&
-          isAllowedGeminiDistAsset(normalizedRelPath)
-        ) {
-          geminiDistMatchedFiles.push(normalizedRelPath);
-        }
+        checkFile(fullPath);
       }
+    }
+  }
+
+  if (!scanRootSubdir) {
+    for (const rootFile of listDirectLlmRepoRootFiles(projectRoot)) {
+      checkFile(rootFile);
     }
   }
 

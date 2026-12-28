@@ -266,7 +266,7 @@ sake-collection/
    - サンプルデータ整合性・双方向参照整合性（`validateBackupData` 委譲＋全 12 種・全 4 状態・SHA-256/byteSize）
    - 禁止コメント検査（`public/` を含む対象全体で `@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` / `eslint-disable` を検出）
    - 許可外 JSON・画像ファイル混入防止（ホワイトリスト方式＋`local-data/` Git 未追跡検査）
-   - 許可ファイル以外の外部 LLM API 直呼び出し・全 LLM SDK 参照禁止検査（`src/services/geminiApiService.ts` のみ `generativelanguage.googleapis.com` を許可。`functions/`・`gas/`・`public/`・`scripts/`・他 `src/` ファイル、他社 LLM API、SDK は全面禁止）
+   - 許可ファイル以外の外部 LLM API 直呼び出し・全 LLM SDK 参照禁止検査（`src/services/geminiApiService.ts` のみ `generativelanguage.googleapis.com` を許可。リポジトリ直下の設定ファイル・`index.html` および `functions/`・`gas/`・`public/`・`scripts/`・他 `src/` ファイル、他社 LLM API、SDK は全面禁止）
    - 秘密情報（実 GAS URL・`VITE_GAS_`・`VITE_GEMINI_`・Google API キー形式）および他アプリ識別子混入防止検査
    - `gas/Code.gs` の `VALID_CATEGORIES` / `VALID_STATUSES` と `src/types/sake.ts` の完全一致検査
    - `public/_headers` の必須セキュリティ・キャッシュヘッダ検査
