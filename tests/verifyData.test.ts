@@ -5,6 +5,8 @@ import {
   stripJsComments,
   parseGasStringArrayConstant,
   verifyGasSchemaConstantsAlignmentFromSource,
+  checkDirectLlmApiContent,
+  checkSecretOrCrossAppContent,
 } from '../scripts/verify-data';
 import { BOTTLE_STATUSES, SAKE_CATEGORIES } from '../src/types/sake';
 
@@ -76,5 +78,61 @@ describe('verify-data GAS 定数照合', () => {
     expect(stripped).not.toContain('block comment');
 
     expect(parseGasStringArrayConstant(source, 'VALID_STATUSES')).toEqual([...BOTTLE_STATUSES]);
+  });
+});
+
+describe('verify-data 外部 LLM API 許可リスト・秘密情報検査', () => {
+  const geminiEndpoint = ['generativelanguage', 'googleapis', 'com'].join('.');
+  const openaiEndpoint = ['api', 'openai', 'com'].join('.');
+  const sdkPackage = '@' + 'google/genai';
+  const syntheticApiKey = 'AI' + 'za' + 'X'.repeat(35);
+
+  it('src/services/geminiApiService.ts のみ Gemini REST API 参照を許可する', () => {
+    const sampleCode = `export const BASE = 'https://${geminiEndpoint}/v1beta/models';`;
+    const allowed = checkDirectLlmApiContent(sampleCode, 'src/services/geminiApiService.ts', 'repo');
+    expect(allowed.errors).toEqual([]);
+    expect(allowed.matchedGeminiEndpoint).toBe(true);
+
+    for (const disallowedPath of [
+      'src/App.tsx',
+      'src/components/FoodPairingConsultModal.tsx',
+      'functions/api/sync-config.ts',
+      'gas/Code.gs',
+      'public/sw.js',
+    ]) {
+      const res = checkDirectLlmApiContent(sampleCode, disallowedPath, 'repo');
+      expect(res.errors.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('許可ファイル内であっても他社 LLM API や SDK 参照は拒否する', () => {
+    const openaiCode = `fetch('https://${openaiEndpoint}/v1/chat/completions');`;
+    const sdkCode = `import { GoogleGenAI } from '${sdkPackage}';`;
+
+    expect(
+      checkDirectLlmApiContent(openaiCode, 'src/services/geminiApiService.ts', 'repo').errors.length
+    ).toBeGreaterThan(0);
+    expect(
+      checkDirectLlmApiContent(sdkCode, 'src/services/geminiApiService.ts', 'repo').errors.length
+    ).toBeGreaterThan(0);
+  });
+
+  it('dist モードでは dist/assets/*.js のみ Gemini API エンドポイントを許可し他ファイルを拒否する', () => {
+    const sampleBundle = `const u="https://${geminiEndpoint}/v1beta/models";`;
+    expect(checkDirectLlmApiContent(sampleBundle, 'dist/assets/index-abc123.js', 'dist').errors).toEqual([]);
+    expect(checkDirectLlmApiContent(sampleBundle, 'dist/sw.js', 'dist').errors.length).toBeGreaterThan(0);
+    expect(checkDirectLlmApiContent(sampleBundle, 'dist/index.html', 'dist').errors.length).toBeGreaterThan(0);
+  });
+
+  it('クライアント埋め込み Gemini 環境変数と Google API キー形式の混入を検出する', () => {
+    const viteEnvLine = 'const k = import.meta.env.' + 'VITE_' + 'GEMINI_' + 'API_KEY;';
+    expect(checkSecretOrCrossAppContent(viteEnvLine, 'src/App.tsx', 'repo').length).toBeGreaterThan(0);
+    expect(checkSecretOrCrossAppContent(viteEnvLine, 'dist/assets/app.js', 'dist').length).toBeGreaterThan(0);
+    expect(checkSecretOrCrossAppContent(viteEnvLine, 'docs/architecture.md', 'repo')).toEqual([]);
+
+    const keyLine = `const leaked = '${syntheticApiKey}';`;
+    expect(checkSecretOrCrossAppContent(keyLine, 'src/App.tsx', 'repo').length).toBeGreaterThan(0);
+    expect(checkSecretOrCrossAppContent(keyLine, 'docs/architecture.md', 'repo').length).toBeGreaterThan(0);
+    expect(checkSecretOrCrossAppContent(keyLine, 'dist/assets/app.js', 'dist').length).toBeGreaterThan(0);
   });
 });

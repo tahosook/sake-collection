@@ -272,38 +272,88 @@ function verifyNoRealPhotosOrData(scanRootSubdir?: string): void {
   console.log(`✓ 許可外JSON・画像ファイル混入防止検査完了 (${label}): 混入ファイルなし`);
 }
 
+export const ALLOWED_GEMINI_API_SOURCE_FILES = new Set([
+  'src/services/geminiApiService.ts',
+]);
+export const MAX_ALLOWED_GEMINI_DIST_FILES = 1;
+
+const GEMINI_API_ENDPOINT_REGEX = new RegExp(
+  ['generativelanguage', 'googleapis', 'com'].join('\\.')
+);
+
+const ALWAYS_FORBIDDEN_LLM_PATTERNS: ReadonlyArray<{ name: string; regex: RegExp }> = [
+  { name: 'OpenAI API Endpoint', regex: new RegExp(['api', 'openai', 'com'].join('\\.')) },
+  { name: 'Anthropic API Endpoint', regex: new RegExp(['api', 'anthropic', 'com'].join('\\.')) },
+  { name: 'Google Generative AI SDK', regex: new RegExp('@' + 'google/generative-ai') },
+  { name: 'Google GenAI SDK', regex: new RegExp('@' + 'google/genai') },
+  { name: 'Anthropic SDK', regex: new RegExp('@' + 'anthropic-ai') },
+];
+
+const FORBIDDEN_LLM_PACKAGES = [
+  '@' + 'google/generative-ai',
+  '@' + 'google/genai',
+  'openai',
+  '@' + 'anthropic-ai/sdk',
+  '@' + 'anthropic-ai',
+];
+
+function isAllowedGeminiDistAsset(normalizedRelPath: string): boolean {
+  return /^dist\/assets\/[^/]+\.js$/.test(normalizedRelPath);
+}
+
+export function checkDirectLlmApiContent(
+  content: string,
+  normalizedRelPath: string,
+  mode: 'repo' | 'dist'
+): { errors: string[]; matchedGeminiEndpoint: boolean } {
+  const errors: string[] = [];
+  const lines = content.split('\n');
+
+  for (const pattern of ALWAYS_FORBIDDEN_LLM_PATTERNS) {
+    if (pattern.regex.test(content)) {
+      const matchingLineIdx = lines.findIndex((l) => pattern.regex.test(l));
+      const lineInfo = matchingLineIdx !== -1 ? `:${matchingLineIdx + 1}` : '';
+      errors.push(
+        `${normalizedRelPath}${lineInfo} に禁止対象の外部 LLM API / SDK 参照 '${pattern.name}' が含まれています`
+      );
+    }
+  }
+
+  const matchedGeminiEndpoint = GEMINI_API_ENDPOINT_REGEX.test(content);
+  if (matchedGeminiEndpoint) {
+    const isAllowed =
+      mode === 'repo'
+        ? ALLOWED_GEMINI_API_SOURCE_FILES.has(normalizedRelPath)
+        : isAllowedGeminiDistAsset(normalizedRelPath);
+    if (!isAllowed) {
+      const matchingLineIdx = lines.findIndex((l) => GEMINI_API_ENDPOINT_REGEX.test(l));
+      const lineInfo = matchingLineIdx !== -1 ? `:${matchingLineIdx + 1}` : '';
+      errors.push(
+        `${normalizedRelPath}${lineInfo} に許可リスト外の Gemini API エンドポイント参照が含まれています`
+      );
+    }
+  }
+
+  return { errors, matchedGeminiEndpoint };
+}
+
 /**
- * 4. 外部 LLM API 直呼び出し禁止検査（AGENTS.md §1 準拠）
- * アプリ（src/, functions/, gas/, public/, scripts/, dist/）および package.json を検査
+ * 4. 外部 LLM API 直呼び出し制限検査（AGENTS.md §1 準拠）
+ * - src/services/geminiApiService.ts（ビルド後は dist/assets/*.js 最大 1 ファイル）のみ Gemini REST API 参照を許可
+ * - それ以外のファイル（functions/, gas/, public/, scripts/ 等）、他社 LLM API、全 LLM SDK パッケージを禁止
  */
 function verifyNoDirectLlmApi(scanRootSubdir?: string): void {
-  const label = scanRootSubdir ? `dist/ 対象` : 'ソース・スクリプト対象';
-  console.log(`--- 4. 外部 LLM API 直呼び出し禁止検査 (${label}) ---`);
+  const mode: 'repo' | 'dist' = scanRootSubdir ? 'dist' : 'repo';
+  const label = mode === 'dist' ? 'dist/ 対象' : 'ソース・スクリプト対象';
+  console.log(`--- 4. 外部 LLM API 直呼び出し制限検査 (${label}) ---`);
   const projectRoot = process.cwd();
   const currentScriptPath = path.resolve(__filename);
   const targetDirs = scanRootSubdir
     ? [path.resolve(projectRoot, scanRootSubdir)]
     : ['src', 'functions', 'gas', 'public', 'scripts'].map((d) => path.resolve(projectRoot, d));
 
-  // 禁止する外部 LLM API エンドポイントおよび SDK パッケージ名
-  const forbiddenPatterns = [
-    { name: 'Gemini API Endpoint', regex: new RegExp(['generativelanguage', 'googleapis', 'com'].join('\\.')) },
-    { name: 'OpenAI API Endpoint', regex: new RegExp(['api', 'openai', 'com'].join('\\.')) },
-    { name: 'Anthropic API Endpoint', regex: new RegExp(['api', 'anthropic', 'com'].join('\\.')) },
-    { name: 'Google Generative AI SDK', regex: new RegExp('@' + 'google/generative-ai') },
-    { name: 'Google GenAI SDK', regex: new RegExp('@' + 'google/genai') },
-    { name: 'Anthropic SDK', regex: new RegExp('@' + 'anthropic-ai') },
-  ];
-
-  const forbiddenPackages = [
-    '@' + 'google/generative-ai',
-    '@' + 'google/genai',
-    'openai',
-    '@' + 'anthropic-ai/sdk',
-    '@' + 'anthropic-ai',
-  ];
-
   const foundErrors: string[] = [];
+  const geminiDistMatchedFiles: string[] = [];
 
   function scan(currentDir: string): void {
     if (!fs.existsSync(currentDir)) return;
@@ -323,14 +373,16 @@ function verifyNoDirectLlmApi(scanRootSubdir?: string): void {
         if (!isTargetExt) {
           continue;
         }
+        const normalizedRelPath = path.relative(projectRoot, fullPath).replace(/\\/g, '/');
         const content = fs.readFileSync(fullPath, 'utf8');
-        for (const pattern of forbiddenPatterns) {
-          if (pattern.regex.test(content)) {
-            const lines = content.split('\n');
-            const matchingLineIdx = lines.findIndex((l) => pattern.regex.test(l));
-            const lineInfo = matchingLineIdx !== -1 ? `:${matchingLineIdx + 1}` : '';
-            foundErrors.push(`${fullPath}${lineInfo} に外部 LLM API の直接参照 '${pattern.name}' が含まれています`);
-          }
+        const res = checkDirectLlmApiContent(content, normalizedRelPath, mode);
+        foundErrors.push(...res.errors);
+        if (
+          mode === 'dist' &&
+          res.matchedGeminiEndpoint &&
+          isAllowedGeminiDistAsset(normalizedRelPath)
+        ) {
+          geminiDistMatchedFiles.push(normalizedRelPath);
         }
       }
     }
@@ -338,6 +390,12 @@ function verifyNoDirectLlmApi(scanRootSubdir?: string): void {
 
   for (const dir of targetDirs) {
     scan(dir);
+  }
+
+  if (mode === 'dist' && geminiDistMatchedFiles.length > MAX_ALLOWED_GEMINI_DIST_FILES) {
+    foundErrors.push(
+      `dist/assets/*.js 内で Gemini API エンドポイント参照が上限 (${MAX_ALLOWED_GEMINI_DIST_FILES} ファイル) を超えています: ${geminiDistMatchedFiles.join(', ')}`
+    );
   }
 
   if (!scanRootSubdir) {
@@ -350,7 +408,7 @@ function verifyNoDirectLlmApi(scanRootSubdir?: string): void {
           if (typeof pkg[section] === 'object' && pkg[section] !== null) {
             const deps = Object.keys(pkg[section] as Record<string, unknown>);
             for (const dep of deps) {
-              for (const forbiddenPkg of forbiddenPackages) {
+              for (const forbiddenPkg of FORBIDDEN_LLM_PACKAGES) {
                 if (dep === forbiddenPkg || dep.startsWith(forbiddenPkg + '/')) {
                   foundErrors.push(`package.json の ${section} に禁止対象の LLM SDK '${dep}' が含まれています`);
                 }
@@ -365,29 +423,26 @@ function verifyNoDirectLlmApi(scanRootSubdir?: string): void {
   }
 
   if (foundErrors.length > 0) {
-    console.error('外部 LLM API の直接呼び出し・SDK 参照が検出されました（アプリからの直接呼び出しは禁止です）:');
+    console.error('許可リスト外の外部 LLM API 呼び出し・SDK 参照が検出されました:');
     foundErrors.forEach((err) => console.error(`  - ${err}`));
-    throw new Error(`[verify:data] 外部 LLM API 直呼び出しが ${foundErrors.length} 箇所で検出されました`);
+    throw new Error(`[verify:data] 外部 LLM API / SDK 違反が ${foundErrors.length} 箇所で検出されました`);
   }
 
-  console.log(`✓ 外部 LLM API 直呼び出し禁止検査完了 (${label}): 直接呼び出し・SDK 参照なし`);
+  console.log(
+    mode === 'dist'
+      ? `✓ 外部 LLM API 制限検査完了 (${label}): 許可範囲内 (Gemini 参照ファイル数: ${geminiDistMatchedFiles.length})`
+      : `✓ 外部 LLM API 制限検査完了 (${label}): 許可ファイル外参照・SDK 参照なし`
+  );
 }
 
 /**
- * 5. 秘密情報（合言葉・実デプロイURL）および他アプリ（Smart Closet）識別子の混入防止検査
+ * 5. 秘密情報（合言葉・実デプロイURL・APIキー）および他アプリ識別子の混入防止検査
  */
-function verifyNoSecretsOrCrossAppIdentifiers(mode: 'repo' | 'dist'): void {
-  const label = mode === 'dist' ? 'dist/ 成果物対象' : 'リポジトリ全域対象';
-  console.log(`--- 5. 秘密情報・他アプリ識別子混入防止検査 (${label}) ---`);
-  const projectRoot = process.cwd();
-  const currentScriptPath = path.resolve(__filename);
-
-  const ignoredDirs = new Set(
-    mode === 'dist'
-      ? ['node_modules', '.git', '.gemini']
-      : ['node_modules', '.git', 'dist', '.gemini']
-  );
-
+export function checkSecretOrCrossAppContent(
+  content: string,
+  normalizedRelPath: string,
+  mode: 'repo' | 'dist'
+): string[] {
   const isDocPath = (relPath: string): boolean =>
     mode === 'repo' &&
     (relPath === 'AGENTS.md' ||
@@ -397,7 +452,7 @@ function verifyNoSecretsOrCrossAppIdentifiers(mode: 'repo' | 'dist'): void {
   const forbiddenPatterns: Array<{
     name: string;
     regex: RegExp;
-    isForbiddenForFile: (normalizedRelPath: string) => boolean;
+    isForbiddenForFile: (relPath: string) => boolean;
   }> = [
     {
       name: '実 GAS デプロイ URL (script.google.com/macros/s/.../exec)',
@@ -410,6 +465,16 @@ function verifyNoSecretsOrCrossAppIdentifiers(mode: 'repo' | 'dist'): void {
       isForbiddenForFile: (relPath) => !isDocPath(relPath),
     },
     {
+      name: 'クライアント埋め込み Gemini 環境変数 (VITE_GEMINI_*)',
+      regex: /VITE_GEMINI_/i,
+      isForbiddenForFile: (relPath) => !isDocPath(relPath),
+    },
+    {
+      name: 'Google API キー形式 (AIza...)',
+      regex: new RegExp(['AI', 'za', '[0-9A-Za-z_-]{35}'].join('')),
+      isForbiddenForFile: () => true,
+    },
+    {
       name: 'Smart Closet リソース識別子 (smart-closet / smart_closet / smartcloset / SMART_CLOSET)',
       regex: new RegExp(['smart', 'closet'].join('[-_]?'), 'i'),
       isForbiddenForFile: () => true,
@@ -420,6 +485,34 @@ function verifyNoSecretsOrCrossAppIdentifiers(mode: 'repo' | 'dist'): void {
       isForbiddenForFile: (relPath) => !isDocPath(relPath),
     },
   ];
+
+  const foundErrors: string[] = [];
+  const lines = content.split('\n');
+  lines.forEach((line, index) => {
+    for (const pattern of forbiddenPatterns) {
+      if (pattern.isForbiddenForFile(normalizedRelPath) && pattern.regex.test(line)) {
+        const preview = line.length > 200 ? `${line.slice(0, 200)}...` : line.trim();
+        foundErrors.push(
+          `${normalizedRelPath}:${index + 1} に禁止パターン '${pattern.name}' が含まれています: ${preview}`
+        );
+      }
+    }
+  });
+
+  return foundErrors;
+}
+
+function verifyNoSecretsOrCrossAppIdentifiers(mode: 'repo' | 'dist'): void {
+  const label = mode === 'dist' ? 'dist/ 成果物対象' : 'リポジトリ全域対象';
+  console.log(`--- 5. 秘密情報・他アプリ識別子混入防止検査 (${label}) ---`);
+  const projectRoot = process.cwd();
+  const currentScriptPath = path.resolve(__filename);
+
+  const ignoredDirs = new Set(
+    mode === 'dist'
+      ? ['node_modules', '.git', '.gemini']
+      : ['node_modules', '.git', 'dist', '.gemini']
+  );
 
   const foundErrors: string[] = [];
 
@@ -438,17 +531,7 @@ function verifyNoSecretsOrCrossAppIdentifiers(mode: 'repo' | 'dist'): void {
       return;
     }
 
-    const lines = content.split('\n');
-    lines.forEach((line, index) => {
-      for (const pattern of forbiddenPatterns) {
-        if (pattern.isForbiddenForFile(normalizedRelPath) && pattern.regex.test(line)) {
-          const preview = line.length > 200 ? `${line.slice(0, 200)}...` : line.trim();
-          foundErrors.push(
-            `${normalizedRelPath}:${index + 1} に禁止パターン '${pattern.name}' が含まれています: ${preview}`
-          );
-        }
-      }
-    });
+    foundErrors.push(...checkSecretOrCrossAppContent(content, normalizedRelPath, mode));
   }
 
   function scan(currentDir: string): void {

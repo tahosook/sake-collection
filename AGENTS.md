@@ -7,13 +7,13 @@
 
 - スタックは React＋TypeScript＋Vite＋Tailwind CSS＋PWA（ローカルファースト）。
 - 正本データは端末内 IndexedDB に保存する。リポジトリ内で管理するのは、酒の種類・種類別属性の定義と、開発・受入確認用のサンプルデータのみであり、ユーザーのコレクションデータとは完全に分離する。定義やサンプルデータの更新によって既存のコレクションデータを壊さない（スキーマ互換性と移行方針を必ず検討する）。
-- アプリ（クライアント／Pages Functions／GAS）から外部 LLM の API を直接呼ばない（AI 連携はプロンプトコピー＋JSON 取り込み方式のみ）。
+- アプリから外部 LLM の API を直接呼ばない方針を原則とし、例外として **「食事に合うお酒を相談」機能のみ**、ユーザー端末に設定した Gemini API キーによる **ブラウザからの Gemini REST API（`generativelanguage.googleapis.com`）直接呼び出し**を許可する（無料枠超過時等のフォールバック用にプロンプトコピー方式も維持）。ボトル登録・一括取り込み・説明修正・相場再推定は引き続きプロンプトコピー＋JSON 取り込み方式のみとし、Pages Functions・GAS・Service Worker・他社 LLM API・外部 LLM SDK は引き続き禁止する。
 - 言語：画面の文言は日本語、コードの識別子は英語。
 
 ## 2. 完了条件
 
 - 変更の完了条件は、リポジトリの標準検証コマンド `npm run verify` の exit 0（`verify:data` → `verify:types` → `verify:lint` → `verify:test` → `verify:build` → `verify:dist` の 6 ステップ。内訳の正本は [docs/architecture.md](docs/architecture.md)）および [docs/verification-checklist.md](docs/verification-checklist.md) に定める自動 UI・証跡確認の完了とする（UI・視覚証跡ワークフロー導入後は CI の通過および PR 固定コメントの証跡確認を完了条件に含める）。
-- 「データ検証（`verify:data` / `verify:dist`）」では、サンプルデータ・スキーマ整合性に加え、リポジトリ内およびビルド成果物 `dist/` への許可された静的アセット・JSON 以外の混入防止、外部 LLM API 直呼び出し禁止、秘密情報・他アプリ識別子の混入防止、GAS `VALID_CATEGORIES` / `VALID_STATUSES` と型定義の一致を検査する。
+- 「データ検証（`verify:data` / `verify:dist`）」では、サンプルデータ・スキーマ整合性に加え、リポジトリ内およびビルド成果物 `dist/` への許可された静的アセット・JSON 以外の混入防止、許可リスト（`src/services/geminiApiService.ts` およびビルド後 `dist/assets/*.js` 1 ファイル）以外の外部 LLM API 直呼び出し・LLM SDK 禁止、秘密情報（`VITE_GAS_`・`VITE_GEMINI_`・Google API キー形式等）・他アプリ識別子の混入防止、GAS `VALID_CATEGORIES` / `VALID_STATUSES` と型定義の一致を検査する。
 - `@ts-ignore`・`@ts-expect-error`・`@ts-nocheck`・`eslint-disable` や安易な `any` で検証を逃げない。抑制コメント（`@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` / `eslint-disable`）は `verify:data` で検出し（TS 抑制コメントは `verify:lint` でも禁止）、明示的 `any` は `verify:lint`（`@typescript-eslint/no-explicit-any`）でエラーにする。
 
 ## 3. テスト方針
@@ -44,7 +44,8 @@
 
 ## 6. 写真・データとプライバシー
 
-- 本リポジトリは公開（Public）である。酒の実写真や実コレクションデータ、実在の保有本数など個人を特定・推定できる情報、合言葉・トークン・GAS 実 URL・Spreadsheet/Drive/Script/Deployment ID 等の秘匿情報は一切コミットしない（PR 本文・ログ・ドキュメントにも出さず、`<...>` プレースホルダで表記する）。
+- 本リポジトリは公開（Public）である。酒の実写真や実コレクションデータ、実在の保有本数など個人を特定・推定できる情報、合言葉・トークン・API キー（Gemini API キーを含む）・GAS 実 URL・Spreadsheet/Drive/Script/Deployment ID 等の秘匿情報は一切コミットしない（PR 本文・ログ・ドキュメントにも出さず、`<...>` プレースホルダで表記する）。
+- Gemini API キーはユーザー端末の `localStorage` のみに保存し、IndexedDB・バックアップ・クラウド同期・環境変数埋め込み（`VITE_GEMINI_*`）には含めない。API 呼び出し時は URL クエリパラメータではなく HTTP ヘッダー `x-goog-api-key` で送信する。
 - 写真は非公開の Google Drive フォルダ＋端末内 IndexedDB に保存する。Cloudflare Access（画面側境界）と GAS 合言葉認証（データ側境界）は独立した境界として混同せず、Access の許可アドレス等もリポジトリに記載しない。
 - 実データを使ったローカル検証は `.gitignore` 対象のルート直下 `local-data/` のみに置き、`npm run verify`（`scripts/verify-data.ts`）で Git 未追跡および `dist/` 等への混入防止を検査する。画面キャプチャ・自動証跡・サンプルデータは生成画像・ダミーデータのみを使い、PR 固定コメントへの自動添付は実行ジョブ（読み取り専用）とコメント投稿ジョブの分離および許可リスト方式の無害化を必須とする。
 - 写真の扱い（長辺リサイズ・圧縮・EXIF 除去、端末内保存容量、一覧での効率的な写真読み込み、削除時に不要データが残らないこと）は変更時の必須確認事項とする。
