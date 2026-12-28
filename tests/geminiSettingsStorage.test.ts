@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   GEMINI_API_SETTINGS_STORAGE_KEY,
+  GEMINI_CONSULT_MODES,
   GEMINI_MODEL_ID,
   GEMINI_MODEL_LABEL,
   StorageLike,
@@ -9,6 +10,7 @@ import {
   hasConfiguredGeminiApiKey,
   isValidGeminiApiKeyFormat,
   loadGeminiApiSettings,
+  resolveInitialGeminiConsultMode,
   resolveInitialPairingConsultMode,
   saveGeminiApiSettings,
   updateGeminiPreferredMode,
@@ -45,9 +47,11 @@ describe('geminiSettingsStorage（localStorage 分離保管・Helium 固定）',
     await clearDatabase();
   });
 
-  it('モデル定数が gemini-helium（Helium）固定であること', () => {
+  it('モデル定数が gemini-helium（Helium）固定であり、共通エイリアスが既存と一致すること', () => {
     expect(GEMINI_MODEL_ID).toBe('gemini-helium');
     expect(GEMINI_MODEL_LABEL).toBe('Gemini Helium');
+    expect(GEMINI_CONSULT_MODES).toEqual(['api', 'prompt_copy']);
+    expect(resolveInitialGeminiConsultMode).toBe(resolveInitialPairingConsultMode);
   });
 
   it('API キーのバリデーションが機能し、空白・制御文字を拒否すること', () => {

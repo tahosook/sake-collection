@@ -275,7 +275,100 @@ function verifyNoRealPhotosOrData(scanRootSubdir?: string): void {
 export const ALLOWED_GEMINI_API_SOURCE_FILES = new Set([
   'src/services/geminiApiService.ts',
 ]);
+export const ALLOWED_GEMINI_API_CALLERS = new Set([
+  'src/components/FoodPairingConsultModal.tsx',
+  'src/components/GeminiApiSettingsPanel.tsx',
+  'src/components/GeminiConsultSection.tsx',
+  'src/components/ReferencePriceEstimateModal.tsx',
+]);
 export const MAX_ALLOWED_GEMINI_DIST_FILES = 1;
+
+const GEMINI_API_CALLER_IMPORT_REGEX =
+  /\b(?:from|import|require)\s*(?:\(\s*)?['"][^'"]*geminiApiService(?:\.(?:ts|tsx|js|jsx|mjs|cjs))?['"]/;
+
+/**
+ * 許可リスト外のソースファイルが geminiApiService を import / require していないか検査する
+ */
+export function checkGeminiApiCallerContent(
+  content: string,
+  normalizedRelPath: string
+): string[] {
+  if (
+    ALLOWED_GEMINI_API_SOURCE_FILES.has(normalizedRelPath) ||
+    ALLOWED_GEMINI_API_CALLERS.has(normalizedRelPath)
+  ) {
+    return [];
+  }
+
+  const stripped = stripJsComments(content);
+  const lines = stripped.split('\n');
+  const errors: string[] = [];
+
+  lines.forEach((line, index) => {
+    if (GEMINI_API_CALLER_IMPORT_REGEX.test(line)) {
+      errors.push(
+        `${normalizedRelPath}:${index + 1} は geminiApiService の呼び出し元許可リスト（ALLOWED_GEMINI_API_CALLERS）に含まれていません`
+      );
+    }
+  });
+
+  return errors;
+}
+
+/**
+ * 4b. Gemini API 呼び出し元モジュール許可リスト検査（DEC-023 準拠）
+ */
+function verifyGeminiApiCallers(): void {
+  console.log('--- 4b. Gemini API 呼び出し元許可リスト検査 ---');
+  const projectRoot = process.cwd();
+  const currentScriptPath = path.resolve(__filename);
+  const targetDirs = ['src', 'functions', 'gas', 'public', 'scripts'].map((d) =>
+    path.resolve(projectRoot, d)
+  );
+  const foundErrors: string[] = [];
+
+  function checkFile(fullPath: string): void {
+    if (path.resolve(fullPath) === currentScriptPath) {
+      return;
+    }
+    if (!DIRECT_LLM_REPO_FILE_EXT_REGEX.test(path.basename(fullPath))) {
+      return;
+    }
+    const normalizedRelPath = path.relative(projectRoot, fullPath).replace(/\\/g, '/');
+    const content = fs.readFileSync(fullPath, 'utf8');
+    foundErrors.push(...checkGeminiApiCallerContent(content, normalizedRelPath));
+  }
+
+  function scan(currentDir: string): void {
+    if (!fs.existsSync(currentDir)) return;
+    const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        scan(fullPath);
+      } else if (entry.isFile()) {
+        checkFile(fullPath);
+      }
+    }
+  }
+
+  for (const rootFile of listDirectLlmRepoRootFiles(projectRoot)) {
+    checkFile(rootFile);
+  }
+  for (const dir of targetDirs) {
+    scan(dir);
+  }
+
+  if (foundErrors.length > 0) {
+    console.error('許可リスト外の geminiApiService 呼び出しが検出されました:');
+    foundErrors.forEach((err) => console.error(`  - ${err}`));
+    throw new Error(
+      `[verify:data] Gemini API 呼び出し元許可リスト違反が ${foundErrors.length} 箇所で検出されました`
+    );
+  }
+
+  console.log('✓ Gemini API 呼び出し元許可リスト検査完了: 許可外参照なし');
+}
 
 const GEMINI_API_ENDPOINT_REGEX = new RegExp(
   ['generativelanguage', 'googleapis', 'com'].join('\\.')
@@ -845,6 +938,7 @@ function main(): void {
       verifyNoForbiddenComments();
       verifyNoRealPhotosOrData();
       verifyNoDirectLlmApi();
+      verifyGeminiApiCallers();
       verifyNoSecretsOrCrossAppIdentifiers('repo');
       verifyGasSchemaConstantsAlignment();
       verifySecurityHeadersFile('public/_headers');
