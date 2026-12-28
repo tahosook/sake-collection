@@ -263,6 +263,67 @@ async function safeParseJson(response: Response): Promise<unknown> {
   }
 }
 
+type ReadBodyResult =
+  | { ok: true; text: string }
+  | { ok: false; reason: 'too_large' | 'read_error' };
+
+/**
+ * chunked / Content-Length 偽装時でも上限バイト数超過時点で読み込みを中断する
+ */
+async function readRequestBodyWithLimit(
+  request: Request,
+  maxBytes: number
+): Promise<ReadBodyResult> {
+  if (!request.body) {
+    return { ok: true, text: '' };
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (!value || value.byteLength === 0) {
+        continue;
+      }
+
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // cancel 失敗時はそのまま 413 へ落とす
+        }
+        return { ok: false, reason: 'too_large' };
+      }
+
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, reason: 'read_error' };
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (totalBytes === 0) {
+    return { ok: true, text: '' };
+  }
+
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return { ok: true, text: new TextDecoder().decode(merged) };
+}
+
 /**
  * GET /api/gemini: トークンを消費しないプロキシ稼働確認
  */
@@ -357,10 +418,16 @@ export const onRequestPost: PagesFunction<GeminiProxyEnv> = async (context) => {
     }
   }
 
-  let rawBodyText: string;
-  try {
-    rawBodyText = await request.text();
-  } catch {
+  const bodyRead = await readRequestBodyWithLimit(request, MAX_TEXT_REQUEST_BODY_BYTES);
+  if (!bodyRead.ok) {
+    if (bodyRead.reason === 'too_large') {
+      return errorResponse(413, {
+        code: 'payload_too_large',
+        message: '送信データのサイズが上限を超えました。条件を絞ってお試しください。',
+        retryable: false,
+        shouldSuggestFallback: true,
+      });
+    }
     return errorResponse(400, {
       code: 'invalid_input',
       message: 'リクエスト本文を読み取れませんでした。',
@@ -368,16 +435,7 @@ export const onRequestPost: PagesFunction<GeminiProxyEnv> = async (context) => {
       shouldSuggestFallback: false,
     });
   }
-
-  const actualBytes = new TextEncoder().encode(rawBodyText).byteLength;
-  if (actualBytes > MAX_TEXT_REQUEST_BODY_BYTES) {
-    return errorResponse(413, {
-      code: 'payload_too_large',
-      message: '送信データのサイズが上限を超えました。条件を絞ってお試しください。',
-      retryable: false,
-      shouldSuggestFallback: true,
-    });
-  }
+  const rawBodyText = bodyRead.text;
 
   // 6. JSON パース・アクション検証
   let parsedBody: unknown;

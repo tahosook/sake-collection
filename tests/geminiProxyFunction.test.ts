@@ -148,6 +148,42 @@ async function invokePost(
   });
 }
 
+async function invokePostWithRequest(
+  env: MockEnv,
+  request: Request
+): Promise<Response> {
+  const { onRequestPost } = await import('../functions/api/gemini');
+  return onRequestPost({
+    request,
+    functionPath: '/api/gemini',
+    waitUntil: () => undefined,
+    next: async () => new Response('unused', { status: 404 }),
+    env,
+    params: {},
+    data: {},
+  });
+}
+
+function createStreamingPostRequest(
+  body: ReadableStream<Uint8Array>,
+  options: { jwt: string; contentLength?: string }
+): Request {
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    'Cf-Access-Jwt-Assertion': options.jwt,
+  });
+  if (options.contentLength !== undefined) {
+    headers.set('Content-Length', options.contentLength);
+  }
+  const init: RequestInit & { duplex: 'half' } = {
+    method: 'POST',
+    headers,
+    body,
+    duplex: 'half',
+  };
+  return new Request('https://sake-preview.invalid/api/gemini', init);
+}
+
 describe('functions/api/gemini プロキシ（Access JWT・no-store・food_pairing 限定）', () => {
   const originalFetch = globalThis.fetch;
 
@@ -352,6 +388,124 @@ describe('functions/api/gemini プロキシ（Access JWT・no-store・food_pairi
       expect(emptyPromptRes.status).toBe(400);
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('chunked ストリーム（Content-Length なし・偽装小値）が上限 256 KiB を超えた時点で reader を cancel し 413 を返すこと', async () => {
+      const key = await createTempRsaKeyPair('proxy-stream-limit');
+      const jwt = await signJwt(key);
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+        createJsonResponse({ keys: [key.publicJwk] })
+      );
+      globalThis.fetch = fetchMock;
+
+      for (const contentLength of [undefined, '100']) {
+        let pulledChunks = 0;
+        let canceled = false;
+        const totalChunks = 20; // 20 * 64 KiB = 1.28 MiB
+        const chunk = new Uint8Array(64 * 1024).fill(0x61);
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (pulledChunks >= totalChunks) {
+              controller.close();
+              return;
+            }
+            pulledChunks += 1;
+            controller.enqueue(chunk);
+          },
+          cancel() {
+            canceled = true;
+          },
+        });
+
+        const req = createStreamingPostRequest(stream, {
+          jwt,
+          ...(contentLength !== undefined ? { contentLength } : {}),
+        });
+        const res = await invokePostWithRequest(createValidEnv(), req);
+
+        expect(res.status).toBe(413);
+        expect(res.headers.get('Cache-Control')).toBe('no-store');
+        const body = (await res.json()) as { ok: false; error: { code: string } };
+        expect(body.error.code).toBe('payload_too_large');
+        expect(canceled).toBe(true);
+        // 256 KiB = 4 * 64 KiB のため、5 チャンク目（320 KiB）超過時点で中断（highWaterMark 先読み +1 を許容）
+        expect(pulledChunks).toBeLessThanOrEqual(6);
+        expect(pulledChunks).toBeLessThan(totalChunks);
+      }
+
+      // JWKS 取得の 1 回のみ（上流 Gemini は 0 回）
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('マルチバイト UTF-8 文字がチャンク境界を跨いでも正しく結合・デコードされて処理されること', async () => {
+      const key = await createTempRsaKeyPair('proxy-stream-utf8');
+      const jwt = await signJwt(key);
+      const exactPrompt = '純米大吟醸に合う刺身盛り合わせ';
+      const encoded = new TextEncoder().encode(
+        JSON.stringify({ action: 'food_pairing', prompt: exactPrompt })
+      );
+      // 意図的に日本語バイト列の途中で 3 チャンクに分割
+      const splitA = encoded.slice(0, 42);
+      const splitB = encoded.slice(42, 47);
+      const splitC = encoded.slice(47);
+      const chunks = [splitA, splitB, splitC];
+      let idx = 0;
+
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (idx >= chunks.length) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(chunks[idx++]!);
+        },
+      });
+
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(createJsonResponse({ keys: [key.publicJwk] }))
+        .mockResolvedValueOnce(
+          createJsonResponse({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: { parts: [{ text: '白身魚の刺身が合います。' }] },
+              },
+            ],
+          })
+        );
+      globalThis.fetch = fetchMock;
+
+      const req = createStreamingPostRequest(stream, { jwt });
+      const res = await invokePostWithRequest(createValidEnv(), req);
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+      const [, upstreamInit] = fetchMock.mock.calls[1]!;
+      expect(JSON.parse(String(upstreamInit?.body))).toEqual({
+        contents: [{ role: 'user', parts: [{ text: exactPrompt }] }],
+      });
+    });
+
+    it('リクエスト本文が null（空）の場合は 400 / invalid_input / no-store を返すこと', async () => {
+      const key = await createTempRsaKeyPair('proxy-empty-body');
+      const jwt = await signJwt(key);
+      globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+        createJsonResponse({ keys: [key.publicJwk] })
+      );
+
+      const req = new Request('https://sake-preview.invalid/api/gemini', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Cf-Access-Jwt-Assertion': jwt,
+        },
+      });
+      const res = await invokePostWithRequest(createValidEnv(), req);
+      expect(res.status).toBe(400);
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+      const body = (await res.json()) as { ok: false; error: { code: string } };
+      expect(body.error.code).toBe('invalid_input');
     });
 
     it('上流エラー（429 / 403 / 503 / ブロック / ネットワーク例外）で自動リトライせず API キーを完全マスクすること', async () => {
