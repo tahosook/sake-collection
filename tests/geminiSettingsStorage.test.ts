@@ -47,11 +47,14 @@ describe('geminiSettingsStorage（localStorage 分離保管）', () => {
     await clearDatabase();
   });
 
-  it('プリセットの既定モデルが上位バランスモデルで、カスタム判定が正しく動くこと', () => {
+  it('プリセットが上位モデルのみで構成され、既定モデル・カスタム判定が正しく動くこと', () => {
     expect(DEFAULT_GEMINI_MODEL_ID).toBe('gemini-3.8-flash');
     expect(isPresetGeminiModelId(DEFAULT_GEMINI_MODEL_ID)).toBe(true);
     expect(GEMINI_MODEL_PRESETS.some((p) => p.tier === 'pro')).toBe(true);
-    expect(GEMINI_MODEL_PRESETS.some((p) => p.tier === 'lite')).toBe(true);
+    expect(GEMINI_MODEL_PRESETS.every((p) => p.tier === 'recommended' || p.tier === 'pro')).toBe(
+      true
+    );
+    expect(GEMINI_MODEL_PRESETS.some((p) => p.id.includes('lite'))).toBe(false);
     expect(isPresetGeminiModelId('custom-gemini-model-v9')).toBe(false);
   });
 
@@ -106,7 +109,7 @@ describe('geminiSettingsStorage（localStorage 分離保管）', () => {
 
     // モデル変更時に明示指定しなければ既存 preferredMode を維持する
     const reSaved = saveGeminiApiSettings(
-      { apiKey: TEST_DUMMY_API_KEY, modelId: 'gemini-3.5-flash-lite' },
+      { apiKey: TEST_DUMMY_API_KEY, modelId: 'gemini-3.8-flash' },
       { storage, nowIso: '2026-12-28T09:10:00.000Z' }
     );
     expect(reSaved.ok).toBe(true);

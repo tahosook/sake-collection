@@ -17,12 +17,12 @@ export interface GeminiModelPreset {
   id: string;
   label: string;
   description: string;
-  tier: 'recommended' | 'pro' | 'lite';
+  tier: 'recommended' | 'pro';
 }
 
 /**
- * モデル選択プリセット（既定は無料枠で使える上位バランスモデル）
- * 相談は頻度が低く回答品質が重要なため、上位モデル寄りを既定値とする。
+ * モデル選択プリセット（上位モデルのみ。カスタム入力で他モデルも指定可能）
+ * 相談は頻度が低く回答品質が重要なため、上位モデルのみを候補とし既定値は無料枠対応の上位モデルとする。
  */
 export const GEMINI_MODEL_PRESETS: readonly GeminiModelPreset[] = [
   {
@@ -36,12 +36,6 @@ export const GEMINI_MODEL_PRESETS: readonly GeminiModelPreset[] = [
     label: 'Gemini 3.1 Pro Preview（最高品質・有料枠向け）',
     description: '高度な推論重視の上位モデル。無料枠では制限または利用不可の場合があります。',
     tier: 'pro',
-  },
-  {
-    id: 'gemini-3.5-flash-lite',
-    label: 'Gemini 3.5 Flash-Lite（軽量・節約向け）',
-    description: '速度と無料枠消費の少なさを重視した軽量モデル。',
-    tier: 'lite',
   },
 ] as const;
 

@@ -193,7 +193,7 @@ export function classifyGeminiHttpError(
   if (httpStatus === 429 || status === 'RESOURCE_EXHAUSTED') {
     return buildGeminiError(
       'quota_exceeded',
-      'Gemini API の無料枠またはリクエスト上限に達しました。「プロンプトをコピーして切替」で外部 Gemini を利用するか、軽量モデルへ切り替えてください。',
+      'Gemini API の無料枠またはリクエスト上限に達しました。「プロンプトをコピーして切替」で外部 Gemini を利用してください。',
       { httpStatus, retryable: false, shouldSuggestFallback: true }
     );
   }

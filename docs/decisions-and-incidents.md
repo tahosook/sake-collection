@@ -224,7 +224,7 @@
   - **最小許可（許可リスト方式）**: 全面解除ではなく、**「食事に合うお酒を相談」機能のみ**、ユーザー端末に設定した Gemini API キーによるブラウザからの `generativelanguage.googleapis.com` REST API 直接呼び出し（`fetch`、外部 SDK 不使用）を許可する。無料枠超過・エラー時のフォールバック用にプロンプトコピー方式も継続維持する。
   - **禁止維持と機械検査**: ボトル登録・一括取り込み・説明修正・相場再推定・`functions/`・`gas/`・`public/`・他社 LLM API・全 LLM SDK は引き続き禁止する。`scripts/verify-data.ts` で許可ファイル（`src/services/geminiApiService.ts` および `dist/assets/*.js` 最大 1 ファイル）以外からの参照を拒否し、`VITE_GEMINI_*` 環境変数および Google API キー形式（`<AIza...>` 39 文字相当）のリポジトリ／`dist/` 混入を検査する。
   - **キー保管の完全分離**: Gemini API キーは IndexedDB（`sake-collection-db`）ではなくブラウザの `localStorage`（`sake-collection:gemini-api-settings:v1`）にのみ保存し、バックアップ（JSON）・同期（4 フェーズ / GAS）・DB 初期化から物理分離する。通信時は URL クエリではなく `x-goog-api-key` ヘッダーで送信する。
-  - **モデル選択**: 相談は頻度が低く回答品質が重要なため、プリセット＋カスタム入力方式とし、既定値は無料枠対応の現行上位バランスモデル（`gemini-3.8-flash`）を採用する（上位オプション `gemini-3.1-pro-preview`・軽量オプション `gemini-3.5-flash-lite`・カスタム入力を併用可能）。
+  - **モデル選択**: 相談は頻度が低く回答品質が重要なため、プリセットは上位モデルのみ＋カスタム入力方式とし、既定値は無料枠対応の現行上位バランスモデル（`gemini-3.8-flash`）を採用する（上位オプション `gemini-3.1-pro-preview`・カスタム入力を併用可能。軽量モデルは候補に含めない）。
   - **2 PR 分割**: PR1 で方針改定・検証ガード・設定/API/整形基盤および Vitest 単体テストを導入し（既存 UI 挙動不変）、PR2 で相談モーダル方式切替・設定 UI・フォールバック導線・Playwright E2E を実装する。
 - **不採用とした代替案**:
   - Pages Functions / GAS を経由するプロキシ案（サーバー側への API キー預託・課金/クォータ境界・運用複雑性が増えるため不採用）。
