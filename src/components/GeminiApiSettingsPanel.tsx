@@ -42,8 +42,7 @@ export const GeminiApiSettingsPanel: React.FC<GeminiApiSettingsPanelProps> = ({
     setApiKeyInput(latest?.apiKey ?? '');
   }, []);
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSave = () => {
     setFeedback(null);
     const res = saveGeminiApiSettings({ apiKey: apiKeyInput });
     if (res.ok) {
@@ -149,7 +148,8 @@ export const GeminiApiSettingsPanel: React.FC<GeminiApiSettingsPanelProps> = ({
         バックアップ（JSON）・クラウド同期・DB 初期化の対象外です。
       </p>
 
-      <form onSubmit={handleSave} className="space-y-3">
+      {/* 親フォーム（BottleFormModal 等）内への埋め込みでネスト <form> にならないよう div で構成 */}
+      <div className="space-y-3">
         <div>
           <div className="flex items-center justify-between mb-1">
             <label htmlFor={inputId} className="block text-xs font-bold text-stone-700">
@@ -170,6 +170,15 @@ export const GeminiApiSettingsPanel: React.FC<GeminiApiSettingsPanelProps> = ({
             spellCheck={false}
             value={apiKeyInput}
             onChange={(e) => setApiKeyInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                if (apiKeyInput.trim().length > 0) {
+                  handleSave();
+                }
+              }
+            }}
             placeholder="Google AI Studio の API キーを入力"
             className="w-full min-h-touch text-xs font-mono px-3 py-2.5 rounded-xl border border-stone-300 bg-white focus:outline-hidden focus:ring-2 focus:ring-stone-800"
           />
@@ -198,7 +207,8 @@ export const GeminiApiSettingsPanel: React.FC<GeminiApiSettingsPanelProps> = ({
             {isTesting ? '接続確認中...' : '接続テスト'}
           </button>
           <button
-            type="submit"
+            type="button"
+            onClick={handleSave}
             disabled={apiKeyInput.trim().length === 0}
             className="flex-1 min-w-[120px] min-h-touch py-2 px-3 bg-stone-900 hover:bg-stone-800 text-white font-bold text-xs rounded-xl transition disabled:opacity-50"
           >
@@ -215,7 +225,7 @@ export const GeminiApiSettingsPanel: React.FC<GeminiApiSettingsPanelProps> = ({
             </button>
           )}
         </div>
-      </form>
+      </div>
     </div>
   );
 };

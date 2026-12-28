@@ -100,7 +100,9 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
   // モーダル管理（流用ピッカー・Gemini一括取り込み・説明修正・相場再推定）
   const [isReuseModalOpen, setIsReuseModalOpen] = useState<boolean>(false);
   const [batchImportResult, setBatchImportResult] = useState<GeminiBatchValidationResult | null>(null);
+  const [batchSourcePhotoId, setBatchSourcePhotoId] = useState<string | null>(null);
   const [isBatchModalOpen, setIsBatchModalOpen] = useState<boolean>(false);
+  const [isGeminiApiBusy, setIsGeminiApiBusy] = useState<boolean>(false);
   const [isExplanationCorrectionOpen, setIsExplanationCorrectionOpen] = useState<boolean>(false);
   const [explanationAppliedNotice, setExplanationAppliedNotice] = useState<string | null>(null);
   const [isReferencePriceEstimateOpen, setIsReferencePriceEstimateOpen] = useState<boolean>(false);
@@ -206,6 +208,8 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     setExplanationAppliedNotice(null);
     setIsReferencePriceEstimateOpen(false);
     setReferencePriceAppliedNotice(null);
+    setIsGeminiApiBusy(false);
+    setBatchSourcePhotoId(null);
 
     return () => {
       cancelled = true;
@@ -236,8 +240,12 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
     };
   }, [formValues, allBottles, isEditing]);
 
-  const handleImportBatch = (batchResult: GeminiBatchValidationResult) => {
+  const handleImportBatch = (
+    batchResult: GeminiBatchValidationResult,
+    sourcePhotoId?: string | null
+  ) => {
     setBatchImportResult(batchResult);
+    setBatchSourcePhotoId(sourcePhotoId ?? null);
     setIsBatchModalOpen(true);
   };
 
@@ -381,7 +389,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isLoadingExistingPhotos || isProcessingPhotos) return;
+    if (isLoadingExistingPhotos || isProcessingPhotos || isGeminiApiBusy) return;
     setErrorMessage(null);
 
     const validation = validateAndBuildBottleSubmission(formValues, {
@@ -501,7 +509,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
               onRemovePhoto={handleRemovePhoto}
               onSetPrimaryPhoto={setPrimaryPhotoId}
               onReplaceFile={handleReplacePhoto}
-              disabled={isSubmitting || isLoadingExistingPhotos}
+              disabled={isSubmitting || isLoadingExistingPhotos || isGeminiApiBusy}
             />
           </div>
 
@@ -509,9 +517,13 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
           <GeminiConsultSection
             onImportPayload={handleImportGeminiPayload}
             onImportBatch={handleImportBatch}
+            draftPhotos={draftPhotos}
+            primaryPhotoId={primaryPhotoId}
+            photosBusy={isProcessingPhotos || isLoadingExistingPhotos}
             currentCategory={formValues.category}
             isEditing={isEditing}
             disabled={isSubmitting}
+            onApiBusyChange={setIsGeminiApiBusy}
           />
 
           {/* ④ 基本情報・状態別日付 */}
@@ -670,7 +682,7 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || isProcessingPhotos || isLoadingExistingPhotos}
+              disabled={isSubmitting || isProcessingPhotos || isLoadingExistingPhotos || isGeminiApiBusy}
               className="w-2/3 md:w-auto md:min-w-[200px] md:px-6 min-h-touch bg-stone-900 hover:bg-stone-800 disabled:bg-stone-400 text-white font-bold text-sm rounded-xl transition shadow-xs flex items-center justify-center gap-2"
             >
               {isSubmitting ? (
@@ -705,10 +717,12 @@ export const BottleFormModal: React.FC<BottleFormModalProps> = ({
           batchResult={batchImportResult}
           draftPhotos={draftPhotos}
           primaryPhotoId={primaryPhotoId}
+          initialSourcePhotoId={batchSourcePhotoId}
           allBottles={allBottles}
           onClose={() => {
             setIsBatchModalOpen(false);
             setBatchImportResult(null);
+            setBatchSourcePhotoId(null);
           }}
           onSubmitBatch={handleBatchModalSubmit}
         />

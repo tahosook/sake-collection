@@ -19,6 +19,7 @@ export interface GeminiBatchImportModalProps {
   batchResult: GeminiBatchValidationResult;
   draftPhotos: PhotoRecord[];
   primaryPhotoId: string | null;
+  initialSourcePhotoId?: string | null;
   allBottles: BottleRecord[];
   onClose: () => void;
   onSubmitBatch: (
@@ -32,19 +33,24 @@ export const GeminiBatchImportModal: React.FC<GeminiBatchImportModalProps> = ({
   batchResult,
   draftPhotos,
   primaryPhotoId,
+  initialSourcePhotoId,
   allBottles,
   onClose,
   onSubmitBatch,
 }) => {
-  // 1. デフォルト切り抜き元写真（代表写真、または1枚目のドラフト写真）
-  const defaultSourcePhotoId = useMemo(
-    () =>
-      resolveEffectivePrimaryPhotoId(
-        draftPhotos.map((p) => p.id),
-        primaryPhotoId
-      ),
-    [primaryPhotoId, draftPhotos]
-  );
+  // 1. デフォルト切り抜き元写真（API 送信写真 → 代表写真 → 1枚目のドラフト写真）
+  const defaultSourcePhotoId = useMemo(() => {
+    if (
+      initialSourcePhotoId &&
+      draftPhotos.some((p) => p.id === initialSourcePhotoId)
+    ) {
+      return initialSourcePhotoId;
+    }
+    return resolveEffectivePrimaryPhotoId(
+      draftPhotos.map((p) => p.id),
+      primaryPhotoId
+    );
+  }, [initialSourcePhotoId, primaryPhotoId, draftPhotos]);
 
   const [selectedSourcePhotoId, setSelectedSourcePhotoId] = useState<string | null>(defaultSourcePhotoId);
 
