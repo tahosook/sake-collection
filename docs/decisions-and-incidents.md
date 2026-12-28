@@ -231,6 +231,22 @@
   - 外部 LLM 禁止ルールの全面解除や `@google/genai` SDK 導入（バンドル増・権限境界拡大を避けるため不採用）。
   - IndexedDB `meta` ストア（`syncConfig` と同居）への保存（将来的なストア走査や誤エクスポート・`clearDatabase()` との結合を避け、同期・バックアップ非混入を構造上徹底するため `localStorage` を採用）。
 - **制約・トレードオフ**: 端末ごとに API キー設定が必要であり、ブラウザ→Gemini API 間の CORS・実無料枠挙動は初回導入時のみ実環境での確認（1 回）を要する。また `localStorage` 保存値は同一オリジン上の JS から参照可能なため、既存のセキュリティヘッダ・外部スクリプト非導入・エラー出力時キーサニタイズを維持する。
-- **関連 PR**: PR1 `feat/food-pairing-gemini-api-foundation`（基盤・方針改定）、PR2（予定：UI・フォールバック・E2E）
+- **関連 PR**: PR1 `feat/food-pairing-gemini-api-foundation`（基盤・方針改定）、PR2 #118（`213aa72`：UI・フォールバック・E2E）
+
+### DEC-023（2026-12-28）: 登録（写真付き）および相場目安再推定への Gemini API 対応拡張（Web 検索グラウンディング・呼び出し元許可リスト）
+
+- **背景**: `DEC-022` で導入した食事相談向け Gemini API 基盤（`gemini-helium` 固定・`localStorage` 分離・許可リスト方式）の実キー接続テスト成功を受け、登録用 Gemini 相談（単体・複数本一括）および相場目安再推定にもアプリ内 Gemini API 実行を追加したいニーズが生じた。両機能はいずれも Web 検索の裏付けが前提であり、登録機能は写真入力（EXIF 除去済み）も伴う。
+- **採用方針**:
+  - **許可範囲の限定拡張**: `generativelanguage.googleapis.com` への直接通信（`src/services/geminiApiService.ts` 単一ファイル集約・`gemini-helium` 固定）の許可対象に、「ボトル登録・一括取り込み（写真付き・Web 検索グラウンディング）」と「相場目安の再推定（Web 検索グラウンディング）」を追加する。説明修正（`ExplanationCorrectionModal.tsx`）・Pages Functions・GAS・Service Worker・他社 LLM API・外部 LLM SDK は引き続き禁止する。
+  - **呼び出し元許可リストの機械検査**: `scripts/verify-data.ts` に `ALLOWED_GEMINI_API_CALLERS`（`FoodPairingConsultModal.tsx`・`GeminiApiSettingsPanel.tsx`・`GeminiConsultSection.tsx`・`ReferencePriceEstimateModal.tsx`）を新設し、それ以外のソースモジュールからの `geminiApiService` 参照を遮断する。
+  - **写真送信（`inlineData`）**: 既存 `PhotoRecord`（長辺 1600px・JPEG 0.82・EXIF 除去済み）から `image/jpeg` / `image/webp` の Base64 を抽出してインライン送信する（単体は最大 3 枚、複数本一括は `cropBox` 座標整合のため 1 枚固定、合計 Base64 サイズ上限 8 MiB）。
+  - **Web 検索グラウンディングとフォールバック**: 登録・相場再推定 API 呼び出しでは常に `tools: [{ googleSearch: {} }]` を付与し、`responseMimeType: "application/json"` は併用しない。無料枠等で検索グラウンディングが拒否された場合も**検索オフでの黙殺リトライ・自動再送は行わず**、`grounding_unavailable` エラーとしてプロンプトコピー方式へフォールバックさせる。`groundingMetadata` は画面メモリ上での一時表示のみとし、IndexedDB・バックアップ・同期には保存しない（出典 URL は `isValidHttpUrl` で検証し、`searchEntryPoint` 生 HTML は親 DOM へ直接挿入しない前提で UI 側を設計）。
+  - **3 PR 分割**: PR-A（基盤・ポリシー・検証ガード・単体テスト、UI 変更なし）→ PR-B（相場再推定 UI・設定パネル・E2E）→ PR-C（登録 UI・写真送信・一括取り込み連携・E2E）の 3 段階で実装・レビューする。
+- **不採用とした代替案**:
+  - 検索グラウンディング拒否時に自動で検索オフ再送する案（相場や産地・蔵元のハルシネーションを招き、自動リトライ禁止方針にも反するため不採用）。
+  - 説明修正フロー（URL 指定）を同時に API 化する案（今回のスコープ外とし、許可範囲拡大を最小限に抑えるため不採用）。
+  - Gemini Files API を用いた写真アップロード案（外部ストレージに画像を一時残置せず、`inlineData` 送信で完結させる方が単純かつプライバシー上安全なため不採用）。
+- **制約・トレードオフ**: `gemini-helium` での `googleSearch` ツールの無料枠利用可否は PR-A 実装後の実キー疎通スパイクで確認する。無料枠で利用不可の場合はエラー（`grounding_unavailable` / `quota_exceeded`）からプロンプトコピー方式へフォールバックする設計で吸収する。
+- **関連 PR**: PR-A `feat/gemini-api-multimodal-grounding-foundation`（基盤・検証ガード・単体テスト）、PR-B（予定：相場再推定 UI）、PR-C（予定：登録 UI）
 
 

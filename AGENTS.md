@@ -7,13 +7,13 @@
 
 - スタックは React＋TypeScript＋Vite＋Tailwind CSS＋PWA（ローカルファースト）。
 - 正本データは端末内 IndexedDB に保存する。リポジトリ内で管理するのは、酒の種類・種類別属性の定義と、開発・受入確認用のサンプルデータのみであり、ユーザーのコレクションデータとは完全に分離する。定義やサンプルデータの更新によって既存のコレクションデータを壊さない（スキーマ互換性と移行方針を必ず検討する）。
-- アプリから外部 LLM の API を直接呼ばない方針を原則とし、例外として **「食事に合うお酒を相談」機能のみ**、ユーザー端末に設定した Gemini API キーによる **ブラウザからの Gemini REST API（`generativelanguage.googleapis.com`）直接呼び出し**を許可する（無料枠超過時等のフォールバック用にプロンプトコピー方式も維持）。ボトル登録・一括取り込み・説明修正・相場再推定は引き続きプロンプトコピー＋JSON 取り込み方式のみとし、Pages Functions・GAS・Service Worker・他社 LLM API・外部 LLM SDK は引き続き禁止する。
+- アプリから外部 LLM の API を直接呼ばない方針を原則とし、例外として **「食事に合うお酒を相談」「ボトル登録・一括取り込み（写真付き）」「相場目安の再推定」の 3 機能のみ**、ユーザー端末に設定した Gemini API キーによる **ブラウザからの Gemini REST API（`generativelanguage.googleapis.com`）直接呼び出し**を許可する（無料枠超過・検索グラウンディング不可時等のフォールバック用にプロンプトコピー方式も維持）。説明修正・Pages Functions・GAS・Service Worker・他社 LLM API・外部 LLM SDK は引き続き禁止する。
 - 言語：画面の文言は日本語、コードの識別子は英語。
 
 ## 2. 完了条件
 
 - 変更の完了条件は、リポジトリの標準検証コマンド `npm run verify` の exit 0（`verify:data` → `verify:types` → `verify:lint` → `verify:test` → `verify:build` → `verify:dist` の 6 ステップ。内訳の正本は [docs/architecture.md](docs/architecture.md)）および [docs/verification-checklist.md](docs/verification-checklist.md) に定める自動 UI・証跡確認の完了とする（UI・視覚証跡ワークフロー導入後は CI の通過および PR 固定コメントの証跡確認を完了条件に含める）。
-- 「データ検証（`verify:data` / `verify:dist`）」では、サンプルデータ・スキーマ整合性に加え、リポジトリ内およびビルド成果物 `dist/` への許可された静的アセット・JSON 以外の混入防止、許可リスト（`src/services/geminiApiService.ts` およびビルド後 `dist/assets/*.js` 1 ファイル）以外の外部 LLM API 直呼び出し・LLM SDK 禁止、秘密情報（`VITE_GAS_`・`VITE_GEMINI_`・Google API キー形式等）・他アプリ識別子の混入防止、GAS `VALID_CATEGORIES` / `VALID_STATUSES` と型定義の一致を検査する。
+- 「データ検証（`verify:data` / `verify:dist`）」では、サンプルデータ・スキーマ整合性に加え、リポジトリ内およびビルド成果物 `dist/` への許可された静的アセット・JSON 以外の混入防止、許可リスト（`src/services/geminiApiService.ts` およびビルド後 `dist/assets/*.js` 1 ファイル）以外の外部 LLM API 直呼び出し・呼び出し元許可リスト（`ALLOWED_GEMINI_API_CALLERS`）外の参照・LLM SDK 禁止、秘密情報（`VITE_GAS_`・`VITE_GEMINI_`・Google API キー形式等）・他アプリ識別子の混入防止、GAS `VALID_CATEGORIES` / `VALID_STATUSES` と型定義の一致を検査する。
 - `@ts-ignore`・`@ts-expect-error`・`@ts-nocheck`・`eslint-disable` や安易な `any` で検証を逃げない。抑制コメント（`@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` / `eslint-disable`）は `verify:data` で検出し（TS 抑制コメントは `verify:lint` でも禁止）、明示的 `any` は `verify:lint`（`@typescript-eslint/no-explicit-any`）でエラーにする。
 
 ## 3. テスト方針

@@ -6,6 +6,7 @@ import {
   parseGasStringArrayConstant,
   verifyGasSchemaConstantsAlignmentFromSource,
   checkDirectLlmApiContent,
+  checkGeminiApiCallerContent,
   checkSecretOrCrossAppContent,
   listDirectLlmRepoRootFiles,
 } from '../scripts/verify-data';
@@ -155,5 +156,36 @@ describe('verify-data 外部 LLM API 許可リスト・秘密情報検査', () =
     expect(checkSecretOrCrossAppContent(keyLine, 'src/App.tsx', 'repo').length).toBeGreaterThan(0);
     expect(checkSecretOrCrossAppContent(keyLine, 'docs/architecture.md', 'repo').length).toBeGreaterThan(0);
     expect(checkSecretOrCrossAppContent(keyLine, 'dist/assets/app.js', 'dist').length).toBeGreaterThan(0);
+  });
+
+  it('ALLOWED_GEMINI_API_CALLERS 以外のソースから geminiApiService を import / require できないこと', () => {
+    const staticImport = `import { generateReferencePriceEstimateWithGemini } from '../services/geminiApiService';`;
+    const dynamicImport = `const mod = await import('../services/geminiApiService');`;
+    const requireImport = `const mod = require('../services/geminiApiService');`;
+    const commentOnly = `// import { foo } from '../services/geminiApiService';`;
+
+    for (const allowedPath of [
+      'src/services/geminiApiService.ts',
+      'src/components/FoodPairingConsultModal.tsx',
+      'src/components/GeminiApiSettingsPanel.tsx',
+      'src/components/GeminiConsultSection.tsx',
+      'src/components/ReferencePriceEstimateModal.tsx',
+    ]) {
+      expect(checkGeminiApiCallerContent(staticImport, allowedPath)).toEqual([]);
+    }
+
+    for (const disallowedPath of [
+      'src/components/ExplanationCorrectionModal.tsx',
+      'src/services/syncService.ts',
+      'src/storage/bottleStore.ts',
+      'functions/api/sync-config.ts',
+      'gas/Code.gs',
+      'public/sw.js',
+    ]) {
+      expect(checkGeminiApiCallerContent(staticImport, disallowedPath).length).toBeGreaterThan(0);
+      expect(checkGeminiApiCallerContent(dynamicImport, disallowedPath).length).toBeGreaterThan(0);
+      expect(checkGeminiApiCallerContent(requireImport, disallowedPath).length).toBeGreaterThan(0);
+      expect(checkGeminiApiCallerContent(commentOnly, disallowedPath)).toEqual([]);
+    }
   });
 });

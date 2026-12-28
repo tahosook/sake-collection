@@ -16,6 +16,8 @@ export const GEMINI_MODEL_LABEL = 'Gemini Helium' as const;
 
 export const PAIRING_CONSULT_MODES = ['api', 'prompt_copy'] as const;
 export type PairingConsultMode = (typeof PAIRING_CONSULT_MODES)[number];
+export const GEMINI_CONSULT_MODES = PAIRING_CONSULT_MODES;
+export type GeminiConsultMode = PairingConsultMode;
 
 export const MAX_GEMINI_API_KEY_LENGTH = 256;
 
@@ -106,6 +108,8 @@ export function resolveInitialPairingConsultMode(
   }
   return settings?.preferredMode ?? 'api';
 }
+
+export const resolveInitialGeminiConsultMode = resolveInitialPairingConsultMode;
 
 function parseStoredGeminiApiSettings(raw: string | null): GeminiApiSettings | null {
   if (!raw) {
