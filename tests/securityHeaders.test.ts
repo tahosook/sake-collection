@@ -13,6 +13,7 @@ describe('Cloudflare Pages _headers セキュリティ・キャッシュヘッ�
     const parsed = parsePagesHeaders(content);
     expect(parsed.get('/*')?.get('x-frame-options')).toBe('DENY');
     expect(parsed.get('/api/sync-config')?.get('cache-control')).toBe('no-store');
+    expect(parsed.get('/api/gemini')?.get('cache-control')).toBe('no-store');
   });
 
   it('グローバル必須ヘッダ（nosniff / X-Frame-Options / Referrer-Policy / Permissions-Policy）の欠落や改変を検出すること', () => {
@@ -33,7 +34,7 @@ describe('Cloudflare Pages _headers セキュリティ・キャッシュヘッ�
     ).toThrow(/permissions-policy/);
   });
 
-  it('/api/sync-config の no-store 欠落および /sw.js 等の no-cache 欠落を検出すること', () => {
+  it('/api/sync-config および /api/gemini の no-store 欠落・/sw.js 等の no-cache 欠落を検出すること', () => {
     const base = fs.readFileSync(headersPath, 'utf8');
 
     expect(() =>
@@ -41,6 +42,12 @@ describe('Cloudflare Pages _headers セキュリティ・キャッシュヘッ�
         base.replace('/api/sync-config\n  Cache-Control: no-store', '/api/sync-config\n  Cache-Control: no-cache')
       )
     ).toThrow(/no-store/);
+
+    expect(() =>
+      verifySecurityHeadersContent(
+        base.replace('/api/gemini\n  Cache-Control: no-store', '/api/gemini\n  Cache-Control: no-cache')
+      )
+    ).toThrow(/\/api\/gemini/);
 
     expect(() =>
       verifySecurityHeadersContent(base.replace('/sw.js\n  Cache-Control: no-cache', '/sw.js\n  Cache-Control: max-age=3600'))

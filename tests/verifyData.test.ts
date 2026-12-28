@@ -89,16 +89,22 @@ describe('verify-data 外部 LLM API 許可リスト・秘密情報検査', () =
   const sdkPackage = '@' + 'google/genai';
   const syntheticApiKey = 'AI' + 'za' + 'X'.repeat(35);
 
-  it('src/services/geminiApiService.ts のみ Gemini REST API 参照を許可する', () => {
+  it('PR-1 移行過渡期として src/services/geminiApiService.ts と functions/api/gemini.ts のみ Gemini REST API 参照を許可する', () => {
     const sampleCode = `export const BASE = 'https://${geminiEndpoint}/v1beta/models';`;
-    const allowed = checkDirectLlmApiContent(sampleCode, 'src/services/geminiApiService.ts', 'repo');
-    expect(allowed.errors).toEqual([]);
-    expect(allowed.matchedGeminiEndpoint).toBe(true);
+    for (const allowedPath of [
+      'src/services/geminiApiService.ts',
+      'functions/api/gemini.ts',
+    ]) {
+      const allowed = checkDirectLlmApiContent(sampleCode, allowedPath, 'repo');
+      expect(allowed.errors).toEqual([]);
+      expect(allowed.matchedGeminiEndpoint).toBe(true);
+    }
 
     for (const disallowedPath of [
       'src/App.tsx',
       'src/components/FoodPairingConsultModal.tsx',
       'functions/api/sync-config.ts',
+      'functions/_lib/accessJwt.ts',
       'gas/Code.gs',
       'public/sw.js',
     ]) {

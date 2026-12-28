@@ -7,6 +7,9 @@
 /api/sync-config
   Cache-Control: no-store
 
+/api/gemini
+  Cache-Control: no-store
+
 /sw.js
   Cache-Control: no-cache
 
