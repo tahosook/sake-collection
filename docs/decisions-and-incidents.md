@@ -215,5 +215,6 @@
   - 自動マージワークフロー導入案（制約違反・検証確認なしでの意図せぬ破壊的更新リスクのため不採用）。
 - **関連 PR**: PR #111（`c30c207`, `chore/configure-dependabot`：Dependabot 導入）
 - **追記（2026-12-24）**: 実行開始時刻を月曜 `08:00` JST 開始に統一するため、`npm` を `08:00`、`github-actions` を `08:15`（いずれも `day: "monday"`, `timezone: "Asia/Tokyo"`）へ変更した（`chore/align-dependabot-schedule`）。
+- **追記（2026-12-28）**: `minor`/`patch` 更新 PR が複数グループに分かれる手間を減らすため、`npm` の 4 グループ（`react` / `build-and-styling` / `lint-and-types` / `testing`）を `npm-dependencies`（`patterns: ["*"]`、`update-types: ["minor", "patch"]`）の単一グループへ統合し、`idb` を含む全 `npm` パッケージの `minor`/`patch` 更新を 1 PR にまとめる方針とした（`major` は引き続き個別 PR、`typescript` の `major` `ignore`・スケジュール・PR 上限・`github-actions` 設定は維持、`chore/consolidate-dependabot-npm-group`）。
 
 

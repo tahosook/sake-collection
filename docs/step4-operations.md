@@ -558,12 +558,9 @@ GAS の合言葉（`SYNC_PASSPHRASE`）が漏洩した、または漏洩の疑�
 - **対象・スケジュール・PR 上限**:
   - `npm`: 週次（月曜 `08:00` `Asia/Tokyo`）、`open-pull-requests-limit: 3`。
   - `github-actions`: 週次（月曜 `08:15` `Asia/Tokyo`）、`open-pull-requests-limit: 3`（グループ化せず個別 PR）。
-- **`npm` グループ化・除外方針（`minor` / `patch` のみグループ化、`major` は個別 PR）**:
-  - `react`: `react`, `react-dom`, `@types/react`, `@types/react-dom`
-  - `build-and-styling`: `vite`, `@vitejs/plugin-react`, `tailwindcss`, `@tailwindcss/vite`
-  - `lint-and-types`: `typescript`, `eslint`, `@eslint/js`, `typescript-eslint`, `eslint-plugin-react-hooks`, `eslint-plugin-react-refresh`, `globals`, `@types/node`, `tsx`
-  - `testing`: `vitest`, `@playwright/test`, `fake-indexeddb`
-  - **個別 PR 対象**: `idb`（ローカル正本 IndexedDB 永続化層のため影響範囲を明確化）、および全パッケージの `major` 更新。
+- **`npm` グループ化・除外方針（`minor` / `patch` のみ単一グループ化、`major` は個別 PR）**:
+  - `npm-dependencies`: `patterns: ["*"]`（`idb` を含む全 `npm` パッケージの `minor` / `patch` 更新を 1 つの PR に統合）
+  - **個別 PR 対象**: 全パッケージの `major` 更新（`ignore` 対象を除く）。
   - **除外（`ignore`）**: `typescript` の `major` 更新（`version-update:semver-major`）は `typescript-eslint` の制約により意図的に自動 PR 対象外とする（TODO: `typescript-eslint` の制約が解けたら TypeScript 7 へ更新し、`ignore` 解除を検討する）。
 - **不変条件（絶対制約）**:
   - 既存の検証（`Verify` の `npm run verify` 6 ステップおよび `Visual Evidence` `capture` ジョブのビルド・Playwright E2E・証跡撮影・Artifact 生成）は Dependabot PR でも一切スキップ・緩和しません。

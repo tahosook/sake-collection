@@ -13,43 +13,9 @@ updates:
         update-types:
           - "version-update:semver-major"
     groups:
-      react:
+      npm-dependencies:
         patterns:
-          - "react"
-          - "react-dom"
-          - "@types/react"
-          - "@types/react-dom"
-        update-types:
-          - "minor"
-          - "patch"
-      build-and-styling:
-        patterns:
-          - "vite"
-          - "@vitejs/plugin-react"
-          - "tailwindcss"
-          - "@tailwindcss/vite"
-        update-types:
-          - "minor"
-          - "patch"
-      lint-and-types:
-        patterns:
-          - "typescript"
-          - "eslint"
-          - "@eslint/js"
-          - "typescript-eslint"
-          - "eslint-plugin-react-hooks"
-          - "eslint-plugin-react-refresh"
-          - "globals"
-          - "@types/node"
-          - "tsx"
-        update-types:
-          - "minor"
-          - "patch"
-      testing:
-        patterns:
-          - "vitest"
-          - "@playwright/test"
-          - "fake-indexeddb"
+          - "*"
         update-types:
           - "minor"
           - "patch"
