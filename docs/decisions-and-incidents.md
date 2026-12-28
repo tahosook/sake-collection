@@ -258,6 +258,6 @@
   - **クライアント移行・BYOK 廃止・ガード引き締め（PR-2）**: `src/services/geminiApiService.ts` を `/api/gemini` 呼び出し専用へ切替え、`localStorage` BYOK 保存・キー入力 UI を廃止。既存端末に残留する旧キー `sake-collection:gemini-api-settings:v1` は起動時・読込時に `purgeLegacyGeminiApiKeyStorage()` で自動消去し、非秘匿 UI 設定 `sake-collection:gemini-ui-prefs:v1`（`preferredMode` のみ）へ分離した。
   - **休眠呼び出し切り離しと呼び出し元許可リスト 2 区分化**: `GeminiConsultSection.tsx` / `ReferencePriceEstimateModal.tsx` から `geminiApiService.ts` への参照を切り離し、`scripts/verify-data.ts` で `ALLOWED_GEMINI_API_SOURCE_FILES` を `functions/api/gemini.ts` のみ・`MAX_ALLOWED_GEMINI_DIST_FILES = 0`・`ALLOWED_GEMINI_API_EXECUTE_CALLERS` / `ALLOWED_GEMINI_API_STATUS_CALLERS` のシンボル単位検査へ引き締めた。
 - **制約・トレードオフ**: 案 B では引き続き無料枠のため登録・相場再推定はコピー方式運用とする。将来 Tier 1 キー（案 C）へ移行する際は Production Secret 差し替え＋サーバー側許可解放＋クライアント側許可リスト追加で最小差分移行可能。
-- **関連 PR**: PR-0 #124（`756215c`：設計書）、PR-1 #125（`2bc967b`：サーバー側基盤）、PR-2（`feat/gemini-proxy-client-migration`：クライアント移行・BYOK 廃止・ガード引き締め）
+- **関連 PR**: PR-0 #124（`756215c`：設計書）、PR-1 #125（`2bc967b`：サーバー側基盤）、PR-2 #126（`d99296c`：クライアント移行・BYOK 廃止・ガード引き締め）
 
 
