@@ -53,9 +53,18 @@ describe('Gemini 相談・取り込み・ドメインロジックテスト (PR #
 
       // 相場ルールの単一正本と不変条件（4根拠 (a)〜(d)・"market"/"inferred"/null・description非記述）
       expect(singlePrompt).toContain(REFERENCE_PRICE_PROMPT_RULES);
+      expect(batchPrompt).toContain(REFERENCE_PRICE_PROMPT_RULES);
       expect(REFERENCE_PRICE_PROMPT_RULES).not.toContain('description');
       for (const token of ['"market"', '"inferred"', '(a)', '(b)', '(c)', '(d)', 'estimatedPriceYen: null']) {
         expect(REFERENCE_PRICE_PROMPT_RULES).toContain(token);
+      }
+
+      // 登録時プロンプトの価格調査・容量未確定フォールバック不変条件（null時理由note記載は追加しない）
+      for (const prompt of [singlePrompt, batchPrompt]) {
+        expect(prompt).toContain('別途Web検索');
+        expect(prompt).toContain('標準流通容量');
+        expect(prompt).toContain('volumeMl: null');
+        expect(prompt).not.toContain('note に理由を簡潔に記載');
       }
 
       // 必須 JSON スキーマキーと正確さ・分類の不変条件
