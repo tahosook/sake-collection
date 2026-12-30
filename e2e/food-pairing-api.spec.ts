@@ -183,6 +183,8 @@ test.describe('食事相談 /api/gemini プロキシ移行・BYOK 廃止 E2E', (
 
       await page.getByRole('button', { name: '接続状態を確認' }).click();
       await expect(page.getByText(/接続確認に成功しました.*food_pairing/)).toBeVisible();
+      await expect(page.getByText('無料枠（食事相談）', { exact: true })).toBeVisible();
+      await expect(page.getByText('有料枠・Web 検索', { exact: true })).toBeVisible();
 
       await page
         .getByRole('navigation', { name: '主要ナビゲーション' })

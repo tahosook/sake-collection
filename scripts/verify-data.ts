@@ -275,21 +275,34 @@ function verifyNoRealPhotosOrData(scanRootSubdir?: string): void {
 export const ALLOWED_GEMINI_API_SOURCE_FILES = new Set([
   'functions/api/gemini.ts',
 ]);
+/**
+ * ファイル×許可シンボル単位の厳密な呼び出し元許可リスト
+ * （PR-2: ReferencePriceEstimateModal を追加、GeminiConsultSection は PR-3 で追加）
+ */
+export const ALLOWED_GEMINI_API_CALLER_SYMBOLS = new Map<string, ReadonlySet<string>>([
+  [
+    'src/components/FoodPairingConsultModal.tsx',
+    new Set(['generateFoodPairingWithGemini', 'fetchGeminiProxyStatus']),
+  ],
+  [
+    'src/components/ReferencePriceEstimateModal.tsx',
+    new Set(['generateReferencePriceEstimateWithGemini', 'fetchGeminiProxyStatus']),
+  ],
+  [
+    'src/components/GeminiApiSettingsPanel.tsx',
+    new Set(['fetchGeminiProxyStatus']),
+  ],
+]);
 export const ALLOWED_GEMINI_API_EXECUTE_CALLERS = new Set([
   'src/components/FoodPairingConsultModal.tsx',
+  'src/components/ReferencePriceEstimateModal.tsx',
 ]);
 export const ALLOWED_GEMINI_API_STATUS_CALLERS = new Set([
   'src/components/FoodPairingConsultModal.tsx',
   'src/components/GeminiApiSettingsPanel.tsx',
+  'src/components/ReferencePriceEstimateModal.tsx',
 ]);
 export const MAX_ALLOWED_GEMINI_DIST_FILES = 0;
-
-const GEMINI_API_STATUS_SYMBOLS = new Set(['fetchGeminiProxyStatus']);
-const GEMINI_API_EXECUTE_SYMBOLS = new Set([
-  'generateFoodPairingWithGemini',
-  'generateReferencePriceEstimateWithGemini',
-  'generateBottleRegistrationWithGemini',
-]);
 
 const GEMINI_API_DYNAMIC_OR_REQUIRE_REGEX =
   /\b(?:import|require)\s*\(\s*['"][^'"]*geminiApiService(?:\.(?:ts|tsx|js|jsx|mjs|cjs))?['"]\s*\)/g;
@@ -331,7 +344,7 @@ function extractNamedValueSpecifiers(clause: string): {
 }
 
 /**
- * 呼び出し元許可リスト（実行系・状態確認系の 2 区分）と参照シンボルを検査する
+ * 呼び出し元許可リスト（ファイル×シンボル単位）と参照形式を検査する
  */
 export function checkGeminiApiCallerContent(
   content: string,
@@ -341,10 +354,7 @@ export function checkGeminiApiCallerContent(
     return [];
   }
 
-  const isExecuteAllowed = ALLOWED_GEMINI_API_EXECUTE_CALLERS.has(normalizedRelPath);
-  const isStatusAllowed = ALLOWED_GEMINI_API_STATUS_CALLERS.has(normalizedRelPath);
-  const isAnyAllowed = isExecuteAllowed || isStatusAllowed;
-
+  const allowedSymbols = ALLOWED_GEMINI_API_CALLER_SYMBOLS.get(normalizedRelPath);
   const stripped = stripJsComments(content);
   const errors: string[] = [];
 
@@ -377,9 +387,9 @@ export function checkGeminiApiCallerContent(
     const isTypeOnly = Boolean(staticMatch[1]);
     const clause = staticMatch[2] ?? '';
 
-    if (!isAnyAllowed) {
+    if (!allowedSymbols) {
       errors.push(
-        `${normalizedRelPath}:${lineNum} は geminiApiService の呼び出し元許可リスト（ALLOWED_GEMINI_API_EXECUTE_CALLERS / ALLOWED_GEMINI_API_STATUS_CALLERS）に含まれていません`
+        `${normalizedRelPath}:${lineNum} は geminiApiService の呼び出し元許可リスト（ALLOWED_GEMINI_API_CALLER_SYMBOLS）に含まれていません`
       );
       continue;
     }
@@ -397,21 +407,9 @@ export function checkGeminiApiCallerContent(
     }
 
     for (const symbol of parsed.valueNames) {
-      if (GEMINI_API_EXECUTE_SYMBOLS.has(symbol)) {
-        if (!isExecuteAllowed) {
-          errors.push(
-            `${normalizedRelPath}:${lineNum} は実行シンボル '${symbol}' を参照していますが ALLOWED_GEMINI_API_EXECUTE_CALLERS に含まれていません`
-          );
-        }
-      } else if (GEMINI_API_STATUS_SYMBOLS.has(symbol)) {
-        if (!isStatusAllowed) {
-          errors.push(
-            `${normalizedRelPath}:${lineNum} は状態確認シンボル '${symbol}' を参照していますが ALLOWED_GEMINI_API_STATUS_CALLERS に含まれていません`
-          );
-        }
-      } else if (!isExecuteAllowed) {
+      if (!allowedSymbols.has(symbol)) {
         errors.push(
-          `${normalizedRelPath}:${lineNum} は状態確認専用許可リストで非許可のシンボル '${symbol}' を参照しています`
+          `${normalizedRelPath}:${lineNum} は許可リスト外のシンボル '${symbol}' を参照しています`
         );
       }
     }
