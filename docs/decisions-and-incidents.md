@@ -260,4 +260,15 @@
 - **制約・トレードオフ**: 案 B では引き続き無料枠のため登録・相場再推定はコピー方式運用とする。将来 Tier 1 キー（案 C）へ移行する際は Production Secret 差し替え＋サーバー側許可解放＋クライアント側許可リスト追加で最小差分移行可能。
 - **関連 PR**: PR-0 #124（`756215c`：設計書）、PR-1 #125（`2bc967b`：サーバー側基盤）、PR-2 #126（`d99296c`：クライアント移行・BYOK 廃止・ガード引き締め）
 
+### DEC-025（2026-12-30）: Web 検索必須ケースの有料 Gemini API（Tier 1＋Google 検索グラウンディング）2 キー物理分離対応
+
+- **背景**: 食事相談（`food_pairing`）は無料枠キーでプロキシ稼働済みだが、Web 検索の裏付けが必要なボトル登録（`bottle_registration`）と相場目安再推定（`reference_price`）は無料枠で Google Search Grounding が利用できないためコピー方式運用のままだった。食事相談を無料枠のまま維持しつつ、Web 検索必須ケースのみ有料 Tier 1 キーでアプリ内実行できるようにする設計を採用した（設計書: `docs/gemini-paid-grounded-api-design.md`）。
+- **採用方針**:
+  - **対象線引き**: `reference_price` と `bottle_registration` のみ有料 Tier 1 化。`food_pairing` は無料枠キー維持（契約不変）。URL 指定の説明修正（`ExplanationCorrectionModal`）は `urlContext`・サーバー側 SSRF／トークン上限の再評価が必要なため Phase 1 対象外（コピー方式専用維持）。
+  - **2 キー物理分離とキルスイッチ**: 無料プロジェクト `SAKE_GEMINI_API_KEY` と有料 Tier 1 プロジェクト `SAKE_GEMINI_PAID_API_KEY`＋`SAKE_GEMINI_ENABLE_GROUNDING="true"` に物理分離。相互フォールバック禁止、同一キー誤設定時は `503 paid_proxy_unconfigured` fail-closed、Preview はすべて未設定。
+  - **多層防御による費用上限**: Google Cloud 側 RPD/RPM クォータ引き下げ（物理上限）＋予算アラート＋キルスイッチ＋プロキシ側のアクション別ストリーム上限（`X-Sake-Gemini-Action: bottle_registration`＋有効時のみ 10 MiB、テキスト系 256 KiB）・`maxOutputTokens` 固定（4,096 / 8,192）・自動リトライ禁止・検索なし黙殺再送禁止・有料専用 Isolate 内バースト抑止（60s あたり 6 回）。
+  - **動的 UI 制御・非永続化・隔離**: 静的フラグ `ENABLE_GROUNDED_GEMINI_API_UI` を廃止し `GET /api/gemini` の `enabledActions` を単一正本化。全失敗系で 1 タップ「プロンプトをコピーして切替」を常設し、自動保存は禁止。`groundingMetadata` は画面メモリ上の一時表示のみ（DB/バックアップ非保存）、`searchEntryPoint` は `iframe sandbox="allow-popups"`（`allow-popups-to-escape-sandbox` 不使用）に隔離。
+  - **許可リスト精緻化**: `scripts/verify-data.ts` をファイル×許可シンボル単位マップ `ALLOWED_GEMINI_API_CALLER_SYMBOLS` へ強化し、`FoodPairingConsultModal` / `ReferencePriceEstimateModal` / `GeminiConsultSection` / `GeminiApiSettingsPanel` 間のクロスアクション参照を機械遮断。
+- **関連 PR**: PR-0 #128（`06fd090`：設計書）、PR-1 #129（`7c0e812`：サーバー 2 キー分離・プロキシ拡張）、PR-2 #130（`72b5112`：相場再推定 UI・2 系統ステータスカード）、PR-3（`feat/gemini-paid-registration-ui`：登録/一括取り込み UI・静的フラグ整理・E2E・正本文書現行化）
+
 

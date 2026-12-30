@@ -196,7 +196,7 @@ export interface BackupData {
 ### セキュリティ境界と先行アプリ分離
 - **画面側（Cloudflare Access）**：本番・プレビュー双方をワンタイムログインコード認証で保護。
 - **データ側（GAS Web App）**：`SYNC_PASSPHRASE` による fail-closed 認証（定数時間比較）。シートの `SyncMeta.appIdentifier === 'sake-collection'` 検証や Drive フォルダ非公開確認を実施。
-- **外部 LLM API 境界（Pages Functions プロキシ限定）**：外部 LLM API（`generativelanguage.googleapis.com`、`gemini-helium` 固定）の呼び出しは **Cloudflare Pages Functions プロキシ（`functions/api/gemini.ts` 単一ファイルのみ）** に限定し、Cloudflare Access JWT 検証を通過した認証済みリクエストに対して Production Secret（`SAKE_GEMINI_API_KEY`、Preview 未設定時は `503` fail-closed）を用いて実行する。案 B 時点の有効アクションは **`food_pairing`（「食事に合うお酒を相談」）のみ** とし、`reference_price` / `bottle_registration` はサーバー側で `403 action_disabled` 拒否する（`tools` / `generationConfig` のクライアント指定は無視）。ブラウザ側 `localStorage` BYOK は廃止済み（残留旧キー `sake-collection:gemini-api-settings:v1` は起動時・読込時に自動削除）。`verify:data` / `verify:dist` では `functions/api/gemini.ts` 以外のエンドポイント参照（`dist/` 上限 **0 ファイル**）および呼び出し元許可リスト 2 区分（`ALLOWED_GEMINI_API_EXECUTE_CALLERS` / `ALLOWED_GEMINI_API_STATUS_CALLERS`）と参照シンボルを検査する。
+- **外部 LLM API 境界（Pages Functions プロキシ限定・2 キー物理分離）**：外部 LLM API（`generativelanguage.googleapis.com`、`gemini-helium` 固定）の呼び出しは **Cloudflare Pages Functions プロキシ（`functions/api/gemini.ts` 単一ファイルのみ）** に限定し、Cloudflare Access JWT 検証を通過した認証済みリクエストに対してのみ実行する。キーは 2 系統に物理分離し相互フォールバックを禁止する：**`food_pairing`（「食事に合うお酒を相談」）** は無料枠 `SAKE_GEMINI_API_KEY`（`tools` なし）を維持し、Web 検索必須の **`reference_price`（「相場目安の再推定」）** と **`bottle_registration`（「ボトル登録・一括取り込み（写真付き）」）** のみ `SAKE_GEMINI_ENABLE_GROUNDING === "true"` かつ別プロジェクトの有料 Tier 1 キー `SAKE_GEMINI_PAID_API_KEY`（`tools: [{ googleSearch: {} }]` 固定、`responseMimeType` 非併用）で許可する（未有効時は `403 action_disabled`、同一キー誤設定時は `503 paid_proxy_unconfigured`、Preview 環境はすべて未設定 `503` fail-closed）。説明修正（URL 指定）はコピー方式専用。`verify:data` / `verify:dist` では `functions/api/gemini.ts` 以外のエンドポイント参照（`dist/` 上限 **0 ファイル**）およびファイル×シンボル単位許可リスト（`ALLOWED_GEMINI_API_CALLER_SYMBOLS`）を検査する。
 - **PWA**：`public/sw.js` は `/api/*`・`/cdn-cgi/*`・`/sw.js`・外部オリジンを完全に素通しし、`install` 時に Access リダイレクト等を受けた場合は中断して既存キャッシュを保護します。
 - 先行アプリ（Smart Closet）とはリポジトリ・Drive・Sheets・GAS・Cloudflare Pages / Access を完全に分離しています。
 
@@ -270,7 +270,7 @@ sake-collection/
    - サンプルデータ整合性・双方向参照整合性（`validateBackupData` 委譲＋全 12 種・全 4 状態・SHA-256/byteSize）
    - 禁止コメント検査（`public/` を含む対象全体で `@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` / `eslint-disable` を検出）
    - 許可外 JSON・画像ファイル混入防止（ホワイトリスト方式＋`local-data/` Git 未追跡検査）
-   - 許可ファイル以外の外部 LLM API 直呼び出し・呼び出し元許可リスト 2 区分（`ALLOWED_GEMINI_API_EXECUTE_CALLERS` / `ALLOWED_GEMINI_API_STATUS_CALLERS`）外の `geminiApiService` 参照およびシンボル違反・全 LLM SDK 参照禁止検査（`functions/api/gemini.ts` のみ `generativelanguage.googleapis.com` を許可。`src/`・リポジトリ直下設定ファイル・`index.html`・`functions/` 他ファイル・`gas/`・`public/`・`scripts/`、他社 LLM API、SDK は全面禁止）
+   - 許可ファイル以外の外部 LLM API 直呼び出し・ファイル×シンボル単位許可リスト（`ALLOWED_GEMINI_API_CALLER_SYMBOLS`）外の `geminiApiService` 参照およびシンボル違反・全 LLM SDK 参照禁止検査（`functions/api/gemini.ts` のみ `generativelanguage.googleapis.com` を許可。`src/`・リポジトリ直下設定ファイル・`index.html`・`functions/` 他ファイル・`gas/`・`public/`・`scripts/`、他社 LLM API、SDK は全面禁止）
    - 秘密情報（実 GAS URL・`VITE_GAS_`・`VITE_GEMINI_`・Google API キー形式）および他アプリ識別子混入防止検査
    - `gas/Code.gs` の `VALID_CATEGORIES` / `VALID_STATUSES` と `src/types/sake.ts` の完全一致検査
    - `public/_headers` の必須セキュリティ・キャッシュヘッダ検査

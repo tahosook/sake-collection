@@ -25,7 +25,7 @@
 
 | レイヤー | 実行コマンド／トリガー | 主な担保対象 | 導入状況 |
 | :--- | :--- | :--- | :---: |
-| **第 1 層：標準静的・ロジック検証** | `npm run verify`（CI `verify.yml` ＋ PR 前実行） | `verify:data`（サンプルデータ整合性・禁止コメント・許可外画像/JSON・許可リスト外 LLM API/SDK 禁止（`functions/api/gemini.ts` のみ・`dist/` 0 件）・呼び出し元許可リスト 2 区分（`ALLOWED_GEMINI_API_EXECUTE_CALLERS` / `ALLOWED_GEMINI_API_STATUS_CALLERS`）・秘匿情報（`VITE_GAS_` / `VITE_GEMINI_` / Google API キー形式）/他アプリ識別子・GAS 定数一致・`/api/gemini` `no-store`）、`verify:types`、`verify:lint`、`verify:test`（ドメイン・ストレージ・同期・PWA ポリシー・GAS `node:vm`・Functions Access JWT 検証）、`verify:build`、`verify:dist` | 実装済 |
+| **第 1 層：標準静的・ロジック検証** | `npm run verify`（CI `verify.yml` ＋ PR 前実行） | `verify:data`（サンプルデータ整合性・禁止コメント・許可外画像/JSON・許可リスト外 LLM API/SDK 禁止（`functions/api/gemini.ts` のみ・`dist/` 0 件）・ファイル×シンボル単位許可リスト `ALLOWED_GEMINI_API_CALLER_SYMBOLS`・秘匿情報（`VITE_GAS_` / `VITE_GEMINI_` / Google API キー形式）/他アプリ識別子・GAS 定数一致・`/api/gemini` `no-store`）、`verify:types`、`verify:lint`、`verify:test`（ドメイン・ストレージ・同期・PWA ポリシー・GAS `node:vm`・Functions Access JWT 検証）、`verify:build`、`verify:dist` | 実装済 |
 | **第 2 層：Functions・ヘッダ自動検証** | `npm run verify:test` / `npm run verify:dist` に組込 | `functions/api/sync-config.ts` の Access JWT 署名・クレーム・fail-closed 検証（メモリ内一時 RSA 鍵生成）、`public/_headers` および `dist/_headers` の必須セキュリティヘッダ・キャッシュヘッダ検査 | 実装済 |
 | **第 3 層：視覚証跡（PR 固定コメント）** | CI 1 ワークフロー内 2 ジョブ分離（`capture`: `contents: read` / `comment`: `needs: capture`・`pull-requests: write`・同一リポジトリ PR 限定・非 checkout） | サンプルデータ＋外部通信全遮断の `vite preview` 上で主要画面のモバイル（`390x844`）／デスクトップ（`1280x800`）スクリーンショット撮影、許可リスト無害化済みマニフェスト表＋Artifact リンクを PR 固定コメントへ自動添付 | 実装済 |
 | **第 4 層：ブラウザ主要フロー UI テスト** | `npm run test:e2e`（CI Playwright 実行） | 一覧・まとめ表示・詳細・状態遷移・まとめて開封・本数調整・手動登録/編集・バックアップ復元・クリップボード＆Gemini 往復・写真 EXIF 除去・モック GAS による自動同期 | 実装済 |

@@ -108,7 +108,7 @@
 - ローカルファースト（端末内保存が正、同期は複製）。
 - Smart Closet の本番に一切影響を与えない。
 - スマホでの操作性を優先（タップ対象は44px以上、写真中心の画面）。
-- Gemini API キーは Cloudflare Pages Production Secrets（`SAKE_GEMINI_API_KEY`）のみに保持し、Preview 環境には設定しない（`503` fail-closed）。ブラウザの `localStorage`（残留旧キーは自動削除）・IndexedDB・バックアップ・同期・リポジトリ・ビルド成果物へは含めない。外部 LLM API への通信は認証済み Pages Functions プロキシ（`functions/api/gemini.ts`、`generativelanguage.googleapis.com`）のみに限定し、現在の有効機能は「食事に合うお酒を相談」（`food_pairing`）のみ（登録・相場再推定・説明修正はコピー方式運用、無料枠超過・プロキシ未設定・オフライン時はコピー方式へフォールバック可能）。
+- Gemini API キーは Cloudflare Pages Production Secrets のみに保持し、無料枠用 `SAKE_GEMINI_API_KEY`（食事相談 `food_pairing` 専用）と有料 Tier 1 用 `SAKE_GEMINI_PAID_API_KEY`（Web 検索必須の相場再推定 `reference_price`・ボトル登録 `bottle_registration` 専用、別 Google Cloud プロジェクト）を分離する。Preview 環境には両 Secret および `SAKE_GEMINI_ENABLE_GROUNDING` を設定しない（`503` fail-closed）。ブラウザの `localStorage`（残留旧キーは自動削除）・IndexedDB・バックアップ・同期・リポジトリ・ビルド成果物へは含めない。外部 LLM API への通信は認証済み Pages Functions プロキシ（`functions/api/gemini.ts`、`generativelanguage.googleapis.com`）のみに限定し、全機能でプロンプトコピー方式のフォールバックを常設する（説明修正はコピー方式専用）。
 
 ## 7. 開発プロセス
 

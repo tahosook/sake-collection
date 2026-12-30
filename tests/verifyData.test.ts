@@ -191,6 +191,15 @@ describe('verify-data 外部 LLM API 許可リスト・秘密情報検査', () =
     expect(checkGeminiApiCallerContent(foodPairingImport, 'src/components/ReferencePriceEstimateModal.tsx').length).toBeGreaterThan(0);
     expect(checkGeminiApiCallerContent(regImport, 'src/components/ReferencePriceEstimateModal.tsx').length).toBeGreaterThan(0);
 
+    // GeminiConsultSection.tsx: bottle_registration + photoRecordToGeminiInlineImage + status のみ許可
+    const inlineImgImport = `import { photoRecordToGeminiInlineImage } from '../services/geminiApiService';`;
+    expect(checkGeminiApiCallerContent(regImport, 'src/components/GeminiConsultSection.tsx')).toEqual([]);
+    expect(checkGeminiApiCallerContent(inlineImgImport, 'src/components/GeminiConsultSection.tsx')).toEqual([]);
+    expect(checkGeminiApiCallerContent(statusImport, 'src/components/GeminiConsultSection.tsx')).toEqual([]);
+    expect(checkGeminiApiCallerContent(typeOnlyImport, 'src/components/GeminiConsultSection.tsx')).toEqual([]);
+    expect(checkGeminiApiCallerContent(foodPairingImport, 'src/components/GeminiConsultSection.tsx').length).toBeGreaterThan(0);
+    expect(checkGeminiApiCallerContent(refPriceImport, 'src/components/GeminiConsultSection.tsx').length).toBeGreaterThan(0);
+
     // GeminiApiSettingsPanel.tsx: status のみ許可
     expect(checkGeminiApiCallerContent(statusImport, 'src/components/GeminiApiSettingsPanel.tsx')).toEqual([]);
     expect(checkGeminiApiCallerContent(typeOnlyImport, 'src/components/GeminiApiSettingsPanel.tsx')).toEqual([]);
@@ -202,13 +211,13 @@ describe('verify-data 外部 LLM API 許可リスト・秘密情報検査', () =
     // 動的 import / require は許可ファイル内でも禁止
     expect(checkGeminiApiCallerContent(dynamicImport, 'src/components/FoodPairingConsultModal.tsx').length).toBeGreaterThan(0);
     expect(checkGeminiApiCallerContent(requireImport, 'src/components/ReferencePriceEstimateModal.tsx').length).toBeGreaterThan(0);
+    expect(checkGeminiApiCallerContent(requireImport, 'src/components/GeminiConsultSection.tsx').length).toBeGreaterThan(0);
 
     // 自身は免除
     expect(checkGeminiApiCallerContent(foodPairingImport, 'src/services/geminiApiService.ts')).toEqual([]);
 
-    // 登録（PR-3 まで未接続）・説明修正・同期・ストレージ・Functions・GAS・SW は参照不可
+    // 説明修正・同期・ストレージ・Functions・GAS・SW は参照不可
     for (const disallowedPath of [
-      'src/components/GeminiConsultSection.tsx',
       'src/components/ExplanationCorrectionModal.tsx',
       'src/services/syncService.ts',
       'src/storage/bottleStore.ts',
