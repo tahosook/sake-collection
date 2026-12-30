@@ -87,6 +87,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
   );
   const [apiResponseMeta, setApiResponseMeta] = useState<ApiResponseMeta | null>(null);
   const [showRawFixInApiMode, setShowRawFixInApiMode] = useState<boolean>(false);
+  const [rawFixSourcePhotoId, setRawFixSourcePhotoId] = useState<string | null>(null);
 
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -202,6 +203,10 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
     }
     setConsultMode(nextMode);
     setClipboardError(null);
+    if (nextMode === 'prompt_copy') {
+      setShowRawFixInApiMode(false);
+      setRawFixSourcePhotoId(null);
+    }
   };
 
   const handleTogglePhotoSelection = (photoId: string) => {
@@ -263,6 +268,8 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
     abortInFlightRequest();
     setApiBusy(false);
     setConsultMode('prompt_copy');
+    setShowRawFixInApiMode(false);
+    setRawFixSourcePhotoId(null);
     await copyPromptWithFeedback();
   };
 
@@ -292,6 +299,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
         if (options.keepRawOnError) {
           setJsonText(rawText);
           setShowRawFixInApiMode(true);
+          setRawFixSourcePhotoId(options.sourcePhotoId ?? null);
         }
         return;
       }
@@ -301,6 +309,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
         if (options.keepRawOnError) {
           setJsonText(rawText);
           setShowRawFixInApiMode(true);
+          setRawFixSourcePhotoId(options.sourcePhotoId ?? null);
         }
         return;
       }
@@ -317,6 +326,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
         if (options.keepRawOnError) {
           setJsonText(rawText);
           setShowRawFixInApiMode(true);
+          setRawFixSourcePhotoId(options.sourcePhotoId ?? null);
         }
         return;
       }
@@ -324,6 +334,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
       onImportBatch?.(result.result, options.sourcePhotoId ?? null);
       setJsonText('');
       setShowRawFixInApiMode(false);
+      setRawFixSourcePhotoId(null);
       return;
     }
 
@@ -332,6 +343,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
       if (options.keepRawOnError) {
         setJsonText(rawText);
         setShowRawFixInApiMode(true);
+        setRawFixSourcePhotoId(options.sourcePhotoId ?? null);
       }
       return;
     }
@@ -342,11 +354,22 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
     setSkippedFields(res.skippedFields);
     setJsonText('');
     setShowRawFixInApiMode(false);
+    setRawFixSourcePhotoId(null);
   };
 
   const handleImport = () => {
     runImportAndValidate(jsonText, {
-      sourcePhotoId: effectiveAllowBatch ? (selectedPhotos[0]?.id ?? null) : null,
+      sourcePhotoId: null,
+    });
+  };
+
+  const handleReimportApiRaw = () => {
+    const validSourcePhotoId =
+      rawFixSourcePhotoId && draftPhotos.some((p) => p.id === rawFixSourcePhotoId)
+        ? rawFixSourcePhotoId
+        : null;
+    runImportAndValidate(jsonText, {
+      sourcePhotoId: validSourcePhotoId,
     });
   };
 
@@ -385,6 +408,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
     setGroundingMetadata(null);
     setApiResponseMeta(null);
     setShowRawFixInApiMode(false);
+    setRawFixSourcePhotoId(null);
 
     const promptSnapshot = buildGeminiConsultationPrompt({
       todayDate: getTodayDateString(),
@@ -723,7 +747,7 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
                     <button
                       type="button"
                       disabled={disabled || !jsonText.trim()}
-                      onClick={handleImport}
+                      onClick={handleReimportApiRaw}
                       className="min-h-touch px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl transition inline-flex items-center gap-1.5"
                     >
                       <SparklesIcon className="w-4 h-4" />

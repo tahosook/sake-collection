@@ -379,6 +379,31 @@ test.describe('ボトル登録・一括取り込み（有料 Tier 1 プロキシ
       await createModal.getByRole('button', { name: '送信写真 2 を選択' }).click();
       await expect(createModal.getByText('選択中 1 / 1枚')).toBeVisible();
 
+      // 手動コピー方式へ切り替えた場合は API 側の非表示選択写真を引き継がず、代表写真（1枚目）がデフォルトになること
+      await createModal.getByRole('tab', { name: 'プロンプトをコピー' }).click();
+      await createModal.getByPlaceholder(/銘柄名/).fill(
+        JSON.stringify([
+          {
+            name: '手動一括日本酒',
+            category: '日本酒',
+            abv: 15,
+            volumeMl: 720,
+            cropBox: { ymin: 50, xmin: 50, ymax: 950, xmax: 450 },
+          },
+        ])
+      );
+      await createModal.getByRole('button', { name: '結果JSONを取り込む' }).click();
+      const manualBatchModal = page.getByRole('dialog', { name: '複数銘柄の一括取り込み' });
+      await expect(manualBatchModal).toBeVisible();
+      const manualSourceButtons = manualBatchModal.locator('button:has(img)');
+      await expect(manualSourceButtons.nth(0)).toContainText('切り抜き元');
+      await expect(manualSourceButtons.nth(1)).not.toContainText('切り抜き元');
+      await manualBatchModal.getByRole('button', { name: 'キャンセル' }).click();
+      await expect(manualBatchModal).toBeHidden();
+
+      // API モードで実行した場合は送信写真（2枚目）が切り抜き元として引き継がれること
+      await createModal.getByRole('tab', { name: 'アプリ内で相談（API）' }).click();
+      await createModal.getByRole('button', { name: '送信写真 2 を選択' }).click();
       apiScenario = 'batch_success';
       await createModal.getByRole('button', { name: 'APIで相談' }).click();
 
