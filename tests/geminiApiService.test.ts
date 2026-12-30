@@ -323,7 +323,7 @@ describe('geminiApiService（/api/gemini プロキシ経由専用）', () => {
       if (!oversize.ok) expect(oversize.error.code).toBe('payload_too_large');
     });
 
-    it('extractGeminiGroundingMetadata が危険スキームを除外し重複を取り除くこと', () => {
+    it('extractGeminiGroundingMetadata が危険スキームを除外し重複を取り除くこと（生形式・プロキシ正規化形式の両対応）', () => {
       const meta = extractGeminiGroundingMetadata({
         webSearchQueries: ['A', 'A', '  ', 'B'],
         groundingChunks: [
@@ -334,6 +334,25 @@ describe('geminiApiService（/api/gemini プロキシ経由専用）', () => {
       });
       expect(meta.webSearchQueries).toEqual(['A', 'B']);
       expect(meta.sources).toEqual([{ title: '公式A', uri: 'https://example.invalid/a' }]);
+
+      const proxyMeta = extractGeminiGroundingMetadata({
+        hasSearchQueries: true,
+        webSearchQueries: ['銘柄 720ml'],
+        sources: [
+          { uri: 'javascript:alert(1)', title: 'bad' },
+          { uri: 'https://example.invalid/shop', title: '酒販店A' },
+          { uri: 'https://example.invalid/shop', title: '重複A' },
+        ],
+        hasSearchEntryPoint: true,
+        searchEntryPointRenderedContent: '<div>search</div>',
+      });
+      expect(proxyMeta).toEqual({
+        hasSearchQueries: true,
+        webSearchQueries: ['銘柄 720ml'],
+        sources: [{ title: '酒販店A', uri: 'https://example.invalid/shop' }],
+        hasSearchEntryPoint: true,
+        searchEntryPointRenderedContent: '<div>search</div>',
+      });
     });
   });
 });

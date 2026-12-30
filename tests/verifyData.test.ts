@@ -165,9 +165,10 @@ describe('verify-data 外部 LLM API 許可リスト・秘密情報検査', () =
     expect(checkSecretOrCrossAppContent(keyLine, 'dist/assets/app.js', 'dist').length).toBeGreaterThan(0);
   });
 
-  it('呼び出し元許可リスト 2 区分（実行系・状態確認系）と参照シンボルが厳密に強制されること', () => {
-    const executeImport = `import { generateFoodPairingWithGemini } from '../services/geminiApiService';`;
-    const dormantExecuteImport = `import { generateReferencePriceEstimateWithGemini } from '../services/geminiApiService';`;
+  it('呼び出し元許可リスト（ファイル×シンボル単位）が厳密に強制されること', () => {
+    const foodPairingImport = `import { generateFoodPairingWithGemini } from '../services/geminiApiService';`;
+    const refPriceImport = `import { generateReferencePriceEstimateWithGemini } from '../services/geminiApiService';`;
+    const regImport = `import { generateBottleRegistrationWithGemini } from '../services/geminiApiService';`;
     const statusImport = `import { fetchGeminiProxyStatus } from '../services/geminiApiService';`;
     const typeOnlyImport = `import type { GeminiApiError } from '../services/geminiApiService';`;
     const helperImport = `import { sanitizeGeminiErrorMessage } from '../services/geminiApiService';`;
@@ -176,28 +177,38 @@ describe('verify-data 外部 LLM API 許可リスト・秘密情報検査', () =
     const requireImport = `const mod = require('../services/geminiApiService');`;
     const commentOnly = `// import { foo } from '../services/geminiApiService';`;
 
-    // 実行系許可ファイル（FoodPairingConsultModal.tsx のみ）
-    expect(checkGeminiApiCallerContent(executeImport, 'src/components/FoodPairingConsultModal.tsx')).toEqual([]);
+    // FoodPairingConsultModal.tsx: food_pairing + status のみ許可、他アクション禁止
+    expect(checkGeminiApiCallerContent(foodPairingImport, 'src/components/FoodPairingConsultModal.tsx')).toEqual([]);
     expect(checkGeminiApiCallerContent(statusImport, 'src/components/FoodPairingConsultModal.tsx')).toEqual([]);
     expect(checkGeminiApiCallerContent(typeOnlyImport, 'src/components/FoodPairingConsultModal.tsx')).toEqual([]);
-    expect(checkGeminiApiCallerContent(executeImport, 'src/services/geminiApiService.ts')).toEqual([]);
+    expect(checkGeminiApiCallerContent(refPriceImport, 'src/components/FoodPairingConsultModal.tsx').length).toBeGreaterThan(0);
+    expect(checkGeminiApiCallerContent(regImport, 'src/components/FoodPairingConsultModal.tsx').length).toBeGreaterThan(0);
 
-    // 状態確認専用ファイル（GeminiApiSettingsPanel.tsx）: status は許可、execute/helper/namespace は拒否
+    // ReferencePriceEstimateModal.tsx: reference_price + status のみ許可、他アクション禁止
+    expect(checkGeminiApiCallerContent(refPriceImport, 'src/components/ReferencePriceEstimateModal.tsx')).toEqual([]);
+    expect(checkGeminiApiCallerContent(statusImport, 'src/components/ReferencePriceEstimateModal.tsx')).toEqual([]);
+    expect(checkGeminiApiCallerContent(typeOnlyImport, 'src/components/ReferencePriceEstimateModal.tsx')).toEqual([]);
+    expect(checkGeminiApiCallerContent(foodPairingImport, 'src/components/ReferencePriceEstimateModal.tsx').length).toBeGreaterThan(0);
+    expect(checkGeminiApiCallerContent(regImport, 'src/components/ReferencePriceEstimateModal.tsx').length).toBeGreaterThan(0);
+
+    // GeminiApiSettingsPanel.tsx: status のみ許可
     expect(checkGeminiApiCallerContent(statusImport, 'src/components/GeminiApiSettingsPanel.tsx')).toEqual([]);
     expect(checkGeminiApiCallerContent(typeOnlyImport, 'src/components/GeminiApiSettingsPanel.tsx')).toEqual([]);
-    expect(checkGeminiApiCallerContent(executeImport, 'src/components/GeminiApiSettingsPanel.tsx').length).toBeGreaterThan(0);
-    expect(checkGeminiApiCallerContent(dormantExecuteImport, 'src/components/GeminiApiSettingsPanel.tsx').length).toBeGreaterThan(0);
+    expect(checkGeminiApiCallerContent(foodPairingImport, 'src/components/GeminiApiSettingsPanel.tsx').length).toBeGreaterThan(0);
+    expect(checkGeminiApiCallerContent(refPriceImport, 'src/components/GeminiApiSettingsPanel.tsx').length).toBeGreaterThan(0);
     expect(checkGeminiApiCallerContent(helperImport, 'src/components/GeminiApiSettingsPanel.tsx').length).toBeGreaterThan(0);
     expect(checkGeminiApiCallerContent(namespaceImport, 'src/components/GeminiApiSettingsPanel.tsx').length).toBeGreaterThan(0);
 
     // 動的 import / require は許可ファイル内でも禁止
     expect(checkGeminiApiCallerContent(dynamicImport, 'src/components/FoodPairingConsultModal.tsx').length).toBeGreaterThan(0);
-    expect(checkGeminiApiCallerContent(requireImport, 'src/components/FoodPairingConsultModal.tsx').length).toBeGreaterThan(0);
+    expect(checkGeminiApiCallerContent(requireImport, 'src/components/ReferencePriceEstimateModal.tsx').length).toBeGreaterThan(0);
 
-    // 登録・相場再推定・説明修正・同期・ストレージ・Functions・GAS・SW は一切参照不可
+    // 自身は免除
+    expect(checkGeminiApiCallerContent(foodPairingImport, 'src/services/geminiApiService.ts')).toEqual([]);
+
+    // 登録（PR-3 まで未接続）・説明修正・同期・ストレージ・Functions・GAS・SW は参照不可
     for (const disallowedPath of [
       'src/components/GeminiConsultSection.tsx',
-      'src/components/ReferencePriceEstimateModal.tsx',
       'src/components/ExplanationCorrectionModal.tsx',
       'src/services/syncService.ts',
       'src/storage/bottleStore.ts',
@@ -205,8 +216,9 @@ describe('verify-data 外部 LLM API 許可リスト・秘密情報検査', () =
       'gas/Code.gs',
       'public/sw.js',
     ]) {
-      expect(checkGeminiApiCallerContent(executeImport, disallowedPath).length).toBeGreaterThan(0);
-      expect(checkGeminiApiCallerContent(dormantExecuteImport, disallowedPath).length).toBeGreaterThan(0);
+      expect(checkGeminiApiCallerContent(foodPairingImport, disallowedPath).length).toBeGreaterThan(0);
+      expect(checkGeminiApiCallerContent(refPriceImport, disallowedPath).length).toBeGreaterThan(0);
+      expect(checkGeminiApiCallerContent(regImport, disallowedPath).length).toBeGreaterThan(0);
       expect(checkGeminiApiCallerContent(statusImport, disallowedPath).length).toBeGreaterThan(0);
       expect(checkGeminiApiCallerContent(dynamicImport, disallowedPath).length).toBeGreaterThan(0);
       expect(checkGeminiApiCallerContent(requireImport, disallowedPath).length).toBeGreaterThan(0);

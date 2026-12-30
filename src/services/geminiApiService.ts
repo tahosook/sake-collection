@@ -216,9 +216,11 @@ interface ProxyStatusResponseBody {
 interface GeminiRawGroundingMetadata {
   webSearchQueries?: unknown;
   groundingChunks?: unknown;
+  sources?: unknown;
   searchEntryPoint?: {
     renderedContent?: unknown;
   };
+  searchEntryPointRenderedContent?: unknown;
 }
 
 /**
@@ -442,39 +444,53 @@ export function extractGeminiGroundingMetadata(rawMetadata: unknown): GeminiGrou
 
   const sourceUriSet = new Set<string>();
   const sources: GeminiGroundingSource[] = [];
-  if (Array.isArray(raw.groundingChunks)) {
-    for (const chunk of raw.groundingChunks) {
-      if (typeof chunk !== 'object' || chunk === null || Array.isArray(chunk)) continue;
-      const web = (chunk as { web?: unknown }).web;
-      if (typeof web !== 'object' || web === null || Array.isArray(web)) continue;
+  const pushSource = (rawUri: unknown, rawTitle: unknown) => {
+    if (sources.length >= MAX_GROUNDING_SOURCES) return;
+    if (typeof rawUri !== 'string') return;
+    const uri = rawUri.trim();
+    if (!isValidHttpUrl(uri) || sourceUriSet.has(uri)) return;
 
-      const rawUri = (web as { uri?: unknown }).uri;
-      if (typeof rawUri !== 'string') continue;
-      const uri = rawUri.trim();
-      if (!isValidHttpUrl(uri) || sourceUriSet.has(uri)) continue;
-
-      const rawTitle = (web as { title?: unknown }).title;
-      let title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
-      if (title.length === 0) {
-        try {
-          title = new URL(uri).hostname;
-        } catch {
-          title = uri;
-        }
+    let title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+    if (title.length === 0) {
+      try {
+        title = new URL(uri).hostname;
+      } catch {
+        title = uri;
       }
+    }
 
-      sourceUriSet.add(uri);
-      sources.push({ title, uri });
+    sourceUriSet.add(uri);
+    sources.push({ title, uri });
+  };
+
+  if (Array.isArray(raw.sources)) {
+    for (const src of raw.sources) {
+      if (typeof src !== 'object' || src === null || Array.isArray(src)) continue;
+      const record = src as { uri?: unknown; title?: unknown };
+      pushSource(record.uri, record.title);
       if (sources.length >= MAX_GROUNDING_SOURCES) break;
     }
   }
 
+  if (Array.isArray(raw.groundingChunks)) {
+    for (const chunk of raw.groundingChunks) {
+      if (sources.length >= MAX_GROUNDING_SOURCES) break;
+      if (typeof chunk !== 'object' || chunk === null || Array.isArray(chunk)) continue;
+      const web = (chunk as { web?: unknown }).web;
+      if (typeof web !== 'object' || web === null || Array.isArray(web)) continue;
+      const record = web as { uri?: unknown; title?: unknown };
+      pushSource(record.uri, record.title);
+    }
+  }
+
   const rawRenderedContent =
-    typeof raw.searchEntryPoint === 'object' &&
-    raw.searchEntryPoint !== null &&
-    !Array.isArray(raw.searchEntryPoint)
-      ? raw.searchEntryPoint.renderedContent
-      : undefined;
+    typeof raw.searchEntryPointRenderedContent === 'string'
+      ? raw.searchEntryPointRenderedContent
+      : typeof raw.searchEntryPoint === 'object' &&
+          raw.searchEntryPoint !== null &&
+          !Array.isArray(raw.searchEntryPoint)
+        ? raw.searchEntryPoint.renderedContent
+        : undefined;
 
   const hasSearchEntryPoint =
     typeof rawRenderedContent === 'string' && rawRenderedContent.trim().length > 0;

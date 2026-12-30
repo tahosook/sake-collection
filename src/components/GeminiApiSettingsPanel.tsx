@@ -32,6 +32,26 @@ export const GeminiApiSettingsPanel: React.FC<GeminiApiSettingsPanelProps> = ({
     }
   };
 
+  const freeEnabled =
+    status !== null &&
+    status.ok &&
+    (status.tiers?.freeConfigured ?? status.enabledActions.includes('food_pairing'));
+
+  const paidRefPriceEnabled =
+    status !== null &&
+    status.ok &&
+    status.enabledActions.includes('reference_price');
+
+  const paidRegistrationEnabled =
+    status !== null &&
+    status.ok &&
+    status.enabledActions.includes('bottle_registration');
+
+  const paidEnabled =
+    status !== null &&
+    status.ok &&
+    (status.tiers?.paidGroundedEnabled ?? (paidRefPriceEnabled || paidRegistrationEnabled));
+
   const badgeClass =
     status === null
       ? 'bg-stone-100 text-stone-600 border-stone-200'
@@ -43,7 +63,9 @@ export const GeminiApiSettingsPanel: React.FC<GeminiApiSettingsPanelProps> = ({
     status === null
       ? '未確認'
       : status.ok
-        ? '利用可能'
+        ? freeEnabled && paidEnabled
+          ? '利用可能'
+          : '一部利用可能'
         : status.reason === 'unconfigured'
           ? '未設定'
           : status.reason === 'offline'
@@ -80,7 +102,7 @@ export const GeminiApiSettingsPanel: React.FC<GeminiApiSettingsPanelProps> = ({
               <code className="font-mono text-[11px]">{GEMINI_MODEL_ID}</code> 固定）
             </p>
             <p className="text-[11px] text-stone-500 mt-0.5 leading-relaxed">
-              認証済みサーバー経由（Cloudflare Pages Functions）で「食事に合うお酒を相談」に利用できます。登録・相場再推定・説明修正はコピー方式で運用しています。
+              認証済みサーバー経由（Cloudflare Pages Functions）で無料枠（食事相談）と有料枠・Web 検索（相場再推定／登録）を分離して利用します。説明修正（URL 指定）はコピー方式専用です。
             </p>
           </div>
         </div>
@@ -93,8 +115,51 @@ export const GeminiApiSettingsPanel: React.FC<GeminiApiSettingsPanelProps> = ({
         </span>
       </div>
 
+      {/* 2 系統の稼働状態表示 */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+        <div className="p-3 rounded-xl border border-stone-200 bg-stone-50 space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-stone-800">無料枠（食事相談）</span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                status === null
+                  ? 'bg-white text-stone-500 border-stone-200'
+                  : freeEnabled
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-amber-50 text-amber-900 border-amber-200'
+              }`}
+            >
+              {status === null ? '未確認' : freeEnabled ? '利用可能' : '未設定'}
+            </span>
+          </div>
+          <p className="text-[11px] text-stone-500">
+            Web 検索なし・無料枠キーで動作
+          </p>
+        </div>
+
+        <div className="p-3 rounded-xl border border-stone-200 bg-stone-50 space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-stone-800">有料枠・Web 検索</span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                status === null
+                  ? 'bg-white text-stone-500 border-stone-200'
+                  : paidEnabled
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-stone-100 text-stone-600 border-stone-300'
+              }`}
+            >
+              {status === null ? '未確認' : paidEnabled ? '利用可能' : '無効 / 未設定'}
+            </span>
+          </div>
+          <p className="text-[11px] text-stone-500">
+            相場再推定（有効化時に API 可）／登録 UI は順次対応
+          </p>
+        </div>
+      </div>
+
       <p className="text-[11px] text-stone-600 leading-relaxed bg-stone-50 border border-stone-200 rounded-xl p-2.5">
-        API キーはサーバー側の非公開設定（Production Secrets）でのみ管理され、この端末のブラウザ（<code className="font-mono">localStorage</code> / IndexedDB）やバックアップには一切保存されません。
+        API キー（無料枠・有料枠とも）はサーバー側の非公開設定（Production Secrets）でのみ別プロジェクト管理され、この端末のブラウザ（<code className="font-mono">localStorage</code> / IndexedDB）やバックアップには一切保存されません。
       </p>
 
       {status && (
