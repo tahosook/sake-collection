@@ -421,7 +421,7 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
               groundingMetadata.searchEntryPointRenderedContent && (
                 <iframe
                   title="Google 検索の候補"
-                  sandbox="allow-popups allow-popups-to-escape-sandbox"
+                  sandbox="allow-popups"
                   referrerPolicy="no-referrer"
                   srcDoc={groundingMetadata.searchEntryPointRenderedContent}
                   className="w-full h-14 border border-stone-200 rounded-xl bg-white"
