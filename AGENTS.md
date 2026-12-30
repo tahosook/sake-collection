@@ -7,7 +7,7 @@
 
 - スタックは React＋TypeScript＋Vite＋Tailwind CSS＋PWA（ローカルファースト）。
 - 正本データは端末内 IndexedDB に保存する。リポジトリ内で管理するのは、酒の種類・種類別属性の定義と、開発・受入確認用のサンプルデータのみであり、ユーザーのコレクションデータとは完全に分離する。定義やサンプルデータの更新によって既存のコレクションデータを壊さない（スキーマ互換性と移行方針を必ず検討する）。
-- アプリから外部 LLM の API を直接呼ばない方針を原則とし、例外として **Cloudflare Pages Functions プロキシ（`functions/api/gemini.ts` 単一ファイルのみ）** を通じ、Cloudflare Access JWT 検証を通過した認証済みリクエストに対してのみ **Gemini REST API（`generativelanguage.googleapis.com`、`gemini-helium` 固定）** の呼び出しを許可する（無料枠超過・プロキシ未設定・オフライン時等のフォールバック用にプロンプトコピー方式を維持）。現在の有効アクションは **「食事に合うお酒を相談」（`food_pairing`）** のみとし、他アクションはサーバー側許可リストで `403 action_disabled` 拒否する（`tools` / `generationConfig` のクライアント指定は受け付けない）。ブラウザ側コード（`src/`・`dist/`）・説明修正・`functions/api/gemini.ts` 以外の Pages Functions・GAS・Service Worker・他社 LLM API・外部 LLM SDK は禁止する。
+- アプリから外部 LLM の API を直接呼ばない方針を原則とし、例外として **Cloudflare Pages Functions プロキシ（`functions/api/gemini.ts` 単一ファイルのみ）** を通じ、Cloudflare Access JWT 検証を通過した認証済みリクエストに対してのみ **Gemini REST API（`generativelanguage.googleapis.com`、`gemini-helium` 固定）** の呼び出しを許可する（無料枠超過・プロキシ未設定・オフライン時等のフォールバック用にプロンプトコピー方式を常設）。キーは 2 系統に物理分離し、相互フォールバックを禁止する：**「食事に合うお酒を相談」（`food_pairing`）** は無料枠キー（`SAKE_GEMINI_API_KEY`、`tools` なし）を維持し、Web 検索必須の **「相場目安の再推定」（`reference_price`）** と **「ボトル登録・一括取り込み（写真付き）」（`bottle_registration`）** のみ `SAKE_GEMINI_ENABLE_GROUNDING === "true"` かつ有料 Tier 1 キー（`SAKE_GEMINI_PAID_API_KEY`、無料キーと別プロジェクト・`tools: [{ googleSearch: {} }]` 固定）で許可する（未有効時は `403 action_disabled`、クライアントの `model` / `tools` / `generationConfig` 指定は無視。UI 再接続は PR-2 / PR-3 で順次実施）。ブラウザ側コード（`src/`・`dist/`）・説明修正（URL 指定）・`functions/api/gemini.ts` 以外の Pages Functions・GAS・Service Worker・他社 LLM API・外部 LLM SDK は禁止する。
 - 言語：画面の文言は日本語、コードの識別子は英語。
 
 ## 2. 完了条件
@@ -45,7 +45,7 @@
 ## 6. 写真・データとプライバシー
 
 - 本リポジトリは公開（Public）である。酒の実写真や実コレクションデータ、実在の保有本数など個人を特定・推定できる情報、合言葉・トークン・API キー（Gemini API キーを含む）・GAS 実 URL・Spreadsheet/Drive/Script/Deployment ID 等の秘匿情報は一切コミットしない（PR 本文・ログ・ドキュメントにも出さず、`<...>` プレースホルダで表記する）。
-- Gemini API キーは **Cloudflare Pages Production Secrets（`SAKE_GEMINI_API_KEY`）のみ** に保管し、Preview 環境には設定しない（未設定時は `503` fail-closed）。ブラウザの `localStorage`（残留旧キーは自動削除）・IndexedDB・バックアップ・クラウド同期・環境変数埋め込み（`VITE_GEMINI_*`）・リポジトリには一切含めない。プロキシからの上流 API 呼び出し時は URL クエリパラメータではなく HTTP ヘッダー `x-goog-api-key` で送信する。
+- Gemini API キーは **Cloudflare Pages Production Secrets のみ** に保管し、無料枠用 `SAKE_GEMINI_API_KEY`（`food_pairing` 専用）と有料 Tier 1 用 `SAKE_GEMINI_PAID_API_KEY`（`reference_price` / `bottle_registration` 専用、別 Google Cloud プロジェクト）を分離する。Preview 環境には両 Secret および `SAKE_GEMINI_ENABLE_GROUNDING` を設定しない（未設定時は `503` fail-closed）。ブラウザの `localStorage`（残留旧キーは自動削除）・IndexedDB・バックアップ・クラウド同期・環境変数埋め込み（`VITE_GEMINI_*`）・リポジトリには一切含めない。プロキシからの上流 API 呼び出し時は URL クエリパラメータではなく HTTP ヘッダー `x-goog-api-key` で送信する。
 - 写真は非公開の Google Drive フォルダ＋端末内 IndexedDB に保存する。Cloudflare Access（画面側境界）と GAS 合言葉認証（データ側境界）は独立した境界として混同せず、Access の許可アドレス等もリポジトリに記載しない。
 - 実データを使ったローカル検証は `.gitignore` 対象のルート直下 `local-data/` のみに置き、`npm run verify`（`scripts/verify-data.ts`）で Git 未追跡および `dist/` 等への混入防止を検査する。画面キャプチャ・自動証跡・サンプルデータは生成画像・ダミーデータのみを使い、PR 固定コメントへの自動添付は実行ジョブ（読み取り専用）とコメント投稿ジョブの分離および許可リスト方式の無害化を必須とする。
 - 写真の扱い（長辺リサイズ・圧縮・EXIF 除去、端末内保存容量、一覧での効率的な写真読み込み、削除時に不要データが残らないこと）は変更時の必須確認事項とする。
