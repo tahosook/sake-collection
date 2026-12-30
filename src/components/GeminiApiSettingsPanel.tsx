@@ -153,7 +153,7 @@ export const GeminiApiSettingsPanel: React.FC<GeminiApiSettingsPanelProps> = ({
             </span>
           </div>
           <p className="text-[11px] text-stone-500">
-            相場再推定（有効化時に API 可）／登録 UI は順次対応
+            相場再推定・ボトル登録（有効化時に API 可）
           </p>
         </div>
       </div>

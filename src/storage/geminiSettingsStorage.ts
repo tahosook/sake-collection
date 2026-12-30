@@ -16,14 +16,6 @@ export const GEMINI_UI_PREFS_SCHEMA_VERSION = 1 as const;
 export const GEMINI_MODEL_ID = 'gemini-helium' as const;
 export const GEMINI_MODEL_LABEL = 'Gemini Helium' as const;
 
-/**
- * 検索グラウンディング必須機能（登録・相場再推定）の API UI 有効化フラグ
- *
- * 案 B 時点では false（コピー方式固定・サーバー側も food_pairing のみ許可）。
- * 将来 Tier 1（案 C）移行時にサーバー側 SAKE_GEMINI_ENABLE_GROUNDING と併せて切り替える。
- */
-export const ENABLE_GROUNDED_GEMINI_API_UI: boolean = false;
-
 export const PAIRING_CONSULT_MODES = ['api', 'prompt_copy'] as const;
 export type PairingConsultMode = (typeof PAIRING_CONSULT_MODES)[number];
 export const GEMINI_CONSULT_MODES = PAIRING_CONSULT_MODES;

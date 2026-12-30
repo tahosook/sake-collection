@@ -422,7 +422,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
       {/* システム仕様・境界情報 */}
       <div className="text-xs text-stone-400 space-y-1 p-2">
         <p>• 正本データは端末内 IndexedDB にローカル保存されています。</p>
-        <p>• Gemini API 連携は認証済みサーバー（Cloudflare Pages Functions）経由で「食事に合うお酒を相談」に利用中（ブラウザへの API キー保存なし）。登録・相場再推定は無料枠で検索グラウンディング不可のためコピー方式運用、説明修正はコピー方式のみ。</p>
+        <p>• Gemini API 連携は認証済みサーバー（Cloudflare Pages Functions）経由で 2 キー分離運用中（食事相談＝無料枠、相場再推定・ボトル登録＝有料 Tier 1・Web 検索付き・有効化時のみ。ブラウザへの API キー保存なし）。説明修正（URL 指定）はコピー方式専用。</p>
         <p>• クラウド同期（Google Drive / Sheets）・Access 保護に対応しています。</p>
       </div>
 

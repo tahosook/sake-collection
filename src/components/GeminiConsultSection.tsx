@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { PhotoRecord, SakeCategory } from '../types/sake';
 import {
   MAX_GEMINI_BATCH_SIZE,
@@ -8,9 +8,23 @@ import {
   GeminiBatchValidationResult,
 } from '../domain/geminiPrompt';
 import { getTodayDateString } from '../domain/bottleUtils';
+import { resolveEffectivePrimaryPhotoId } from '../domain/photoUtils';
+import {
+  GEMINI_MODEL_ID,
+  GEMINI_MODEL_LABEL,
+  type GeminiConsultMode,
+} from '../storage/geminiSettingsStorage';
+import {
+  type GeminiApiError,
+  type GeminiGroundingMetadata,
+  type GeminiInlineImage,
+  fetchGeminiProxyStatus,
+  generateBottleRegistrationWithGemini,
+  photoRecordToGeminiInlineImage,
+} from '../services/geminiApiService';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { formatBottleFieldLabel } from '../utils/format';
-import { CopyIcon, CheckIcon, SparklesIcon } from './Icons';
+import { ArrowPathIcon, CopyIcon, CheckIcon, SparklesIcon } from './Icons';
 
 export interface GeminiConsultSectionProps {
   onImportPayload: (payload: GeminiImportPayload) => { skippedFields: string[] };
@@ -27,21 +41,38 @@ export interface GeminiConsultSectionProps {
   onApiBusyChange?: (isBusy: boolean) => void;
 }
 
+const EMPTY_DRAFT_PHOTOS: PhotoRecord[] = [];
+const MAX_SINGLE_REGISTRATION_PHOTOS = 3;
+const MAX_BATCH_REGISTRATION_PHOTOS = 1;
+
+interface ApiResponseMeta {
+  modelId: string;
+  truncated: boolean;
+}
+
 /**
- * ボトル登録・編集時の Gemini 相談プロンプトコピー＆JSON 取り込みセクション
+ * ボトル登録・編集時の Gemini 相談セクション
  *
- * 案 B（docs/gemini-proxy-design.md §6.2 / §7）ではコピー方式のみを提供し、
- * geminiApiService.ts からの実行・状態確認呼び出しは一切持たない。
+ * - GET /api/gemini の enabledActions.includes('bottle_registration') に応じて有料 API タブを動的制御
+ * - 無効・未設定・オフライン・ローカル時はコピー方式のみで完結
+ * - 失敗時は写真・フォーム入力を非破壊保持したまま 1 タップでコピー方式へ切替
  */
 export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
   onImportPayload,
   onImportBatch,
+  draftPhotos = EMPTY_DRAFT_PHOTOS,
+  primaryPhotoId = null,
+  photosBusy = false,
   currentCategory,
   isEditing = false,
   disabled = false,
+  onApiBusyChange,
 }) => {
+  const [isPaidApiAvailable, setIsPaidApiAvailable] = useState<boolean>(false);
+  const [consultMode, setConsultMode] = useState<GeminiConsultMode>('prompt_copy');
   const [isOpen, setIsOpen] = useState<boolean>(!isEditing);
   const [allowBatch, setAllowBatch] = useState<boolean>(false);
+  const [selectedPhotoIds, setSelectedPhotoIds] = useState<string[]>([]);
   const [copied, setCopied] = useState<boolean>(false);
   const [clipboardError, setClipboardError] = useState<string | null>(null);
   const [jsonText, setJsonText] = useState<string>('');
@@ -49,15 +80,70 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
   const [warnings, setWarnings] = useState<string[]>([]);
   const [skippedFields, setSkippedFields] = useState<string[]>([]);
   const [lastImportedName, setLastImportedName] = useState<string | null>(null);
+  const [isConsultingApi, setIsConsultingApi] = useState<boolean>(false);
+  const [apiError, setApiError] = useState<GeminiApiError | null>(null);
+  const [groundingMetadata, setGroundingMetadata] = useState<GeminiGroundingMetadata | null>(
+    null
+  );
+  const [apiResponseMeta, setApiResponseMeta] = useState<ApiResponseMeta | null>(null);
+  const [showRawFixInApiMode, setShowRawFixInApiMode] = useState<boolean>(false);
+  const [rawFixSourcePhotoId, setRawFixSourcePhotoId] = useState<string | null>(null);
 
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const statusAbortRef = useRef<AbortController | null>(null);
+  const hasUserSelectedModeRef = useRef<boolean>(false);
+  const onApiBusyChangeRef = useRef(onApiBusyChange);
+  onApiBusyChangeRef.current = onApiBusyChange;
+
   const effectiveAllowBatch = !isEditing && allowBatch;
+  const maxSelectablePhotos = effectiveAllowBatch
+    ? MAX_BATCH_REGISTRATION_PHOTOS
+    : MAX_SINGLE_REGISTRATION_PHOTOS;
+
+  const abortInFlightRequest = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+  };
+
+  const abortStatusCheck = () => {
+    if (statusAbortRef.current) {
+      statusAbortRef.current.abort();
+      statusAbortRef.current = null;
+    }
+  };
 
   useEffect(() => {
+    const statusController = new AbortController();
+    statusAbortRef.current = statusController;
+    hasUserSelectedModeRef.current = false;
+
+    void fetchGeminiProxyStatus({ signal: statusController.signal })
+      .then((status) => {
+        if (statusAbortRef.current !== statusController) {
+          return;
+        }
+        const available = status.ok && status.enabledActions.includes('bottle_registration');
+        setIsPaidApiAvailable(available);
+        if (available && !hasUserSelectedModeRef.current) {
+          setConsultMode('api');
+        }
+      })
+      .finally(() => {
+        if (statusAbortRef.current === statusController) {
+          statusAbortRef.current = null;
+        }
+      });
+
     return () => {
       if (copiedTimerRef.current !== null) {
         clearTimeout(copiedTimerRef.current);
       }
+      abortStatusCheck();
+      abortInFlightRequest();
+      onApiBusyChangeRef.current?.(false);
     };
   }, []);
 
@@ -68,7 +154,80 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
     }
   }, [isEditing]);
 
-  const handleCopyPrompt = async () => {
+  // draftPhotos / primaryPhotoId / 単体・複数本モード変更時に選択写真 ID を整合させる
+  useEffect(() => {
+    const validIdSet = new Set(draftPhotos.map((p) => p.id));
+    const draftIds = draftPhotos.map((p) => p.id);
+    const defaultPrimary = resolveEffectivePrimaryPhotoId(draftIds, primaryPhotoId);
+
+    setSelectedPhotoIds((prev) => {
+      const kept = prev.filter((id) => validIdSet.has(id));
+      if (draftPhotos.length === 0) {
+        return prev.length === 0 ? prev : [];
+      }
+      if (effectiveAllowBatch) {
+        if (kept.length === 1) {
+          return kept;
+        }
+        return defaultPrimary ? [defaultPrimary] : [draftIds[0]!];
+      }
+      if (kept.length === 0) {
+        return defaultPrimary ? [defaultPrimary] : [draftIds[0]!];
+      }
+      if (kept.length > maxSelectablePhotos) {
+        return kept.slice(0, maxSelectablePhotos);
+      }
+      return kept;
+    });
+  }, [draftPhotos, primaryPhotoId, effectiveAllowBatch, maxSelectablePhotos]);
+
+  const selectedPhotos = useMemo(() => {
+    const byId = new Map(draftPhotos.map((p) => [p.id, p]));
+    return selectedPhotoIds
+      .map((id) => byId.get(id))
+      .filter((p): p is PhotoRecord => Boolean(p));
+  }, [draftPhotos, selectedPhotoIds]);
+
+  const setApiBusy = (busy: boolean) => {
+    setIsConsultingApi(busy);
+    onApiBusyChangeRef.current?.(busy);
+  };
+
+  const handleSelectConsultMode = (nextMode: GeminiConsultMode) => {
+    hasUserSelectedModeRef.current = true;
+    if (!isPaidApiAvailable && nextMode === 'api') return;
+    if (nextMode === consultMode) return;
+    if (isConsultingApi) {
+      abortInFlightRequest();
+      setApiBusy(false);
+    }
+    setConsultMode(nextMode);
+    setClipboardError(null);
+    if (nextMode === 'prompt_copy') {
+      setShowRawFixInApiMode(false);
+      setRawFixSourcePhotoId(null);
+    }
+  };
+
+  const handleTogglePhotoSelection = (photoId: string) => {
+    if (disabled || photosBusy || isConsultingApi) return;
+    setApiError(null);
+    if (effectiveAllowBatch) {
+      setSelectedPhotoIds([photoId]);
+      return;
+    }
+    setSelectedPhotoIds((prev) => {
+      if (prev.includes(photoId)) {
+        return prev.filter((id) => id !== photoId);
+      }
+      if (prev.length >= maxSelectablePhotos) {
+        return prev;
+      }
+      return [...prev, photoId];
+    });
+  };
+
+  const copyPromptWithFeedback = async (): Promise<boolean> => {
     setClipboardError(null);
     const today = getTodayDateString();
     const prompt = buildGeminiConsultationPrompt({
@@ -94,15 +253,36 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
         'プロンプトの自動コピーに失敗しました。ブラウザのクリップボード権限をご確認のうえ、もう一度お試しください。'
       );
     }
+    return didCopy;
   };
 
-  const handleImport = () => {
+  const handleCopyPrompt = async () => {
+    await copyPromptWithFeedback();
+  };
+
+  /**
+   * 1 タップフォールバック: 写真・フォーム入力を保持したままコピー方式へ一時切替
+   */
+  const handleFallbackToPromptCopy = async () => {
+    hasUserSelectedModeRef.current = true;
+    abortInFlightRequest();
+    setApiBusy(false);
+    setConsultMode('prompt_copy');
+    setShowRawFixInApiMode(false);
+    setRawFixSourcePhotoId(null);
+    await copyPromptWithFeedback();
+  };
+
+  const runImportAndValidate = (
+    rawText: string,
+    options: { sourcePhotoId?: string | null; keepRawOnError?: boolean } = {}
+  ) => {
     setErrors([]);
     setWarnings([]);
     setSkippedFields([]);
     setLastImportedName(null);
 
-    const trimmed = jsonText.trim();
+    const trimmed = rawText.trim();
     if (!trimmed) {
       setErrors(['Gemini の回答から出力された JSON を貼り付けてください。']);
       return;
@@ -116,11 +296,21 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
         setErrors([
           '複数銘柄の配列データは新規登録時のみ取り込めます。既存ボトルの編集では単一のお酒データを取り込んでください。',
         ]);
+        if (options.keepRawOnError) {
+          setJsonText(rawText);
+          setShowRawFixInApiMode(true);
+          setRawFixSourcePhotoId(options.sourcePhotoId ?? null);
+        }
         return;
       }
 
       if (result.result.globalErrors.length > 0) {
         setErrors(result.result.globalErrors);
+        if (options.keepRawOnError) {
+          setJsonText(rawText);
+          setShowRawFixInApiMode(true);
+          setRawFixSourcePhotoId(options.sourcePhotoId ?? null);
+        }
         return;
       }
 
@@ -133,16 +323,28 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
           ...result.result.globalWarnings,
           ...itemErrors,
         ]);
+        if (options.keepRawOnError) {
+          setJsonText(rawText);
+          setShowRawFixInApiMode(true);
+          setRawFixSourcePhotoId(options.sourcePhotoId ?? null);
+        }
         return;
       }
 
-      onImportBatch?.(result.result, null);
+      onImportBatch?.(result.result, options.sourcePhotoId ?? null);
       setJsonText('');
+      setShowRawFixInApiMode(false);
+      setRawFixSourcePhotoId(null);
       return;
     }
 
     if (!result.result.success) {
       setErrors(result.result.errors);
+      if (options.keepRawOnError) {
+        setJsonText(rawText);
+        setShowRawFixInApiMode(true);
+        setRawFixSourcePhotoId(options.sourcePhotoId ?? null);
+      }
       return;
     }
 
@@ -151,6 +353,106 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
     setWarnings(result.result.warnings);
     setSkippedFields(res.skippedFields);
     setJsonText('');
+    setShowRawFixInApiMode(false);
+    setRawFixSourcePhotoId(null);
+  };
+
+  const handleImport = () => {
+    runImportAndValidate(jsonText, {
+      sourcePhotoId: null,
+    });
+  };
+
+  const handleReimportApiRaw = () => {
+    const validSourcePhotoId =
+      rawFixSourcePhotoId && draftPhotos.some((p) => p.id === rawFixSourcePhotoId)
+        ? rawFixSourcePhotoId
+        : null;
+    runImportAndValidate(jsonText, {
+      sourcePhotoId: validSourcePhotoId,
+    });
+  };
+
+  const handleConsultViaApi = async () => {
+    if (disabled || photosBusy || isConsultingApi || !isPaidApiAvailable) return;
+    if (selectedPhotos.length === 0) {
+      setApiError({
+        code: 'invalid_input',
+        message: '送信する写真が選択されていません。先に上の「写真を選ぶ」から写真を追加してください。',
+        retryable: false,
+        shouldSuggestFallback: false,
+      });
+      return;
+    }
+
+    const inlineImages: GeminiInlineImage[] = [];
+    for (const photo of selectedPhotos) {
+      const converted = photoRecordToGeminiInlineImage(photo);
+      if (!converted.ok) {
+        setApiError(converted.error);
+        return;
+      }
+      inlineImages.push(converted.image);
+    }
+
+    abortInFlightRequest();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    setApiBusy(true);
+    setApiError(null);
+    setErrors([]);
+    setWarnings([]);
+    setSkippedFields([]);
+    setLastImportedName(null);
+    setGroundingMetadata(null);
+    setApiResponseMeta(null);
+    setShowRawFixInApiMode(false);
+    setRawFixSourcePhotoId(null);
+
+    const promptSnapshot = buildGeminiConsultationPrompt({
+      todayDate: getTodayDateString(),
+      allowBatch: effectiveAllowBatch,
+    });
+    const sourcePhotoIdSnapshot = effectiveAllowBatch ? (selectedPhotos[0]?.id ?? null) : null;
+
+    try {
+      const res = await generateBottleRegistrationWithGemini({
+        prompt: promptSnapshot,
+        images: inlineImages,
+        allowBatch: effectiveAllowBatch,
+        signal: controller.signal,
+      });
+
+      if (abortControllerRef.current !== controller) {
+        return;
+      }
+
+      if (!res.ok) {
+        if (res.error.code !== 'aborted') {
+          setApiError(res.error);
+        }
+        return;
+      }
+
+      setGroundingMetadata(res.groundingMetadata);
+      setApiResponseMeta({ modelId: res.modelId, truncated: res.truncated });
+
+      runImportAndValidate(res.text, {
+        sourcePhotoId: sourcePhotoIdSnapshot,
+        keepRawOnError: true,
+      });
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setApiBusy(false);
+      }
+    }
+  };
+
+  const handleCancelApiRequest = () => {
+    abortInFlightRequest();
+    setApiBusy(false);
   };
 
   return (
@@ -167,7 +469,9 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
           </div>
           <div>
             <h3 className="text-xs font-bold text-stone-900">
-              Gemini 相談で自動入力（プロンプト・JSON取り込み）
+              {consultMode === 'api'
+                ? 'Gemini API で自動入力（写真付き・有料枠・Web検索）'
+                : 'Gemini 相談で自動入力（プロンプト・JSON取り込み）'}
             </h3>
             <p className="text-[11px] text-stone-500">
               {isEditing
@@ -183,16 +487,53 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
 
       {isOpen && (
         <div className="p-4 space-y-4 bg-white border-t border-stone-200">
-          {/* 読み取り本数選択（新規時のみ） */}
+          {/* 方式切替タブ（サーバー側で bottle_registration が有効なときのみ表示） */}
+          {isPaidApiAvailable && (
+            <div
+              role="tablist"
+              aria-label="相談方式の切り替え"
+              className="grid grid-cols-2 gap-1 p-1 bg-stone-200/80 rounded-xl"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={consultMode === 'api'}
+                onClick={() => handleSelectConsultMode('api')}
+                className={`min-h-touch px-2.5 py-2 rounded-lg text-xs font-bold transition ${
+                  consultMode === 'api'
+                    ? 'bg-white text-stone-900 shadow-xs'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                アプリ内で相談（API）
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={consultMode === 'prompt_copy'}
+                onClick={() => handleSelectConsultMode('prompt_copy')}
+                className={`min-h-touch px-2.5 py-2 rounded-lg text-xs font-bold transition ${
+                  consultMode === 'prompt_copy'
+                    ? 'bg-white text-stone-900 shadow-xs'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                プロンプトをコピー
+              </button>
+            </div>
+          )}
+
+          {/* 読み取り本数選択（新規時のみ両方式共通） */}
           {!isEditing && (
             <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="読み取り対象の本数">
               <button
                 type="button"
-                disabled={disabled}
+                disabled={disabled || isConsultingApi}
                 aria-pressed={!allowBatch}
                 onClick={() => {
                   setAllowBatch(false);
                   setCopied(false);
+                  setApiError(null);
                 }}
                 className={`min-h-touch px-3 py-2 rounded-xl text-xs font-bold border transition ${
                   !allowBatch
@@ -204,11 +545,12 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
               </button>
               <button
                 type="button"
-                disabled={disabled}
+                disabled={disabled || isConsultingApi}
                 aria-pressed={allowBatch}
                 onClick={() => {
                   setAllowBatch(true);
                   setCopied(false);
+                  setApiError(null);
                 }}
                 className={`min-h-touch px-3 py-2 rounded-xl text-xs font-bold border transition ${
                   allowBatch
@@ -221,86 +563,298 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
             </div>
           )}
 
-          {/* 1. プロンプトコピー部 */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-stone-800">
-                ① プロンプトをコピーして Gemini に写真と送信
-              </span>
-              <span className="text-[11px] text-stone-500 shrink-0">
-                種類は写真から自動判定
-              </span>
-            </div>
+          {consultMode === 'api' ? (
+            <div className="space-y-3">
+              {/* 写真送信・有料枠の明示通知 */}
+              <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-950 leading-relaxed space-y-1">
+                <p className="font-bold">
+                  選択した写真を認証済みサーバー経由で Google の Gemini API（
+                  <code className="font-mono text-[11px]">{GEMINI_MODEL_ID}</code>
+                  ・有料枠・Web 検索付き）へ送信します
+                </p>
+                <p className="text-[11px] text-sky-900">
+                  送信されるのはリサイズ・圧縮・EXIF 除去済みの写真と登録用プロンプトのみです。購入価格・購入情報・感想メモは送信されません。
+                </p>
+              </div>
 
-            {/* 背景写り込みへの注意表示（必須要件: コピーボタン直上） */}
-            <p className="text-xs text-amber-800 bg-amber-50 p-2.5 rounded-xl border border-amber-200 leading-relaxed font-medium">
-              ※Geminiに写真を添付する際は、部屋の様子や個人情報・反射の写り込みにご注意ください
-            </p>
+              {/* 送信写真選択 */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-stone-800">
+                    送信する写真を選択（{effectiveAllowBatch ? '集合写真 1 枚固定' : `最大 ${maxSelectablePhotos} 枚`}）
+                  </span>
+                  <span className="text-[11px] text-stone-500 tabular-nums">
+                    選択中 {selectedPhotos.length} / {maxSelectablePhotos}枚
+                  </span>
+                </div>
 
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={handleCopyPrompt}
-              className={`min-h-touch w-full py-2.5 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition shadow-xs ${
-                copied
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-stone-900 hover:bg-stone-800 text-white'
-              }`}
-            >
-              {copied ? (
-                <>
-                  <CheckIcon className="w-4 h-4" />
-                  <span>プロンプトをコピーしました！Geminiに写真と貼り付けてください</span>
-                </>
-              ) : (
-                <>
-                  <CopyIcon className="w-4 h-4" />
-                  <span>相談プロンプトをコピー</span>
-                </>
-              )}
-            </button>
+                {draftPhotos.length === 0 ? (
+                  <p className="p-3 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-600">
+                    先に上の「写真を選ぶ」から写真を追加してください（まずは正面ラベル 1 枚で OK です）。
+                  </p>
+                ) : (
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    {draftPhotos.map((photo, idx) => {
+                      const isSelected = selectedPhotoIds.includes(photo.id);
+                      const isDisabledChoice =
+                        disabled ||
+                        photosBusy ||
+                        isConsultingApi ||
+                        (!effectiveAllowBatch &&
+                          !isSelected &&
+                          selectedPhotoIds.length >= maxSelectablePhotos);
+                      return (
+                        <button
+                          key={photo.id}
+                          type="button"
+                          disabled={isDisabledChoice}
+                          aria-pressed={isSelected}
+                          aria-label={`送信写真 ${idx + 1} を${isSelected ? '選択解除' : '選択'}`}
+                          onClick={() => handleTogglePhotoSelection(photo.id)}
+                          className={`relative rounded-xl overflow-hidden border-2 transition shrink-0 ${
+                            isSelected
+                              ? 'border-stone-900 ring-2 ring-amber-400'
+                              : 'border-stone-200 opacity-65 hover:opacity-100'
+                          } disabled:opacity-40 disabled:cursor-not-allowed`}
+                        >
+                          <img
+                            src={photo.dataUrl}
+                            alt={`送信候補写真 ${idx + 1}`}
+                            className="w-16 h-16 object-cover"
+                          />
+                          <div
+                            className={`absolute bottom-0 inset-x-0 text-[10px] text-center font-bold py-0.5 ${
+                              isSelected ? 'bg-stone-900 text-white' : 'bg-black/50 text-white'
+                            }`}
+                          >
+                            {isSelected ? '送信対象' : `${idx + 1}枚目`}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
-            <p className="text-[11px] text-stone-500 leading-relaxed">
-              {effectiveAllowBatch
-                ? `※集合写真は${MAX_GEMINI_BATCH_SIZE}本以内を目安にしてください（7本以上は先頭${MAX_GEMINI_BATCH_SIZE}本のみ取り込み対象）。`
-                : '※まずは正面ラベル1枚でOKです（読み取れない場合のみ裏ラベルを追加してください）。'}
-            </p>
+                {effectiveAllowBatch && draftPhotos.length > 0 && (
+                  <p className="text-[11px] text-stone-500">
+                    ※複数本まとめて解析では、切り抜き座標（cropBox）との一致を保つため送信写真を 1 枚に固定しています。
+                  </p>
+                )}
+              </div>
 
-            {clipboardError && (
-              <p className="p-2.5 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl font-medium">
-                {clipboardError}
+              {/* 背景写り込みへの注意表示（必須要件: 送信ボタン直上） */}
+              <p className="text-xs text-amber-800 bg-amber-50 p-2.5 rounded-xl border border-amber-200 leading-relaxed font-medium">
+                ※Geminiに写真を添付する際は、部屋の様子や個人情報・反射の写り込みにご注意ください
               </p>
-            )}
-          </div>
 
-          <hr className="border-stone-100" />
+              {/* API 実行・キャンセルボタン */}
+              <div className="flex items-center gap-2">
+                {isConsultingApi && (
+                  <button
+                    type="button"
+                    onClick={handleCancelApiRequest}
+                    className="min-h-touch px-4 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl transition shrink-0"
+                  >
+                    キャンセル
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={
+                    disabled ||
+                    photosBusy ||
+                    !isPaidApiAvailable ||
+                    isConsultingApi ||
+                    selectedPhotos.length === 0
+                  }
+                  onClick={handleConsultViaApi}
+                  className="flex-1 min-h-touch py-2.5 px-4 bg-stone-900 hover:bg-stone-800 disabled:bg-stone-200 text-white disabled:text-stone-400 font-bold text-xs rounded-xl transition shadow-xs flex items-center justify-center gap-2"
+                >
+                  {isConsultingApi ? (
+                    <>
+                      <ArrowPathIcon className="w-4 h-4 animate-spin shrink-0" />
+                      <span>写真と Web 検索で解析中...</span>
+                    </>
+                  ) : (
+                    <>
+                      <SparklesIcon className="w-4 h-4 shrink-0" />
+                      <span>APIで相談</span>
+                    </>
+                  )}
+                </button>
+              </div>
 
-          {/* 2. JSON取り込み部 */}
-          <div className="space-y-2">
-            <label className="block text-xs font-bold text-stone-800">
-              ② Gemini が返した結果 JSON を貼り付けて取り込む
-            </label>
-            <textarea
-              value={jsonText}
-              onChange={(e) => setJsonText(e.target.value)}
-              disabled={disabled}
-              placeholder={'```json\n{\n  "name": "銘柄名",\n  "category": "種類（自動判定）",\n  ...\n}\n```'}
-              rows={4}
-              className="w-full px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-xs font-mono outline-hidden transition"
-            />
+              {isConsultingApi && (
+                <div
+                  role="status"
+                  className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl text-xs font-medium text-amber-950 flex items-center gap-2"
+                >
+                  <ArrowPathIcon className="w-4 h-4 animate-spin text-amber-700 shrink-0" />
+                  <span>{GEMINI_MODEL_LABEL}（有料枠・Web 検索付き）でラベルと情報を調べています…</span>
+                </div>
+              )}
 
-            <button
-              type="button"
-              disabled={disabled || !jsonText.trim()}
-              onClick={handleImport}
-              className="min-h-touch w-full py-2.5 px-4 bg-amber-500 hover:bg-amber-600 disabled:bg-stone-200 text-white disabled:text-stone-400 font-bold text-xs rounded-xl transition shadow-xs flex items-center justify-center gap-1.5"
-            >
-              <SparklesIcon className="w-4 h-4" />
-              <span>結果JSONを取り込む</span>
-            </button>
-          </div>
+              {/* API エラー表示＋1 タップフォールバック */}
+              {apiError && !isConsultingApi && (
+                <div
+                  role="alert"
+                  className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl space-y-2.5"
+                >
+                  <p className="text-xs font-bold text-rose-900 leading-relaxed">
+                    {apiError.message}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {apiError.shouldSuggestFallback && (
+                      <button
+                        type="button"
+                        onClick={handleFallbackToPromptCopy}
+                        className="min-h-touch px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl transition inline-flex items-center gap-1.5 shadow-xs"
+                      >
+                        <CopyIcon className="w-4 h-4 shrink-0" />
+                        <span>プロンプトをコピーして切替</span>
+                      </button>
+                    )}
+                    {apiError.retryable && isPaidApiAvailable && selectedPhotos.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleConsultViaApi}
+                        className="min-h-touch px-3 py-2 bg-white hover:bg-stone-100 text-stone-800 border border-stone-300 font-bold text-xs rounded-xl transition"
+                      >
+                        もう一度試す
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] font-bold text-rose-950">
+                    ※追加済みの写真・入力中のフォーム内容はそのまま保持されています。
+                  </p>
+                </div>
+              )}
+
+              {/* API 応答のパースエラー時に生テキストを編集・再取り込みする導線 */}
+              {showRawFixInApiMode && jsonText.trim().length > 0 && (
+                <div className="space-y-2 p-3 bg-stone-50 border border-stone-200 rounded-xl">
+                  <label className="block text-xs font-bold text-stone-800">
+                    API の生応答（修正して再取り込みできます）
+                  </label>
+                  <textarea
+                    value={jsonText}
+                    onChange={(e) => setJsonText(e.target.value)}
+                    disabled={disabled}
+                    rows={5}
+                    className="w-full px-3 py-2 bg-white border border-stone-300 focus:border-stone-900 rounded-xl text-xs font-mono outline-hidden transition"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={disabled || !jsonText.trim()}
+                      onClick={handleReimportApiRaw}
+                      className="min-h-touch px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl transition inline-flex items-center gap-1.5"
+                    >
+                      <SparklesIcon className="w-4 h-4" />
+                      <span>結果JSONを取り込む</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleFallbackToPromptCopy}
+                      className="min-h-touch px-3 py-2 bg-white hover:bg-stone-100 text-stone-800 border border-stone-300 font-bold text-xs rounded-xl transition inline-flex items-center gap-1.5"
+                    >
+                      <CopyIcon className="w-3.5 h-3.5" />
+                      <span>プロンプトをコピーして切替</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* 1. プロンプトコピー部 */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-stone-800">
+                    ① プロンプトをコピーして Gemini に写真と送信
+                  </span>
+                  <span className="text-[11px] text-stone-500 shrink-0">
+                    種類は写真から自動判定
+                  </span>
+                </div>
+
+                {/* 背景写り込みへの注意表示（必須要件: コピーボタン直上） */}
+                <p className="text-xs text-amber-800 bg-amber-50 p-2.5 rounded-xl border border-amber-200 leading-relaxed font-medium">
+                  ※Geminiに写真を添付する際は、部屋の様子や個人情報・反射の写り込みにご注意ください
+                </p>
+
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={handleCopyPrompt}
+                  className={`min-h-touch w-full py-2.5 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition shadow-xs ${
+                    copied
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-stone-900 hover:bg-stone-800 text-white'
+                  }`}
+                >
+                  {copied ? (
+                    <>
+                      <CheckIcon className="w-4 h-4" />
+                      <span>プロンプトをコピーしました！Geminiに写真と貼り付けてください</span>
+                    </>
+                  ) : (
+                    <>
+                      <CopyIcon className="w-4 h-4" />
+                      <span>相談プロンプトをコピー</span>
+                    </>
+                  )}
+                </button>
+
+                <p className="text-[11px] text-stone-500 leading-relaxed">
+                  {effectiveAllowBatch
+                    ? `※集合写真は${MAX_GEMINI_BATCH_SIZE}本以内を目安にしてください（7本以上は先頭${MAX_GEMINI_BATCH_SIZE}本のみ取り込み対象）。`
+                    : '※まずは正面ラベル1枚でOKです（読み取れない場合のみ裏ラベルを追加してください）。'}
+                </p>
+
+                {clipboardError && (
+                  <p className="p-2.5 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl font-medium">
+                    {clipboardError}
+                  </p>
+                )}
+              </div>
+
+              <hr className="border-stone-100" />
+
+              {/* 2. JSON取り込み部 */}
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-stone-800">
+                  ② Gemini が返した結果 JSON を貼り付けて取り込む
+                </label>
+                <textarea
+                  value={jsonText}
+                  onChange={(e) => setJsonText(e.target.value)}
+                  disabled={disabled}
+                  placeholder={'```json\n{\n  "name": "銘柄名",\n  "category": "種類（自動判定）",\n  ...\n}\n```'}
+                  rows={4}
+                  className="w-full px-3 py-2 bg-stone-50 border border-stone-300 focus:border-stone-900 focus:bg-white rounded-xl text-xs font-mono outline-hidden transition"
+                />
+
+                <button
+                  type="button"
+                  disabled={disabled || !jsonText.trim()}
+                  onClick={handleImport}
+                  className="min-h-touch w-full py-2.5 px-4 bg-amber-500 hover:bg-amber-600 disabled:bg-stone-200 text-white disabled:text-stone-400 font-bold text-xs rounded-xl transition shadow-xs flex items-center justify-center gap-1.5"
+                >
+                  <SparklesIcon className="w-4 h-4" />
+                  <span>結果JSONを取り込む</span>
+                </button>
+              </div>
+            </>
+          )}
 
           {/* 3. 取り込み結果フィードバック */}
+          {apiResponseMeta?.truncated && (
+            <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl font-medium">
+              ※API の応答が途中で切れた可能性があります。複数本の場合は本数を減らすか、コピー方式をお試しください。
+            </div>
+          )}
+
           {errors.length > 0 && (
             <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl space-y-1 font-medium">
               <div className="font-bold">取り込みエラー（内容を確認して修正してください）:</div>
@@ -347,6 +901,73 @@ export const GeminiConsultSection: React.FC<GeminiConsultSectionProps> = ({
                     ))}
                   </ul>
                 </div>
+              )}
+            </div>
+          )}
+
+          {/* API 検索グラウンディング結果（メモリ上のみ一時表示・非永続化） */}
+          {groundingMetadata !== null && (
+            <div
+              aria-label="Web 検索の参照状況"
+              className={`p-3 rounded-xl border text-xs space-y-2 ${
+                groundingMetadata.hasSearchQueries
+                  ? 'bg-stone-50 border-stone-200 text-stone-800'
+                  : 'bg-amber-50 border-amber-200 text-amber-950'
+              }`}
+            >
+              {groundingMetadata.hasSearchQueries ? (
+                <>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-bold text-stone-900">
+                      API が参照した Web 検索（一時表示・保存されません）
+                    </span>
+                    {apiResponseMeta && (
+                      <span className="text-[11px] text-stone-500 font-mono">
+                        {apiResponseMeta.modelId}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {groundingMetadata.webSearchQueries.map((query, idx) => (
+                      <span
+                        key={`${query}-${idx}`}
+                        className="px-2 py-0.5 rounded-full bg-white border border-stone-200 text-[11px] text-stone-700"
+                      >
+                        {query}
+                      </span>
+                    ))}
+                  </div>
+                  {groundingMetadata.sources.length > 0 && (
+                    <ul className="space-y-1 pt-1 border-t border-stone-200/80 text-[11px]">
+                      {groundingMetadata.sources.map((src, idx) => (
+                        <li key={`${src.uri}-${idx}`}>
+                          <a
+                            href={src.uri}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-stone-700 underline hover:text-stone-900 break-all"
+                          >
+                            {src.title}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {groundingMetadata.hasSearchEntryPoint &&
+                    groundingMetadata.searchEntryPointRenderedContent && (
+                      <iframe
+                        title="Google 検索の候補"
+                        sandbox="allow-popups"
+                        referrerPolicy="no-referrer"
+                        srcDoc={groundingMetadata.searchEntryPointRenderedContent}
+                        className="w-full h-14 border border-stone-200 rounded-xl bg-white"
+                      />
+                    )}
+                </>
+              ) : (
+                <p className="font-medium leading-relaxed">
+                  ※今回は Web 検索が実行されませんでした。内容・相場を目視確認するか、プロンプトコピー方式で再確認してください。
+                </p>
               )}
             </div>
           )}

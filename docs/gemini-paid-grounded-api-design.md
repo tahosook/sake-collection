@@ -1,7 +1,7 @@
 # Web 検索必須ケースの有料 Gemini API（Tier 1＋検索グラウンディング）対応 設計書
 
 作成日: 2026-12-30  
-ステータス: 設計レビュー待ち（PR-0・docs-only。承認・マージ後に PR-1 から実装着手）  
+ステータス: 実装完了（PR-0 #128・PR-1 #129・PR-2 #130 マージ済、PR-3 実装 PR 作成済。§9.2 実環境確認待ち）  
 開発ゲート: **重**（`AGENTS.md` §4：認証済み Pages Functions 拡張・2 キー課金境界新設・LLM API ポリシー改定・検証ガード改定）  
 関連正本: [AGENTS.md](../AGENTS.md) ／ [docs/architecture.md](architecture.md) ／ [docs/requirements.md](requirements.md) ／ [docs/step4-operations.md](step4-operations.md) ／ [docs/verification-checklist.md](verification-checklist.md) ／ [docs/decisions-and-incidents.md](decisions-and-incidents.md)  
 先行設計書: [docs/gemini-proxy-design.md](gemini-proxy-design.md)（案 B 完了済・`DEC-024`）

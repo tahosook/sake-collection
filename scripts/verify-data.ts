@@ -277,7 +277,7 @@ export const ALLOWED_GEMINI_API_SOURCE_FILES = new Set([
 ]);
 /**
  * ファイル×許可シンボル単位の厳密な呼び出し元許可リスト
- * （PR-2: ReferencePriceEstimateModal を追加、GeminiConsultSection は PR-3 で追加）
+ * （PR-3: GeminiConsultSection を追加。説明修正・他モジュールは参照禁止）
  */
 export const ALLOWED_GEMINI_API_CALLER_SYMBOLS = new Map<string, ReadonlySet<string>>([
   [
@@ -289,6 +289,14 @@ export const ALLOWED_GEMINI_API_CALLER_SYMBOLS = new Map<string, ReadonlySet<str
     new Set(['generateReferencePriceEstimateWithGemini', 'fetchGeminiProxyStatus']),
   ],
   [
+    'src/components/GeminiConsultSection.tsx',
+    new Set([
+      'generateBottleRegistrationWithGemini',
+      'photoRecordToGeminiInlineImage',
+      'fetchGeminiProxyStatus',
+    ]),
+  ],
+  [
     'src/components/GeminiApiSettingsPanel.tsx',
     new Set(['fetchGeminiProxyStatus']),
   ],
@@ -296,11 +304,13 @@ export const ALLOWED_GEMINI_API_CALLER_SYMBOLS = new Map<string, ReadonlySet<str
 export const ALLOWED_GEMINI_API_EXECUTE_CALLERS = new Set([
   'src/components/FoodPairingConsultModal.tsx',
   'src/components/ReferencePriceEstimateModal.tsx',
+  'src/components/GeminiConsultSection.tsx',
 ]);
 export const ALLOWED_GEMINI_API_STATUS_CALLERS = new Set([
   'src/components/FoodPairingConsultModal.tsx',
   'src/components/GeminiApiSettingsPanel.tsx',
   'src/components/ReferencePriceEstimateModal.tsx',
+  'src/components/GeminiConsultSection.tsx',
 ]);
 export const MAX_ALLOWED_GEMINI_DIST_FILES = 0;
 

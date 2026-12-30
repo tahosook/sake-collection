@@ -579,13 +579,15 @@ GAS の合言葉（`SYNC_PASSPHRASE`）が漏洩した、または漏洩の疑�
 
 ---
 
-### 6.9 Gemini API プロキシ（`/api/gemini`）の Secret 管理・緊急対応
+### 6.9 Gemini API プロキシ（`/api/gemini`）の 2 キー分離・費用上限・緊急対応
 
-- **キー保管の境界**:
-  - `SAKE_GEMINI_API_KEY` は Cloudflare Pages の **Production 環境 Secrets のみ** に設定します。
-  - **Preview 環境には意図的に設定しません**（未設定時は `/api/gemini` が `503 proxy_unconfigured` で fail-closed し、UI は自動的にコピー方式へフォールバックします）。
+- **キー保管の境界（無料・有料 2 キー物理分離）**:
+  - `SAKE_GEMINI_API_KEY`（**無料枠プロジェクト**・食事相談 `food_pairing` 専用）と `SAKE_GEMINI_PAID_API_KEY`（**有料 Tier 1 プロジェクト**・相場再推定 `reference_price` / ボトル登録 `bottle_registration` 専用）を Cloudflare Pages の **Production 環境 Secrets のみ** に設定します。必ず別の Google Cloud プロジェクトで発行してください（同一キー誤設定時はプロキシが有料側を fail-closed 停止します）。
+  - `SAKE_GEMINI_ENABLE_GROUNDING` は Production 環境で `"true"` を設定したときのみ有料グラウンディング機能が有効になります（相互フォールバック禁止）。
+  - **Preview 環境には両 Secret および `SAKE_GEMINI_ENABLE_GROUNDING` を意図的に設定しません**（未設定時は `/api/gemini` が `503 proxy_unconfigured` で fail-closed し、UI は自動的にコピー方式へフォールバックします）。
   - ブラウザの `localStorage`（旧キー `sake-collection:gemini-api-settings:v1` は起動時・読込時に自動削除）・IndexedDB・バックアップ・同期・リポジトリには一切保管しません。
-- **キー漏洩・無料枠停止・緊急遮断**:
-  - Cloudflare Pages > `sake-collection` > Settings > Environment variables > Production の `SAKE_GEMINI_API_KEY` を削除または差し替えて再デプロイするだけで全端末に即反映されます（各端末での手動再入力は不要）。
-- **将来 Tier 1（案 C）への拡張**:
-  - 案 B 時点では `food_pairing` のみ有効で、`reference_price` / `bottle_registration` はサーバー側で `403 action_disabled` 拒否されます（`SAKE_GEMINI_ENABLE_GROUNDING` は予約変数であり案 B では未解釈）。将来開放する場合は Production Secret を Tier 1 キーへ差し替えた上で、専用 PR でサーバー側許可リスト・`ALLOWED_GEMINI_API_EXECUTE_CALLERS`・UI 配線を明示的に有効化します。
+- **費用上限と暴走防止（Google Cloud 側設定・必須）**:
+  - Google Cloud Billing の予算アラートは通知のみであり自動停止しません。有料 Tier 1 プロジェクトの IAM と管理 → 割り当てとシステム上限 → Generative Language API にて、**RPD（目安 30〜50 回/日）** および **RPM（目安 5 回/分）** のクォータ上限を手動で引き下げ、月額予算アラート（例: 月 500 円〜1,000 円、50%/80%/100% 通知）と併用してください。
+- **緊急停止・キー漏洩・ローテーション**:
+  - 有料 API のみ緊急停止したい場合（食事相談の無料枠は継続）: Cloudflare Pages > `sake-collection` > Settings > Environment variables > Production の `SAKE_GEMINI_ENABLE_GROUNDING` を削除（または `"false"`）して再デプロイします。
+  - キー漏洩時: 該当 Secret（無料または有料）を削除・差し替えて再デプロイするだけで全端末に即反映されます（各端末での手動再入力は不要）。
