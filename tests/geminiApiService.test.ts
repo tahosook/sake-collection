@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  GEMINI_ACTION_HEADER_NAME,
   GEMINI_MAX_INLINE_IMAGES_TOTAL_BASE64_BYTES,
   GEMINI_PROXY_PATH,
   extractGeminiGroundingMetadata,
@@ -42,13 +43,17 @@ describe('geminiApiService（/api/gemini プロキシ経由専用）', () => {
   });
 
   describe('fetchGeminiProxyStatus（GET /api/gemini）', () => {
-    it('200 利用可能時に modelId・enabledActions を返し、未知アクションを除外すること', async () => {
+    it('200 利用可能時に modelId・enabledActions・tiers を返し、未知アクションを除外すること', async () => {
       const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
         createJsonResponse({
           ok: true,
           available: true,
           modelId: 'gemini-helium',
-          enabledActions: ['food_pairing', 'unknown_action'],
+          enabledActions: ['food_pairing', 'reference_price', 'unknown_action'],
+          tiers: {
+            freeConfigured: true,
+            paidGroundedEnabled: true,
+          },
         })
       );
 
@@ -57,7 +62,11 @@ describe('geminiApiService（/api/gemini プロキシ経由専用）', () => {
         ok: true,
         available: true,
         modelId: GEMINI_MODEL_ID,
-        enabledActions: ['food_pairing'],
+        enabledActions: ['food_pairing', 'reference_price'],
+        tiers: {
+          freeConfigured: true,
+          paidGroundedEnabled: true,
+        },
       });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       const [url, init] = fetchMock.mock.calls[0]!;
@@ -267,6 +276,8 @@ describe('geminiApiService（/api/gemini プロキシ経由専用）', () => {
         action: 'reference_price',
         prompt: '相場テスト',
       });
+      const priceHeaders = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+      expect(priceHeaders[GEMINI_ACTION_HEADER_NAME]).toBeUndefined();
 
       const regRes = await generateBottleRegistrationWithGemini({
         prompt: '登録テスト',
@@ -281,6 +292,8 @@ describe('geminiApiService（/api/gemini プロキシ経由専用）', () => {
           { title: '公式ページ', uri: 'https://example.invalid/item' },
         ]);
       }
+      const regHeaders = fetchMock.mock.calls[1]?.[1]?.headers as Record<string, string>;
+      expect(regHeaders[GEMINI_ACTION_HEADER_NAME]).toBe('bottle_registration');
       expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
         action: 'bottle_registration',
         prompt: '登録テスト',

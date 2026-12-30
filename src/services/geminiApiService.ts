@@ -15,6 +15,7 @@ import { isValidHttpUrl } from '../domain/validation';
 import { GEMINI_MODEL_ID } from '../storage/geminiSettingsStorage';
 
 export const GEMINI_PROXY_PATH = '/api/gemini' as const;
+export const GEMINI_ACTION_HEADER_NAME = 'X-Sake-Gemini-Action' as const;
 export const GEMINI_API_TIMEOUT_MS = 30_000;
 export const GEMINI_GROUNDED_TIMEOUT_MS = 60_000;
 export const GEMINI_BATCH_REGISTRATION_TIMEOUT_MS = 90_000;
@@ -57,6 +58,7 @@ export const GEMINI_API_ERROR_CODES = [
   'blocked_or_empty',
   'invalid_input',
   'proxy_unconfigured',
+  'paid_proxy_unconfigured',
   'action_disabled',
   'unauthorized',
   'aborted',
@@ -157,12 +159,18 @@ export interface GeminiProxyStatusParams {
   fetchImpl?: typeof fetch;
 }
 
+export interface GeminiProxyTiers {
+  freeConfigured: boolean;
+  paidGroundedEnabled: boolean;
+}
+
 export type GeminiProxyStatusResult =
   | {
       ok: true;
       available: true;
       modelId: typeof GEMINI_MODEL_ID;
       enabledActions: GeminiProxyAction[];
+      tiers?: GeminiProxyTiers;
     }
   | {
       ok: false;
@@ -197,6 +205,10 @@ interface ProxyStatusResponseBody {
   available?: unknown;
   modelId?: unknown;
   enabledActions?: unknown;
+  tiers?: {
+    freeConfigured?: unknown;
+    paidGroundedEnabled?: unknown;
+  };
   code?: unknown;
   error?: unknown;
 }
@@ -741,12 +753,23 @@ export async function fetchGeminiProxyStatus(
     const enabledActions = Array.isArray(data.enabledActions)
       ? data.enabledActions.filter(isGeminiProxyAction)
       : [];
+    const tiers =
+      data.tiers &&
+      typeof data.tiers === 'object' &&
+      typeof data.tiers.freeConfigured === 'boolean' &&
+      typeof data.tiers.paidGroundedEnabled === 'boolean'
+        ? {
+            freeConfigured: data.tiers.freeConfigured,
+            paidGroundedEnabled: data.tiers.paidGroundedEnabled,
+          }
+        : undefined;
 
     return {
       ok: true,
       available: true,
       modelId: GEMINI_MODEL_ID,
       enabledActions,
+      ...(tiers !== undefined ? { tiers } : {}),
     };
   } catch (err) {
     if (coordinator.wasExternallyAborted()) {
@@ -842,13 +865,18 @@ async function executeGeminiProxyPost(
     payload['allowBatch'] = params.allowBatch;
   }
 
+  const requestHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (params.action === 'bottle_registration') {
+    requestHeaders[GEMINI_ACTION_HEADER_NAME] = 'bottle_registration';
+  }
+
   try {
     const response = await fetchImpl(GEMINI_PROXY_PATH, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
+      headers: requestHeaders,
       credentials: 'same-origin',
       cache: 'no-store',
       body: JSON.stringify(payload),

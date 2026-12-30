@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const TEST_TEAM_DOMAIN = 'mock-team.cloudflareaccess.invalid';
 const TEST_AUD = 'mock-aud-tag-proxy-0001';
-const TEST_GEMINI_KEY = 'test-dummy-proxy-gemini-key-0001';
+const TEST_GEMINI_KEY = 'test-dummy-free-gemini-key-0001';
+const TEST_PAID_GEMINI_KEY = 'test-dummy-paid-gemini-key-0002';
 const SYNTHETIC_GOOGLE_KEY = 'AI' + 'za' + 'Z'.repeat(35);
 const GEMINI_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent';
@@ -12,6 +13,7 @@ interface MockEnv {
   SAKE_ACCESS_TEAM_DOMAIN?: string;
   SAKE_ACCESS_AUD?: string;
   SAKE_GEMINI_API_KEY?: string;
+  SAKE_GEMINI_PAID_API_KEY?: string;
   SAKE_GEMINI_ENABLE_GROUNDING?: string;
 }
 
@@ -118,6 +120,7 @@ async function invokePost(
     origin?: string;
     rawBody?: string;
     contentLength?: string;
+    actionHeader?: string;
   } = {}
 ): Promise<Response> {
   const { onRequestPost } = await import('../functions/api/gemini');
@@ -131,6 +134,9 @@ async function invokePost(
   }
   if (options.contentLength !== undefined) {
     headers.set('Content-Length', options.contentLength);
+  }
+  if (options.actionHeader !== undefined) {
+    headers.set('X-Sake-Gemini-Action', options.actionHeader);
   }
   const request = new Request('https://sake-preview.invalid/api/gemini', {
     method: 'POST',
@@ -214,6 +220,10 @@ describe('functions/api/gemini プロキシ（Access JWT・no-store・food_pairi
         available: true,
         modelId: 'gemini-helium',
         enabledActions: ['food_pairing'],
+        tiers: {
+          freeConfigured: true,
+          paidGroundedEnabled: false,
+        },
       });
       // JWKS 取得のみ（上流 Gemini への呼び出しは 0）
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -320,7 +330,7 @@ describe('functions/api/gemini プロキシ（Access JWT・no-store・food_pairi
       });
     });
 
-    it('案 B では reference_price / bottle_registration を 403 action_disabled で拒否し、SAKE_GEMINI_ENABLE_GROUNDING があっても開放しないこと', async () => {
+    it('案 B（有料フラグ無効時）では reference_price / bottle_registration を 403 action_disabled で拒否すること', async () => {
       const key = await createTempRsaKeyPair('proxy-disabled');
       const jwt = await signJwt(key);
       const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
@@ -330,7 +340,7 @@ describe('functions/api/gemini プロキシ（Access JWT・no-store・food_pairi
 
       for (const action of ['reference_price', 'bottle_registration']) {
         const res = await invokePost(
-          createValidEnv({ SAKE_GEMINI_ENABLE_GROUNDING: 'true' }),
+          createValidEnv({ SAKE_GEMINI_PAID_API_KEY: TEST_PAID_GEMINI_KEY }),
           { action, prompt: 'テスト' },
           { jwt }
         );
@@ -341,6 +351,361 @@ describe('functions/api/gemini プロキシ（Access JWT・no-store・food_pairi
       }
       // JWKS 取得の 1 回のみ（上流 Gemini は 0 回）
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('2 キー分離: 無料/有料の相互フォールバック禁止・同一キー誤設定 fail-closed・GET tiers 動的返却を満たすこと', async () => {
+      const key = await createTempRsaKeyPair('proxy-2key');
+      const jwt = await signJwt(key);
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+        createJsonResponse({ keys: [key.publicJwk] })
+      );
+      globalThis.fetch = fetchMock;
+
+      // 1. 両キー設定 + 有効フラグ true
+      const bothEnv = createValidEnv({
+        SAKE_GEMINI_PAID_API_KEY: TEST_PAID_GEMINI_KEY,
+        SAKE_GEMINI_ENABLE_GROUNDING: 'true',
+      });
+      const bothRes = await invokeGet(bothEnv, jwt);
+      expect(bothRes.status).toBe(200);
+      expect(await bothRes.json()).toEqual({
+        ok: true,
+        available: true,
+        modelId: 'gemini-helium',
+        enabledActions: ['food_pairing', 'reference_price', 'bottle_registration'],
+        tiers: { freeConfigured: true, paidGroundedEnabled: true },
+      });
+
+      // 2. 有料キーのみ設定（無料キー未設定）→ food_pairing は有料キーへフォールバックせず 503
+      const paidOnlyEnv: MockEnv = {
+        SAKE_ACCESS_TEAM_DOMAIN: TEST_TEAM_DOMAIN,
+        SAKE_ACCESS_AUD: TEST_AUD,
+        SAKE_GEMINI_PAID_API_KEY: TEST_PAID_GEMINI_KEY,
+        SAKE_GEMINI_ENABLE_GROUNDING: 'true',
+      };
+      const paidOnlyGet = await invokeGet(paidOnlyEnv, jwt);
+      expect(paidOnlyGet.status).toBe(200);
+      expect(await paidOnlyGet.json()).toEqual({
+        ok: true,
+        available: true,
+        modelId: 'gemini-helium',
+        enabledActions: ['reference_price', 'bottle_registration'],
+        tiers: { freeConfigured: false, paidGroundedEnabled: true },
+      });
+      const freeMissingPost = await invokePost(
+        paidOnlyEnv,
+        { action: 'food_pairing', prompt: '焼き鳥' },
+        { jwt }
+      );
+      expect(freeMissingPost.status).toBe(503);
+      expect(((await freeMissingPost.json()) as { error: { code: string } }).error.code).toBe(
+        'proxy_unconfigured'
+      );
+
+      // 3. 無料キーのみ + フラグ true → 有料は無料キーへフォールバックせず 503 paid_proxy_unconfigured
+      const freeOnlyFlagEnv = createValidEnv({ SAKE_GEMINI_ENABLE_GROUNDING: 'true' });
+      const freeOnlyGet = await invokeGet(freeOnlyFlagEnv, jwt);
+      expect(await freeOnlyGet.json()).toEqual({
+        ok: true,
+        available: true,
+        modelId: 'gemini-helium',
+        enabledActions: ['food_pairing'],
+        tiers: { freeConfigured: true, paidGroundedEnabled: false },
+      });
+      const paidMissingPost = await invokePost(
+        freeOnlyFlagEnv,
+        { action: 'reference_price', prompt: '銘酒 720ml' },
+        { jwt }
+      );
+      expect(paidMissingPost.status).toBe(503);
+      expect(((await paidMissingPost.json()) as { error: { code: string } }).error.code).toBe(
+        'paid_proxy_unconfigured'
+      );
+
+      // 4. 無料キーと有料キーが同一文字列 → fail-closed で有料を停止
+      const sameKeyEnv = createValidEnv({
+        SAKE_GEMINI_PAID_API_KEY: TEST_GEMINI_KEY,
+        SAKE_GEMINI_ENABLE_GROUNDING: 'true',
+      });
+      const sameKeyGet = await invokeGet(sameKeyEnv, jwt);
+      expect(await sameKeyGet.json()).toEqual({
+        ok: true,
+        available: true,
+        modelId: 'gemini-helium',
+        enabledActions: ['food_pairing'],
+        tiers: { freeConfigured: true, paidGroundedEnabled: false },
+      });
+      const sameKeyPost = await invokePost(
+        sameKeyEnv,
+        { action: 'reference_price', prompt: '銘酒 720ml' },
+        { jwt }
+      );
+      expect(sameKeyPost.status).toBe(503);
+      expect(((await sameKeyPost.json()) as { error: { code: string } }).error.code).toBe(
+        'paid_proxy_unconfigured'
+      );
+
+      // JWKS 取得の 1 回のみ（上流 Gemini 呼び出しは 0 回）
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('有料 reference_price: 有料キー・googleSearch・maxOutputTokens・groundingMetadata 正規化・画像拒否を満たすこと', async () => {
+      const key = await createTempRsaKeyPair('proxy-refprice');
+      const jwt = await signJwt(key);
+      const paidEnv = createValidEnv({
+        SAKE_GEMINI_PAID_API_KEY: TEST_PAID_GEMINI_KEY,
+        SAKE_GEMINI_ENABLE_GROUNDING: 'true',
+      });
+
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(createJsonResponse({ keys: [key.publicJwk] }))
+        .mockResolvedValueOnce(
+          createJsonResponse({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    { text: '内部思考', thought: true },
+                    { text: '{"status":"ok","referencePrice":{"estimatedPriceYen":4200}}' },
+                  ],
+                },
+                groundingMetadata: {
+                  webSearchQueries: ['銘酒 720ml 価格', '銘酒 720ml 価格', '  '],
+                  groundingChunks: [
+                    { web: { uri: 'javascript:alert(1)', title: 'bad' } },
+                    { web: { uri: 'https://example.invalid/shop', title: '酒販店A' } },
+                    { web: { uri: 'https://example.invalid/shop', title: '重複A' } },
+                  ],
+                },
+              },
+            ],
+          })
+        );
+      globalThis.fetch = fetchMock;
+
+      // images 指定は 400 で拒否
+      const withImgRes = await invokePost(
+        paidEnv,
+        {
+          action: 'reference_price',
+          prompt: '銘酒 720ml',
+          images: [{ mimeType: 'image/jpeg', data: 'aGVsbG8=' }],
+        },
+        { jwt }
+      );
+      expect(withImgRes.status).toBe(400);
+
+      // 正常実行
+      const res = await invokePost(
+        paidEnv,
+        {
+          action: 'reference_price',
+          prompt: '銘酒 720ml',
+          tools: [],
+          generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 999999 },
+        },
+        { jwt }
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+      expect(await res.json()).toEqual({
+        ok: true,
+        text: '{"status":"ok","referencePrice":{"estimatedPriceYen":4200}}',
+        modelId: 'gemini-helium',
+        finishReason: 'STOP',
+        truncated: false,
+        groundingMetadata: {
+          hasSearchQueries: true,
+          webSearchQueries: ['銘酒 720ml 価格'],
+          sources: [{ title: '酒販店A', uri: 'https://example.invalid/shop' }],
+          hasSearchEntryPoint: false,
+        },
+      });
+
+      const [, upstreamInit] = fetchMock.mock.calls[1]!;
+      expect((upstreamInit?.headers as Record<string, string>)['x-goog-api-key']).toBe(
+        TEST_PAID_GEMINI_KEY
+      );
+      expect(JSON.parse(String(upstreamInit?.body))).toEqual({
+        contents: [{ role: 'user', parts: [{ text: '銘酒 720ml' }] }],
+        tools: [{ googleSearch: {} }],
+        generationConfig: { maxOutputTokens: 4096 },
+      });
+    });
+
+    it('有料 bottle_registration: ヘッダー付き大容量画像・inlineData・一括1枚固定・ヘッダー偽装拒否を満たすこと', async () => {
+      const key = await createTempRsaKeyPair('proxy-reg');
+      const jwt = await signJwt(key);
+      const paidEnv = createValidEnv({
+        SAKE_GEMINI_PAID_API_KEY: TEST_PAID_GEMINI_KEY,
+        SAKE_GEMINI_ENABLE_GROUNDING: 'true',
+      });
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(createJsonResponse({ keys: [key.publicJwk] }))
+        .mockResolvedValueOnce(
+          createJsonResponse({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: { parts: [{ text: '{"name":"テスト銘酒","category":"日本酒"}' }] },
+              },
+            ],
+          })
+        );
+      globalThis.fetch = fetchMock;
+
+      // ヘッダー偽装で food_pairing に 300KB を送った場合は 413
+      const spoofRes = await invokePost(
+        paidEnv,
+        {},
+        {
+          jwt,
+          actionHeader: 'bottle_registration',
+          rawBody: JSON.stringify({ action: 'food_pairing', prompt: 'a'.repeat(300_000) }),
+        }
+      );
+      expect(spoofRes.status).toBe(413);
+
+      // 一括モードで 2 枚指定は 400
+      const batchTwoRes = await invokePost(
+        paidEnv,
+        {
+          action: 'bottle_registration',
+          prompt: '解析してください',
+          allowBatch: true,
+          images: [
+            { mimeType: 'image/jpeg', data: 'aGVsbG8=' },
+            { mimeType: 'image/jpeg', data: 'aGVsbG8=' },
+          ],
+        },
+        { jwt, actionHeader: 'bottle_registration' }
+      );
+      expect(batchTwoRes.status).toBe(400);
+
+      // 単体で 256 KiB 超の有効 Base64 画像（400 KiB）はヘッダー付きで受理されること
+      const largeBase64 = 'A'.repeat(400 * 1024);
+      const okRes = await invokePost(
+        paidEnv,
+        {
+          action: 'bottle_registration',
+          prompt: 'ラベルを解析',
+          allowBatch: false,
+          images: [{ mimeType: 'image/jpeg', data: largeBase64 }],
+        },
+        { jwt, actionHeader: 'bottle_registration' }
+      );
+      expect(okRes.status).toBe(200);
+      const [, upstreamInit] = fetchMock.mock.calls[1]!;
+      expect((upstreamInit?.headers as Record<string, string>)['x-goog-api-key']).toBe(
+        TEST_PAID_GEMINI_KEY
+      );
+      expect(JSON.parse(String(upstreamInit?.body))).toEqual({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: 'ラベルを解析' },
+              { inlineData: { mimeType: 'image/jpeg', data: largeBase64 } },
+            ],
+          },
+        ],
+        tools: [{ googleSearch: {} }],
+        generationConfig: { maxOutputTokens: 8192 },
+      });
+    });
+
+    it('有料 grounding_unavailable 分類（検索なし再送なし）・無料/有料キー両方マスク・有料バースト抑止（無料は非干渉）を満たすこと', async () => {
+      const key = await createTempRsaKeyPair('proxy-paid-guards');
+      const jwt = await signJwt(key);
+      const paidEnv = createValidEnv({
+        SAKE_GEMINI_PAID_API_KEY: TEST_PAID_GEMINI_KEY,
+        SAKE_GEMINI_ENABLE_GROUNDING: 'true',
+      });
+
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(createJsonResponse({ keys: [key.publicJwk] }))
+        .mockResolvedValueOnce(
+          createJsonResponse(
+            {
+              error: {
+                status: 'PERMISSION_DENIED',
+                message: `Google Search grounding unavailable for ${TEST_PAID_GEMINI_KEY} / ${TEST_GEMINI_KEY}`,
+              },
+            },
+            403
+          )
+        );
+      // 残り 5 回成功 → 7 回目が Isolate バースト制限 429
+      for (let i = 0; i < 5; i += 1) {
+        fetchMock.mockResolvedValueOnce(
+          createJsonResponse({
+            candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'ok' }] } }],
+          })
+        );
+      }
+      // 無料 food_pairing 1 回
+      fetchMock.mockResolvedValueOnce(
+        createJsonResponse({
+          candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'free-ok' }] } }],
+        })
+      );
+      globalThis.fetch = fetchMock;
+
+      // 1 回目: grounding_unavailable（自動再送なし・両キーマスク）
+      const groundingRes = await invokePost(
+        paidEnv,
+        { action: 'reference_price', prompt: '銘柄A' },
+        { jwt }
+      );
+      expect(groundingRes.status).toBe(502);
+      const groundingBody = (await groundingRes.json()) as {
+        error: { code: string; message: string; retryable: boolean; shouldSuggestFallback: boolean };
+      };
+      expect(groundingBody.error.code).toBe('grounding_unavailable');
+      expect(groundingBody.error.retryable).toBe(false);
+      expect(groundingBody.error.shouldSuggestFallback).toBe(true);
+      expect(groundingBody.error.message).not.toContain(TEST_PAID_GEMINI_KEY);
+      expect(groundingBody.error.message).not.toContain(TEST_GEMINI_KEY);
+
+      // 2〜6 回目: 通過
+      for (let i = 0; i < 5; i += 1) {
+        const res = await invokePost(
+          paidEnv,
+          { action: 'reference_price', prompt: `銘柄${i}` },
+          { jwt }
+        );
+        expect(res.status).toBe(200);
+      }
+
+      // 7 回目: Isolate バースト抑止 429（上流を呼ばない）
+      const burstRes = await invokePost(
+        paidEnv,
+        { action: 'reference_price', prompt: '銘柄over' },
+        { jwt }
+      );
+      expect(burstRes.status).toBe(429);
+      expect(((await burstRes.json()) as { error: { code: string } }).error.code).toBe(
+        'quota_exceeded'
+      );
+
+      // 無料 food_pairing は有料バースト制限の影響を受けず無料キーで成功
+      const freeRes = await invokePost(
+        paidEnv,
+        { action: 'food_pairing', prompt: '焼き魚' },
+        { jwt }
+      );
+      expect(freeRes.status).toBe(200);
+      expect(((await freeRes.json()) as { text: string }).text).toBe('free-ok');
+      const lastUpstreamInit = fetchMock.mock.calls[fetchMock.mock.calls.length - 1]?.[1];
+      expect((lastUpstreamInit?.headers as Record<string, string>)['x-goog-api-key']).toBe(
+        TEST_GEMINI_KEY
+      );
+      // JWKS 1 + groundingErr 1 + paidOk 5 + freeOk 1 = 8（バースト7回目は上流未呼出）
+      expect(fetchMock).toHaveBeenCalledTimes(8);
     });
 
     it('Origin 不一致（CSRF）・不正 Content-Type・サイズ超過・未許可アクション・空プロンプトを拒否すること', async () => {
