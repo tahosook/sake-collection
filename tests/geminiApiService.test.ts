@@ -34,6 +34,7 @@ describe('geminiApiService（/api/gemini プロキシ経由専用）', () => {
         `url=https://example.invalid/?key=secret123&api_key=secret456&foo=1 ` +
         `Authorization: Bearer ya29.token123456 x-goog-api-key: rawkey999 ` +
         `${fakeJwt} owner@example.invalid project_number:123456789012 projects/my-secret-proj ` +
+        `project_id:my-secret-proj-2 project:my-secret-proj-3 project="my-secret-proj-4" ` +
         `data:image/jpeg;base64,${dummyB64}`;
       const sanitized = sanitizeGeminiErrorMessage(raw, 600);
       expect(sanitized).not.toContain(SYNTHETIC_GOOGLE_KEY);
@@ -45,6 +46,9 @@ describe('geminiApiService（/api/gemini プロキシ経由専用）', () => {
       expect(sanitized).not.toContain('owner@example.invalid');
       expect(sanitized).not.toContain('123456789012');
       expect(sanitized).not.toContain('my-secret-proj');
+      expect(sanitized).not.toContain('my-secret-proj-2');
+      expect(sanitized).not.toContain('my-secret-proj-3');
+      expect(sanitized).not.toContain('my-secret-proj-4');
       expect(sanitized).not.toContain(dummyB64);
       expect(sanitized).not.toContain('\n');
       expect(sanitized).toContain('[REDACTED]');

@@ -85,8 +85,9 @@ const BEARER_TOKEN_PATTERN = /(\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
 const JWT_TOKEN_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 const DATA_IMAGE_URL_PATTERN = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi;
 const EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-const PROJECT_NUMBER_PATTERN = /(\bproject_number\s*:\s*)\d+/gi;
+const PROJECT_NUMBER_PATTERN = /(\bproject_number\s*[:=]\s*)\d+/gi;
 const GCP_PROJECT_PATH_PATTERN = /(\bprojects\/)[A-Za-z0-9._-]+/gi;
+const GCP_PROJECT_ID_PATTERN = /(\bproject(?:_id|Id)?\s*[:=]\s*["']?)[A-Za-z0-9._-]+/gi;
 const HTML_LIKE_PATTERN = /^\s*<(?:!doctype|html|head|body)\b/i;
 const BASE64_PAYLOAD_PATTERN = /^[A-Za-z0-9+/=]+$/;
 const GROUNDING_ERROR_PATTERN =
@@ -195,6 +196,7 @@ function sanitizeProxyErrorMessage(
   sanitized = sanitized.replace(EMAIL_PATTERN, '[REDACTED_EMAIL]');
   sanitized = sanitized.replace(PROJECT_NUMBER_PATTERN, '$1[REDACTED]');
   sanitized = sanitized.replace(GCP_PROJECT_PATH_PATTERN, '$1[REDACTED]');
+  sanitized = sanitized.replace(GCP_PROJECT_ID_PATTERN, '$1[REDACTED]');
   sanitized = sanitized.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
 
   const chars = Array.from(sanitized);
@@ -611,6 +613,20 @@ function classifyUpstreamHttpError(
   const detailSuffix = safeDetail ? `（詳細: ${safeDetail}）` : '';
 
   if (httpStatus === 429 || status === 'RESOURCE_EXHAUSTED') {
+    const baseMessage =
+      'Gemini API の利用上限に達しました。「プロンプトをコピーして切替」で外部 Gemini を利用してください。';
+    if (!options.expectGrounding) {
+      return {
+        responseStatus: 429,
+        error: {
+          code: 'quota_exceeded',
+          message: baseMessage,
+          httpStatus,
+          retryable: false,
+          shouldSuggestFallback: true,
+        },
+      };
+    }
     const quotaDetail = buildQuotaErrorDetail(
       httpStatus,
       extracted,
@@ -622,7 +638,7 @@ function classifyUpstreamHttpError(
       responseStatus: 429,
       error: {
         code: 'quota_exceeded',
-        message: `Gemini API の利用上限に達しました。「プロンプトをコピーして切替」で外部 Gemini を利用してください。${quotaDetailSuffix}`,
+        message: `${baseMessage}${quotaDetailSuffix}`,
         httpStatus,
         retryable: false,
         shouldSuggestFallback: true,

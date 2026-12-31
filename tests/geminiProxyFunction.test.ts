@@ -966,6 +966,11 @@ describe('functions/api/gemini プロキシ（Access JWT・no-store・food_pairi
         expect(body.error.message).not.toContain(SYNTHETIC_GOOGLE_KEY);
         expect(body.error.message).not.toContain('secret999');
         expect(body.error.message).not.toContain('aGVsbG8=');
+        if (tc.expectedCode === 'quota_exceeded') {
+          expect(body.error.message).toBe(
+            'Gemini API の利用上限に達しました。「プロンプトをコピーして切替」で外部 Gemini を利用してください。'
+          );
+        }
       }
     });
 
@@ -984,6 +989,7 @@ describe('functions/api/gemini プロキシ（Access JWT・no-store・food_pairi
         '* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, ' +
         'limit: 0, model: gemini-helium ' +
         `(consumer project_number:123456789012 projects/my-secret-proj-1 ` +
+        `project_id:my-secret-proj-2 project:my-secret-proj-3 project="my-secret-proj-4" ` +
         `owner@example.invalid ${TEST_PAID_GEMINI_KEY} ${TEST_GEMINI_KEY} ${SYNTHETIC_GOOGLE_KEY} ` +
         `?api_key=leakQuery99 Authorization: Bearer ya29.secretToken999 ` +
         `x-goog-api-key: rawHeaderSecret ${fakeJwt} data:image/jpeg;base64,aGVsbG8=)`;
@@ -1090,6 +1096,9 @@ describe('functions/api/gemini プロキシ（Access JWT・no-store・food_pairi
         '123456789012',
         '999888777666',
         'my-secret-proj-1',
+        'my-secret-proj-2',
+        'my-secret-proj-3',
+        'my-secret-proj-4',
       ]) {
         expect(bodyJson.error.message).not.toContain(secret);
       }
