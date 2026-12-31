@@ -969,6 +969,157 @@ describe('functions/api/gemini プロキシ（Access JWT・no-store・food_pairi
       }
     });
 
+    it('上流 429（RESOURCE_EXHAUSTED）で長文メッセージ・QuotaFailure・ErrorInfo・RetryInfo・Retry-After を詳細表示しつつ秘密情報を完全マスクすること', async () => {
+      const key = await createTempRsaKeyPair('proxy-429-detail');
+      const jwt = await signJwt(key);
+      const paidEnv = createValidEnv({
+        SAKE_GEMINI_PAID_API_KEY: TEST_PAID_GEMINI_KEY,
+        SAKE_GEMINI_ENABLE_GROUNDING: 'true',
+      });
+      const fakeJwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzNDU2In0.c2lnbmF0dXJlMTIzNDU2';
+      const longUpstreamMessage =
+        'You exceeded your current quota, please check your plan and billing details. ' +
+        'For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. ' +
+        'To monitor your current usage, head to: https://ai.dev/rate-limit.\n' +
+        '* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, ' +
+        'limit: 0, model: gemini-helium ' +
+        `(consumer project_number:123456789012 projects/my-secret-proj-1 ` +
+        `owner@example.invalid ${TEST_PAID_GEMINI_KEY} ${TEST_GEMINI_KEY} ${SYNTHETIC_GOOGLE_KEY} ` +
+        `?api_key=leakQuery99 Authorization: Bearer ya29.secretToken999 ` +
+        `x-goog-api-key: rawHeaderSecret ${fakeJwt} data:image/jpeg;base64,aGVsbG8=)`;
+
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(createJsonResponse({ keys: [key.publicJwk] }))
+        // 1. JSON 429（長文 + QuotaFailure + ErrorInfo + RetryInfo）
+        .mockResolvedValueOnce(
+          createJsonResponse(
+            {
+              error: {
+                code: 429,
+                status: 'RESOURCE_EXHAUSTED',
+                message: longUpstreamMessage,
+                details: [
+                  {
+                    '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+                    violations: [
+                      {
+                        subject: 'project_number:999888777666',
+                        quotaMetric:
+                          'generativelanguage.googleapis.com/generate_content_free_tier_requests',
+                        quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier',
+                        quotaValue: '0',
+                        quotaDimensions: {
+                          location: 'global',
+                          model: 'gemini-helium',
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    '@type': 'type.googleapis.com/google.rpc.ErrorInfo',
+                    reason: 'RATE_LIMIT_EXCEEDED',
+                  },
+                  {
+                    '@type': 'type.googleapis.com/google.rpc.RetryInfo',
+                    retryDelay: '54s',
+                  },
+                ],
+              },
+            },
+            429
+          )
+        )
+        // 2. 非 JSON プレーンテキスト 429 + Retry-After ヘッダー
+        .mockResolvedValueOnce(
+          new Response(`Too Many Requests for ${TEST_PAID_GEMINI_KEY}`, {
+            status: 429,
+            headers: {
+              'Content-Type': 'text/plain',
+              'Retry-After': '30',
+            },
+          })
+        )
+        // 3. HTML 429 は生 HTML を出さず HTTP 429 のみ詳細に含める
+        .mockResolvedValueOnce(
+          new Response('<!doctype html><html><body>Too Many Requests</body></html>', {
+            status: 429,
+            headers: { 'Content-Type': 'text/html' },
+          })
+        );
+      globalThis.fetch = fetchMock;
+
+      // ケース 1: 構造化詳細 + 長文メッセージ（240 文字超でも原因のメトリクス・limit が切れない）
+      const resJson = await invokePost(
+        paidEnv,
+        { action: 'reference_price', prompt: '銘酒 720ml' },
+        { jwt }
+      );
+      expect(resJson.status).toBe(429);
+      expect(resJson.headers.get('Cache-Control')).toBe('no-store');
+      const bodyJson = (await resJson.json()) as {
+        ok: false;
+        error: { code: string; message: string; retryable: boolean; shouldSuggestFallback: boolean };
+      };
+      expect(bodyJson.error.code).toBe('quota_exceeded');
+      expect(bodyJson.error.retryable).toBe(false);
+      expect(bodyJson.error.shouldSuggestFallback).toBe(true);
+      expect(bodyJson.error.message).toContain('詳細:');
+      expect(bodyJson.error.message).toContain('status=RESOURCE_EXHAUSTED');
+      expect(bodyJson.error.message).toContain('reason=RATE_LIMIT_EXCEEDED');
+      expect(bodyJson.error.message).toContain(
+        'generativelanguage.googleapis.com/generate_content_free_tier_requests'
+      );
+      expect(bodyJson.error.message).toContain(
+        'id=GenerateRequestsPerDayPerProjectPerModel-FreeTier'
+      );
+      expect(bodyJson.error.message).toContain('limit=0');
+      expect(bodyJson.error.message).toContain('model=gemini-helium');
+      expect(bodyJson.error.message).toContain('retryAfter=54s');
+      // 秘密情報・個人識別情報は一切含まれないこと
+      for (const secret of [
+        TEST_PAID_GEMINI_KEY,
+        TEST_GEMINI_KEY,
+        SYNTHETIC_GOOGLE_KEY,
+        'leakQuery99',
+        'ya29.secretToken999',
+        'rawHeaderSecret',
+        fakeJwt,
+        'aGVsbG8=',
+        'owner@example.invalid',
+        '123456789012',
+        '999888777666',
+        'my-secret-proj-1',
+      ]) {
+        expect(bodyJson.error.message).not.toContain(secret);
+      }
+
+      // ケース 2: 非 JSON プレーンテキスト 429
+      const resText = await invokePost(
+        paidEnv,
+        { action: 'reference_price', prompt: '銘酒 720ml' },
+        { jwt }
+      );
+      expect(resText.status).toBe(429);
+      const bodyText = (await resText.json()) as { ok: false; error: { message: string } };
+      expect(bodyText.error.message).toContain('HTTP 429');
+      expect(bodyText.error.message).toContain('retryAfter=30');
+      expect(bodyText.error.message).toContain('Too Many Requests');
+      expect(bodyText.error.message).not.toContain(TEST_PAID_GEMINI_KEY);
+
+      // ケース 3: HTML 429（生 HTML を露出しない）
+      const resHtml = await invokePost(
+        paidEnv,
+        { action: 'reference_price', prompt: '銘酒 720ml' },
+        { jwt }
+      );
+      expect(resHtml.status).toBe(429);
+      const bodyHtml = (await resHtml.json()) as { ok: false; error: { message: string } };
+      expect(bodyHtml.error.message).toContain('HTTP 429');
+      expect(bodyHtml.error.message).not.toContain('<html');
+      expect(bodyHtml.error.message).not.toContain('<body');
+    });
+
     it('未対応 HTTP メソッドは 405 / Allow: GET, POST / no-store を返すこと', async () => {
       const mod = await import('../functions/api/gemini');
       const dummyCtx = {

@@ -21,6 +21,7 @@ export const GEMINI_GROUNDED_TIMEOUT_MS = 60_000;
 export const GEMINI_BATCH_REGISTRATION_TIMEOUT_MS = 90_000;
 export const GEMINI_STATUS_TIMEOUT_MS = 10_000;
 export const MAX_SANITIZED_ERROR_LENGTH = 240;
+export const MAX_PROXY_ERROR_MESSAGE_LENGTH = 720;
 
 export const GEMINI_ALLOWED_INLINE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/webp'] as const;
 export type GeminiInlineImageMimeType = (typeof GEMINI_ALLOWED_INLINE_IMAGE_MIME_TYPES)[number];
@@ -33,8 +34,15 @@ export const MAX_GROUNDING_SOURCES = 12;
 const MAX_SEARCH_ENTRY_POINT_HTML_LENGTH = 65_536;
 
 const GOOGLE_API_KEY_PATTERN = new RegExp(['AI', 'za', '[0-9A-Za-z_-]{10,}'].join(''), 'g');
-const QUERY_KEY_PATTERN = /([?&]key=)[^&\s"']+/gi;
+const QUERY_KEY_PATTERN = /([?&](?:api_)?key=)[^&\s"'<>]+/gi;
+const AUTH_HEADER_PATTERN =
+  /((?:authorization|x-goog-api-key)\s*[:=]\s*)(?:bearer\s+)?[^\s,;'"<>]+/gi;
+const BEARER_TOKEN_PATTERN = /(\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
+const JWT_TOKEN_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 const DATA_IMAGE_URL_PATTERN = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi;
+const EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const PROJECT_NUMBER_PATTERN = /(\bproject_number\s*:\s*)\d+/gi;
+const GCP_PROJECT_PATH_PATTERN = /(\bprojects\/)[A-Za-z0-9._-]+/gi;
 const BASE64_PAYLOAD_PATTERN = /^[A-Za-z0-9+/=]+$/;
 
 export const GEMINI_PROXY_ACTIONS = [
@@ -226,16 +234,25 @@ interface GeminiRawGroundingMetadata {
 /**
  * 外部エラー文面からキー相当パターン・?key=・画像 Data URL・改行を無害化する
  */
-export function sanitizeGeminiErrorMessage(rawMessage: string): string {
+export function sanitizeGeminiErrorMessage(
+  rawMessage: string,
+  maxLength: number = MAX_SANITIZED_ERROR_LENGTH
+): string {
   let sanitized = rawMessage;
   sanitized = sanitized.replace(GOOGLE_API_KEY_PATTERN, '[REDACTED]');
   sanitized = sanitized.replace(QUERY_KEY_PATTERN, '$1[REDACTED]');
+  sanitized = sanitized.replace(AUTH_HEADER_PATTERN, '$1[REDACTED]');
+  sanitized = sanitized.replace(BEARER_TOKEN_PATTERN, '$1[REDACTED]');
+  sanitized = sanitized.replace(JWT_TOKEN_PATTERN, '[REDACTED_JWT]');
   sanitized = sanitized.replace(DATA_IMAGE_URL_PATTERN, '[REDACTED_IMAGE]');
+  sanitized = sanitized.replace(EMAIL_PATTERN, '[REDACTED_EMAIL]');
+  sanitized = sanitized.replace(PROJECT_NUMBER_PATTERN, '$1[REDACTED]');
+  sanitized = sanitized.replace(GCP_PROJECT_PATH_PATTERN, '$1[REDACTED]');
   sanitized = sanitized.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
 
   const chars = Array.from(sanitized);
-  if (chars.length > MAX_SANITIZED_ERROR_LENGTH) {
-    return `${chars.slice(0, MAX_SANITIZED_ERROR_LENGTH - 1).join('')}…`;
+  if (chars.length > maxLength) {
+    return `${chars.slice(0, maxLength - 1).join('')}…`;
   }
   return sanitized;
 }
@@ -579,7 +596,7 @@ function mapProxyHttpError(httpStatus: number, body: unknown): GeminiApiError {
     if (errObj && typeof errObj === 'object' && isGeminiApiErrorCode(errObj.code)) {
       const message =
         typeof errObj.message === 'string' && errObj.message.trim().length > 0
-          ? sanitizeGeminiErrorMessage(errObj.message)
+          ? sanitizeGeminiErrorMessage(errObj.message, MAX_PROXY_ERROR_MESSAGE_LENGTH)
           : `Gemini API プロキシでエラーが発生しました（HTTP ${httpStatus}）。`;
       return buildGeminiError(errObj.code, message, {
         httpStatus:

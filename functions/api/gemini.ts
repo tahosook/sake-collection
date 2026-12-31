@@ -73,10 +73,21 @@ const MAX_SEARCH_ENTRY_POINT_HTML_LENGTH = 65_536;
 const PAID_BURST_WINDOW_MS = 60_000;
 const PAID_BURST_MAX_REQUESTS = 6;
 const MAX_SANITIZED_ERROR_LENGTH = 240;
+const MAX_UPSTREAM_QUOTA_DETAIL_LENGTH = 600;
+const MAX_UPSTREAM_ERROR_TEXT_BYTES = 16 * 1024;
+const MAX_QUOTA_VIOLATIONS_IN_DETAIL = 3;
 
 const GOOGLE_API_KEY_PATTERN = new RegExp(['AI', 'za', '[0-9A-Za-z_-]{10,}'].join(''), 'g');
-const QUERY_KEY_PATTERN = /([?&]key=)[^&\s"']+/gi;
+const QUERY_KEY_PATTERN = /([?&](?:api_)?key=)[^&\s"'<>]+/gi;
+const AUTH_HEADER_PATTERN =
+  /((?:authorization|x-goog-api-key)\s*[:=]\s*)(?:bearer\s+)?[^\s,;'"<>]+/gi;
+const BEARER_TOKEN_PATTERN = /(\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
+const JWT_TOKEN_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 const DATA_IMAGE_URL_PATTERN = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi;
+const EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const PROJECT_NUMBER_PATTERN = /(\bproject_number\s*:\s*)\d+/gi;
+const GCP_PROJECT_PATH_PATTERN = /(\bprojects\/)[A-Za-z0-9._-]+/gi;
+const HTML_LIKE_PATTERN = /^\s*<(?:!doctype|html|head|body)\b/i;
 const BASE64_PAYLOAD_PATTERN = /^[A-Za-z0-9+/=]+$/;
 const GROUNDING_ERROR_PATTERN =
   /(?:google[\s_-]?search|grounding|search[\s_-]?tool|search[\s_-]?retrieval)/i;
@@ -108,15 +119,19 @@ interface GeminiErrorPayload {
   shouldSuggestFallback: boolean;
 }
 
+interface GeminiUpstreamErrorDetailItem {
+  reason?: unknown;
+  retryDelay?: unknown;
+  violations?: unknown;
+  [key: string]: unknown;
+}
+
 interface GeminiUpstreamErrorEnvelope {
   error?: {
     code?: number;
     message?: string;
     status?: string;
-    details?: Array<{
-      reason?: string;
-      [key: string]: unknown;
-    }>;
+    details?: GeminiUpstreamErrorDetailItem[];
   };
 }
 
@@ -162,7 +177,8 @@ interface PaidGroundingState {
 
 function sanitizeProxyErrorMessage(
   rawMessage: string,
-  secretValues: readonly string[] = []
+  secretValues: readonly string[] = [],
+  maxLength: number = MAX_SANITIZED_ERROR_LENGTH
 ): string {
   let sanitized = rawMessage;
   for (const secret of secretValues) {
@@ -172,12 +188,18 @@ function sanitizeProxyErrorMessage(
   }
   sanitized = sanitized.replace(GOOGLE_API_KEY_PATTERN, '[REDACTED]');
   sanitized = sanitized.replace(QUERY_KEY_PATTERN, '$1[REDACTED]');
+  sanitized = sanitized.replace(AUTH_HEADER_PATTERN, '$1[REDACTED]');
+  sanitized = sanitized.replace(BEARER_TOKEN_PATTERN, '$1[REDACTED]');
+  sanitized = sanitized.replace(JWT_TOKEN_PATTERN, '[REDACTED_JWT]');
   sanitized = sanitized.replace(DATA_IMAGE_URL_PATTERN, '[REDACTED_IMAGE]');
+  sanitized = sanitized.replace(EMAIL_PATTERN, '[REDACTED_EMAIL]');
+  sanitized = sanitized.replace(PROJECT_NUMBER_PATTERN, '$1[REDACTED]');
+  sanitized = sanitized.replace(GCP_PROJECT_PATH_PATTERN, '$1[REDACTED]');
   sanitized = sanitized.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
 
   const chars = Array.from(sanitized);
-  if (chars.length > MAX_SANITIZED_ERROR_LENGTH) {
-    return `${chars.slice(0, MAX_SANITIZED_ERROR_LENGTH - 1).join('')}…`;
+  if (chars.length > maxLength) {
+    return `${chars.slice(0, maxLength - 1).join('')}…`;
   }
   return sanitized;
 }
@@ -439,42 +461,168 @@ function checkAndRecordPaidBurstLimit(nowMs: number): boolean {
 function extractUpstreamErrorDetails(errorBody: unknown): {
   status: string;
   reasons: string[];
+  quotaViolations: string[];
+  retryDelay: string;
   message: string;
 } {
   if (typeof errorBody !== 'object' || errorBody === null || Array.isArray(errorBody)) {
-    return { status: '', reasons: [], message: '' };
+    return { status: '', reasons: [], quotaViolations: [], retryDelay: '', message: '' };
   }
   const errObj = (errorBody as GeminiUpstreamErrorEnvelope).error;
   if (!errObj || typeof errObj !== 'object') {
-    return { status: '', reasons: [], message: '' };
+    return { status: '', reasons: [], quotaViolations: [], retryDelay: '', message: '' };
   }
-  const status = typeof errObj.status === 'string' ? errObj.status.toUpperCase() : '';
+  const status = typeof errObj.status === 'string' ? errObj.status.trim().toUpperCase() : '';
   const message = typeof errObj.message === 'string' ? errObj.message : '';
-  const reasons = Array.isArray(errObj.details)
-    ? errObj.details
-        .map((d) => (d && typeof d.reason === 'string' ? d.reason.toUpperCase() : ''))
-        .filter((r) => r.length > 0)
-    : [];
-  return { status, reasons, message };
+  const reasonSet = new Set<string>();
+  const reasons: string[] = [];
+  const violationSet = new Set<string>();
+  const quotaViolations: string[] = [];
+  let retryDelay = '';
+
+  if (Array.isArray(errObj.details)) {
+    for (const detail of errObj.details) {
+      if (!detail || typeof detail !== 'object' || Array.isArray(detail)) {
+        continue;
+      }
+      if (typeof detail.reason === 'string') {
+        const normalizedReason = detail.reason.trim().toUpperCase();
+        if (normalizedReason.length > 0 && !reasonSet.has(normalizedReason)) {
+          reasonSet.add(normalizedReason);
+          reasons.push(normalizedReason);
+        }
+      }
+      if (!retryDelay && typeof detail.retryDelay === 'string') {
+        const trimmedDelay = detail.retryDelay.trim();
+        if (trimmedDelay.length > 0) {
+          retryDelay = trimmedDelay;
+        }
+      }
+      if (Array.isArray(detail.violations)) {
+        for (const rawViolation of detail.violations) {
+          if (quotaViolations.length >= MAX_QUOTA_VIOLATIONS_IN_DETAIL) {
+            break;
+          }
+          if (
+            typeof rawViolation !== 'object' ||
+            rawViolation === null ||
+            Array.isArray(rawViolation)
+          ) {
+            continue;
+          }
+          const violation = rawViolation as Record<string, unknown>;
+          const metric =
+            typeof violation['quotaMetric'] === 'string' ? violation['quotaMetric'].trim() : '';
+          const quotaId =
+            typeof violation['quotaId'] === 'string' ? violation['quotaId'].trim() : '';
+          const rawQuotaValue = violation['quotaValue'];
+          const quotaValue =
+            typeof rawQuotaValue === 'string'
+              ? rawQuotaValue.trim()
+              : typeof rawQuotaValue === 'number' && Number.isFinite(rawQuotaValue)
+                ? String(rawQuotaValue)
+                : '';
+
+          let model = '';
+          let location = '';
+          const rawDims = violation['quotaDimensions'];
+          if (typeof rawDims === 'object' && rawDims !== null && !Array.isArray(rawDims)) {
+            const dims = rawDims as Record<string, unknown>;
+            if (typeof dims['model'] === 'string') {
+              model = dims['model'].trim();
+            }
+            if (typeof dims['location'] === 'string') {
+              location = dims['location'].trim();
+            }
+          }
+
+          const metaParts: string[] = [];
+          if (quotaId) metaParts.push(`id=${quotaId}`);
+          if (quotaValue) metaParts.push(`limit=${quotaValue}`);
+          if (model) metaParts.push(`model=${model}`);
+          if (location) metaParts.push(`location=${location}`);
+
+          const summary =
+            metric && metaParts.length > 0
+              ? `${metric} (${metaParts.join(', ')})`
+              : metric || metaParts.join(', ');
+          if (summary && !violationSet.has(summary)) {
+            violationSet.add(summary);
+            quotaViolations.push(summary);
+          }
+        }
+      }
+    }
+  }
+
+  return { status, reasons, quotaViolations, retryDelay, message };
+}
+
+function buildQuotaErrorDetail(
+  httpStatus: number,
+  details: {
+    status: string;
+    reasons: string[];
+    quotaViolations: string[];
+    retryDelay: string;
+    message: string;
+  },
+  options: {
+    fallbackText?: string;
+    retryAfter?: string;
+  },
+  secrets: readonly string[]
+): string {
+  const tags: string[] = [];
+  if (details.status) {
+    tags.push(`status=${details.status}`);
+  } else {
+    tags.push(`HTTP ${httpStatus}`);
+  }
+  if (details.reasons.length > 0) {
+    tags.push(`reason=${details.reasons.join(',')}`);
+  }
+  if (details.quotaViolations.length > 0) {
+    tags.push(`quota=${details.quotaViolations.join('; ')}`);
+  }
+  const retryHint = details.retryDelay || options.retryAfter || '';
+  if (retryHint) {
+    tags.push(`retryAfter=${retryHint}`);
+  }
+
+  const rawBodyText = details.message.trim() || options.fallbackText?.trim() || '';
+  const tagPrefix = tags.length > 0 ? `[${tags.join(', ')}]` : '';
+  const combined =
+    tagPrefix && rawBodyText ? `${tagPrefix} ${rawBodyText}` : rawBodyText || tagPrefix;
+
+  return sanitizeProxyErrorMessage(combined, secrets, MAX_UPSTREAM_QUOTA_DETAIL_LENGTH);
 }
 
 function classifyUpstreamHttpError(
   httpStatus: number,
   errorBody: unknown,
   secrets: readonly string[],
-  options: { expectGrounding: boolean }
+  options: { expectGrounding: boolean; fallbackText?: string; retryAfter?: string }
 ): { responseStatus: number; error: GeminiErrorPayload } {
-  const { status, reasons, message } = extractUpstreamErrorDetails(errorBody);
-  const safeDetail = message ? sanitizeProxyErrorMessage(message, secrets) : '';
+  const extracted = extractUpstreamErrorDetails(errorBody);
+  const { status, reasons, message } = extracted;
+  const rawDetailSource = message || options.fallbackText || '';
+  const safeDetail = rawDetailSource ? sanitizeProxyErrorMessage(rawDetailSource, secrets) : '';
   const detailSuffix = safeDetail ? `（詳細: ${safeDetail}）` : '';
 
   if (httpStatus === 429 || status === 'RESOURCE_EXHAUSTED') {
+    const quotaDetail = buildQuotaErrorDetail(
+      httpStatus,
+      extracted,
+      { fallbackText: options.fallbackText, retryAfter: options.retryAfter },
+      secrets
+    );
+    const quotaDetailSuffix = quotaDetail ? `（詳細: ${quotaDetail}）` : '';
     return {
       responseStatus: 429,
       error: {
         code: 'quota_exceeded',
-        message:
-          'Gemini API の利用上限に達しました。「プロンプトをコピーして切替」で外部 Gemini を利用してください。',
+        message: `Gemini API の利用上限に達しました。「プロンプトをコピーして切替」で外部 Gemini を利用してください。${quotaDetailSuffix}`,
         httpStatus,
         retryable: false,
         shouldSuggestFallback: true,
@@ -610,6 +758,43 @@ async function safeParseJson(response: Response): Promise<unknown> {
     return await response.json();
   } catch {
     return null;
+  }
+}
+
+async function readUpstreamErrorPayload(response: Response): Promise<{
+  json: unknown;
+  fallbackText: string;
+  retryAfter: string;
+}> {
+  const retryAfter = response.headers.get('Retry-After')?.trim() ?? '';
+  try {
+    const rawText = await response.text();
+    const boundedText =
+      rawText.length > MAX_UPSTREAM_ERROR_TEXT_BYTES
+        ? rawText.slice(0, MAX_UPSTREAM_ERROR_TEXT_BYTES)
+        : rawText;
+    try {
+      return {
+        json: JSON.parse(boundedText),
+        fallbackText: '',
+        retryAfter,
+      };
+    } catch {
+      const trimmed = boundedText.trim();
+      const fallbackText =
+        trimmed.length > 0 && !HTML_LIKE_PATTERN.test(trimmed) ? trimmed : '';
+      return {
+        json: null,
+        fallbackText,
+        retryAfter,
+      };
+    }
+  } catch {
+    return {
+      json: null,
+      fallbackText: '',
+      retryAfter,
+    };
   }
 }
 
@@ -1035,12 +1220,16 @@ export const onRequestPost: PagesFunction<GeminiProxyEnv> = async (context) => {
     });
 
     if (!upstreamRes.ok) {
-      const errorBody = await safeParseJson(upstreamRes);
+      const errorPayload = await readUpstreamErrorPayload(upstreamRes);
       const mapped = classifyUpstreamHttpError(
         upstreamRes.status,
-        errorBody,
+        errorPayload.json,
         configuredSecrets,
-        { expectGrounding: isPaidAction }
+        {
+          expectGrounding: isPaidAction,
+          fallbackText: errorPayload.fallbackText,
+          retryAfter: errorPayload.retryAfter,
+        }
       );
       return errorResponse(mapped.responseStatus, mapped.error);
     }

@@ -502,7 +502,7 @@ export const ReferencePriceEstimateModal: React.FC<ReferencePriceEstimateModalPr
               role="alert"
               className="p-3.5 bg-rose-50 border border-rose-200 rounded-2xl space-y-3"
             >
-              <p className="text-xs font-bold text-rose-900 leading-relaxed">
+              <p className="text-xs font-bold text-rose-900 leading-relaxed break-words">
                 {apiError.message}
               </p>
               <div className="flex flex-wrap gap-2">

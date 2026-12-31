@@ -26,15 +26,30 @@ function createJsonResponse(body: unknown, status = 200): Response {
 
 describe('geminiApiService（/api/gemini プロキシ経由専用）', () => {
   describe('sanitizeGeminiErrorMessage', () => {
-    it('Google キー形式・クエリ key・Data URL・改行をマスクして切り詰めること', () => {
+    it('Google キー形式・クエリ key・認証トークン・メール・GCPプロジェクト・Data URL・改行をマスクして切り詰めること', () => {
       const dummyB64 = 'aGVsbG8td29ybGQtYmFzZTY0LWRhdGE=';
-      const raw = `Error ${SYNTHETIC_GOOGLE_KEY}\nurl=https://example.invalid/?key=secret123&foo=1 data:image/jpeg;base64,${dummyB64}`;
-      const sanitized = sanitizeGeminiErrorMessage(raw);
+      const fakeJwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzNDU2In0.c2lnbmF0dXJlMTIzNDU2';
+      const raw =
+        `Error ${SYNTHETIC_GOOGLE_KEY}\n` +
+        `url=https://example.invalid/?key=secret123&api_key=secret456&foo=1 ` +
+        `Authorization: Bearer ya29.token123456 x-goog-api-key: rawkey999 ` +
+        `${fakeJwt} owner@example.invalid project_number:123456789012 projects/my-secret-proj ` +
+        `data:image/jpeg;base64,${dummyB64}`;
+      const sanitized = sanitizeGeminiErrorMessage(raw, 600);
       expect(sanitized).not.toContain(SYNTHETIC_GOOGLE_KEY);
       expect(sanitized).not.toContain('secret123');
+      expect(sanitized).not.toContain('secret456');
+      expect(sanitized).not.toContain('ya29.token123456');
+      expect(sanitized).not.toContain('rawkey999');
+      expect(sanitized).not.toContain(fakeJwt);
+      expect(sanitized).not.toContain('owner@example.invalid');
+      expect(sanitized).not.toContain('123456789012');
+      expect(sanitized).not.toContain('my-secret-proj');
       expect(sanitized).not.toContain(dummyB64);
       expect(sanitized).not.toContain('\n');
       expect(sanitized).toContain('[REDACTED]');
+      expect(sanitized).toContain('[REDACTED_EMAIL]');
+      expect(sanitized).toContain('[REDACTED_JWT]');
       expect(sanitized).toContain('[REDACTED_IMAGE]');
 
       const veryLong = 'あ'.repeat(300);
@@ -204,6 +219,41 @@ describe('geminiApiService（/api/gemini プロキシ経由専用）', () => {
         expect(res429.error.code).toBe('quota_exceeded');
         expect(res429.error.shouldSuggestFallback).toBe(true);
         expect(res429.error.message).not.toContain(SYNTHETIC_GOOGLE_KEY);
+      }
+
+      // 長文の 429 上流詳細（240 文字超）がプロキシ応答経由で欠落せず保持されつつ秘密情報がマスクされること
+      const longQuotaMsg =
+        'Gemini API の利用上限に達しました。「プロンプトをコピーして切替」で外部 Gemini を利用してください。' +
+        '（詳細: [status=RESOURCE_EXHAUSTED, quota=generativelanguage.googleapis.com/generate_content_paid_tier_requests (limit=0, model=gemini-helium)] ' +
+        'You exceeded your current quota, please check your plan and billing details. ' +
+        'For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. ' +
+        `* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_paid_tier_requests, limit: 0 ${SYNTHETIC_GOOGLE_KEY}）`;
+      const long429Res = await generateReferencePriceEstimateWithGemini({
+        prompt: '相場テスト',
+        fetchImpl: vi.fn<typeof fetch>().mockResolvedValueOnce(
+          createJsonResponse(
+            {
+              ok: false,
+              error: {
+                code: 'quota_exceeded',
+                message: longQuotaMsg,
+                httpStatus: 429,
+                retryable: false,
+                shouldSuggestFallback: true,
+              },
+            },
+            429
+          )
+        ),
+      });
+      expect(long429Res.ok).toBe(false);
+      if (!long429Res.ok) {
+        expect(long429Res.error.code).toBe('quota_exceeded');
+        expect(long429Res.error.message).toContain(
+          'generativelanguage.googleapis.com/generate_content_paid_tier_requests'
+        );
+        expect(long429Res.error.message).toContain('limit: 0');
+        expect(long429Res.error.message).not.toContain(SYNTHETIC_GOOGLE_KEY);
       }
 
       const res503 = await generateFoodPairingWithGemini({
