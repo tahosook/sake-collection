@@ -115,7 +115,7 @@ test.describe('相場目安再推定（有料 Tier 1 プロキシ /api/gemini �
                 error: {
                   code: 'quota_exceeded',
                   message:
-                    'Gemini API の利用上限に達しました。「プロンプトをコピーして切替」で外部 Gemini を利用してください。',
+                    'Gemini API の利用上限に達しました。「プロンプトをコピーして切替」で外部 Gemini を利用してください。（詳細: [status=RESOURCE_EXHAUSTED, quota=generativelanguage.googleapis.com/generate_content_paid_tier_requests (limit=0, model=gemini-helium)] Quota exceeded for metric: generate_content_paid_tier_requests）',
                   httpStatus: 429,
                   retryable: false,
                   shouldSuggestFallback: true,
@@ -315,6 +315,8 @@ test.describe('相場目安再推定（有料 Tier 1 プロキシ /api/gemini �
 
       const alert429 = priceModal.getByRole('alert');
       await expect(alert429).toContainText('利用上限');
+      await expect(alert429).toContainText('status=RESOURCE_EXHAUSTED');
+      await expect(alert429).toContainText('generate_content_paid_tier_requests');
       await alert429.getByRole('button', { name: 'プロンプトをコピーして切替' }).click();
 
       await expect(
